@@ -51,7 +51,7 @@ if ((resume)); then
 else
   chk=$(wr "\$i=@(Get-Process Inventor -EA SilentlyContinue).Count; \$m=(Test-Path C:\\FixtureOut\\.active-run.json) -or (Test-Path '$base'); \"inventor=\$i marker=\$m\"")
   [[ $chk == *'inventor=0 marker=False'* ]] || { echo 'REFUSED: active instance, marker or existing output'; exit 3; }
-  wr "New-Item -ItemType Directory '$base' | Out-Null; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
+  wr "New-Item -ItemType Directory '$base' | Out-Null; Set-Content -Path '$base\\.ignore' -Value 'exporter test run, not builder output'; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
   have=''
   if [[ -n $from ]]; then
     wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base' }" >/dev/null
