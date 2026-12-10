@@ -64,7 +64,8 @@ try {
       $id = [IO.Path]::GetFileNameWithoutExtension($name)
       Add-Content $list "$out\$name"
       Progress "recipe=[$id] running"
-      $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList "`"$out\$name`" `"$out\$id`" --emit" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
+      $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList "`"$out\$name`" `"$out\$id`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
+      $null = $p.Handle # PowerShell 4: without the cached handle ExitCode stays empty
       $deadline = (Get-Date).AddSeconds(300)
       while (-not $p.WaitForExit(1000) -and (Get-Date) -lt $deadline) { Progress "recipe=[$id] running" }
       $code = 124
@@ -72,7 +73,6 @@ try {
       $tail = @(Get-Content "$out\$id.stderr" -Tail 20) -join "`n"
       Add-Content "$out\$id.log" $tail
       @{exit_code=$code;stderr_tail=$tail} | ConvertTo-Json | Set-Content "$out\$id.status.json"
-      if (Test-Path "$out\$id.solidcraft.json") { Move-Item "$out\$id.solidcraft.json" "$out\$id.script" }
       Check-Documents
       Progress "recipe=[$id] exit=$code"
     }

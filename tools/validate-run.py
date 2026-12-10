@@ -4,7 +4,6 @@ import argparse
 import datetime
 import json
 from pathlib import Path
-import re
 import subprocess
 
 
@@ -13,10 +12,7 @@ def validate(folder, exporter, cli, run):
     ids = (folder / 'ids.txt').read_text().splitlines()
     for name in ids:
         ident = Path(name).stem
-        log = folder / (ident + '.log')
-        text = log.read_text(errors='replace') if log.exists() else ''
-        warning = next((s.strip() for s in text.splitlines()
-                        if re.search(r'\bwarn(?:ing)?\b', s, re.I)), '')
+        warning = ''
         result, reason = 'error', ''
         if name.lower().endswith('.iam'):
             reason = 'assembly: not run by the parts-only exporter'
@@ -25,10 +21,18 @@ def validate(folder, exporter, cli, run):
                 status = json.loads((folder / (ident + '.status.json')).read_text())
                 if status['exit_code'] != 0:
                     raise ValueError('export failed: ' + str(status['exit_code']))
-                (folder / (ident + '.model.json')).stat()
+                model = folder / (ident + '.model.json')
+                script = folder / (ident + '.solidcraft.json')
+                # The model was read on the box; the script is emitted here by the same exporter commit.
+                e = subprocess.run([str(exporter), 'emit', str(model), '-o', str(script)],
+                                   capture_output=True, text=True, timeout=300)
+                warning = next((s[len('warning:'):].strip() for s in e.stderr.splitlines()
+                                if s.startswith('warning:')), '')
+                if e.returncode:
+                    raise ValueError('emit failed: ' + e.stderr.strip()[:500])
                 # The exporter's own check: builds the script in SolidCraft and compares every body with the model.
-                p = subprocess.run([str(exporter), 'validate', str(folder / (ident + '.model.json')),
-                                    str(folder / (ident + '.script')), '--solidcraft-cli', str(cli)],
+                p = subprocess.run([str(exporter), 'validate', str(model),
+                                    str(script), '--solidcraft-cli', str(cli)],
                                    capture_output=True, text=True, timeout=900)
                 try:
                     report = json.loads(p.stdout)
