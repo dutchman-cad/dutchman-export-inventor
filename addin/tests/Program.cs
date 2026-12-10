@@ -36,6 +36,7 @@ namespace Dutchman.Export.Tests
             try { ModelBuilder.CheckedExtrudeOperation("new", two); }
             catch (InvalidOperationException e) { refused = e.Message.Contains("extrude_single_body_multiple_regions"); }
             Check(refused, "separate regions of one new-body extrude are refused");
+            FeatureReadPolicyTests();
             UnitTests();
             JsonTests();
             GeometryTests();
@@ -44,6 +45,34 @@ namespace Dutchman.Export.Tests
             ParameterTests();
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void FeatureReadPolicyTests()
+        {
+            Check(FeatureReadPolicy.ChamferDistanceProperty("kDistanceChamfer") == "Distance", "distance chamfer uses Distance");
+            foreach (string type in new[] { "kTwoDistancesChamfer", "kDistanceAndAngleChamfer", "unknown" })
+            {
+                bool refused = false;
+                try { FeatureReadPolicy.ChamferDistanceProperty(type); }
+                catch (InvalidOperationException ex) { refused = ex.Message.Contains(type); }
+                Check(refused, "chamfer refusal names " + type);
+            }
+            FeatureReadPolicy.RequireEdgeFillet("kEdgeFillet");
+            FeatureReadPolicy.RequireConstantFillet(0, 0);
+            foreach (string type in new[] { "kFaceFillet", "kFullRoundFillet", "unknown" })
+            {
+                bool refused = false;
+                try { FeatureReadPolicy.RequireEdgeFillet(type); }
+                catch (InvalidOperationException ex) { refused = ex.Message.Contains(type); }
+                Check(refused, "fillet refusal names " + type);
+            }
+            bool variable = false, setback = false;
+            try { FeatureReadPolicy.RequireConstantFillet(1, 0); }
+            catch (InvalidOperationException ex) { variable = ex.Message.Contains("variable-radius"); }
+            try { FeatureReadPolicy.RequireConstantFillet(0, 1); }
+            catch (InvalidOperationException ex) { setback = ex.Message.Contains("setback"); }
+            Check(variable, "variable fillet refused before reading constant sets");
+            Check(setback, "setback fillet refused before reading constant sets");
         }
 
         private static void UnitTests()

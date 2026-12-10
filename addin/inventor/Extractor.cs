@@ -420,10 +420,12 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
+            string type = EnumName(Property(f, "DefinitionType"), "ChamferTypeEnum");
+            string distanceProperty;
+            try { distanceProperty = FeatureReadPolicy.ChamferDistanceProperty(type); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             object definition = Property(f, "Definition");
-            string type = EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum");
-            if (type != "kEqualDistanceChamfer") throw new UnsupportedException("distance-angle or two-distance chamfer reference face is not mapped exactly");
-            double distance = ParameterValue(Property(definition, "Distance"));
+            double distance = ParameterValue(Property(definition, distanceProperty));
             if (!(distance > 0)) throw new UnsupportedException("chamfer distance must be positive");
             EdgeCollection edges = (EdgeCollection)Property(definition, "Edges");
             if (edges.Count == 0) throw new UnsupportedException("chamfer has no readable edges");
@@ -526,11 +528,24 @@ namespace Dutchman.Export.Inv
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
             FilletDefinition fd = f.FilletDefinition;
-            if (fd.FilletType != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
+            try { FeatureReadPolicy.RequireEdgeFillet(fd.FilletType.ToString()); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            // These collections are only valid for edge fillets. Do not probe EdgeSetItem
+            // for variable-radius or setback definitions.
+            try
+            {
+                FeatureReadPolicy.RequireConstantFillet(
+                    Convert.ToInt32(Property(fd, "VariableEdgeSetCount")),
+                    Convert.ToInt32(Property(fd, "SetbackCount")));
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            catch (Exception ex) { throw new UnsupportedException("edge fillet variable-radius/setback classification could not be read: " + ex.Message); }
             List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
             for (int i = 1; i <= fd.EdgeSetCount; i++)
             {
-                FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
+                FilletConstantRadiusEdgeSet es;
+                try { es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet; }
+                catch (Exception ex) { throw new UnsupportedException("constant-radius fillet EdgeSetItem " + i + " could not be read: " + ex.Message); }
                 if (es == null) throw new UnsupportedException("only constant-radius fillets are supported");
                 List<double[]> pts = new List<double[]>();
                 EdgeCollection edges = es.Edges;
