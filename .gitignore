@@ -9,3 +9,5 @@ __pycache__/
 /addin/**/bin/
 *.model.json
 *.solidcraft.json.tmp
+
+/.lane/

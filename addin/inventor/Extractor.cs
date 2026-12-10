@@ -113,6 +113,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
+                return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             switch (f.Type)
@@ -429,6 +431,69 @@ namespace Dutchman.Export.Inv
         private static double ParameterValue(object source)
         {
             return Convert.ToDouble(Property(source, "Value"), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static object FlangeProperty(object source, string name)
+        {
+            try { return Property(source, name); }
+            catch (Exception ex) { throw new UnsupportedException("flange " + name + " could not be read exactly: " + ex.Message); }
+        }
+
+        private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
+        {
+            object d = FlangeProperty(f, "Definition");
+            object extent = FlangeProperty(d, contour ? "Extent" : "HeightExtent");
+            DistanceExtent distance = extent as DistanceExtent;
+            if (distance == null) throw new UnsupportedException("flange distance/extent type is not DistanceExtent (ToEntity and other extents are refused)");
+            string direction = Direction(distance.Direction);
+            if (direction == "symmetric") throw new UnsupportedException("flange symmetric direction is not mapped exactly");
+            double radius = ParameterValue(FlangeProperty(d, "BendRadius"));
+            JObj parameters;
+            try
+            {
+                parameters = ModelBuilder.FlangeDimensions((double)distance.Distance.Value,
+                    contour ? Math.PI / 2 : ParameterValue(FlangeProperty(d, "FlangeAngle")), radius);
+                if (!contour)
+                {
+                    parameters.Add("position", ModelBuilder.FlangeOption("bend position",
+                        EnumName(FlangeProperty(d, "BendPosition"), "BendPositionEnum")));
+                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum",
+                        EnumName(FlangeProperty(d, "HeightDatum"), "FlangeHeightDatumEnum")));
+                }
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            // Relief width/depth and edge overrides cannot be silently inherited from the target rule.
+            // Read the source settings before rejecting options without a proven equivalent.
+            object bend = FlangeProperty(d, "BendOptions");
+            string relief = EnumName(FlangeProperty(bend, "ReliefShape"), "BendReliefShapeEnum");
+            if (relief != "kTearReliefShape")
+                throw new UnsupportedException("flange relief width/depth for " + relief + " cannot be overridden exactly by sheet.flange");
+            if (contour)
+            {
+                // Attached contour flanges need explicit attachment translation; a new contour body
+                // is not an equivalent replacement for an Inventor feature on an existing sheet.
+                Profile profile = (Profile)FlangeProperty(d, "Profile");
+                SketchBuilder sb; PlanarSketch sk;
+                ReadProfile(profile, out sb, out sk);
+                throw new UnsupportedException("contour flange attachment edges and material side are not mapped exactly");
+            }
+            EdgeCollection edges = (EdgeCollection)FlangeProperty(d, "Edges");
+            if (edges.Count == 0) throw new UnsupportedException("flange Edges is empty");
+            JArr points = new JArr();
+            for (int i = 1; i <= edges.Count; i++)
+            {
+                Edge edge = (Edge)edges[i];
+                if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
+                double[] point = PointOn(edge);
+                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
+            }
+            // Non-default edge extents can trim or split a flange independently of its height.
+            object edgeSet = FlangeProperty(d, "EdgeSet");
+            if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
+            parameters.Add("type", "edge").Add("edges", points).Add("flip", direction == "negative")
+                .Add("bend_relief_shape", "tear").Add("name", name);
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
+                .Add("suppressed", suppressed).Add("parameters", parameters);
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)

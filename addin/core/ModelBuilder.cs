@@ -34,6 +34,34 @@ namespace Dutchman.Export
     {
         public const string Schema = "dutchman-export.model/1";
 
+        // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
+        public static string FlangeOption(string option, string value)
+        {
+            switch (option + ":" + value)
+            {
+                case "bend position:kBendFromAdjacentFace": return "outside";
+                case "bend position:kBendInsideFace": return "inside";
+                case "bend position:kBendOutsideFace": return "material_outside";
+                case "height datum:kOuterVirtualSharp": return "outer";
+                case "height datum:kInnerVirtualSharp": return "inner";
+                case "height datum:kTangent": return "tangent";
+                case "relief:kRectangularReliefShape": return "rectangular";
+                case "relief:kRoundReliefShape": return "obround";
+                case "relief:kTearReliefShape": return "tear";
+                default: throw new InvalidOperationException("flange " + option + " has no exact mapping: " + value);
+            }
+        }
+
+        public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
+        {
+            double angle = Units.RadToDeg(angleRad);
+            if (!(heightCm > 0) || double.IsInfinity(heightCm) || !(angle > 0 && angle <= 180)
+                || !(radiusCm >= 0) || double.IsInfinity(radiusCm))
+                throw new InvalidOperationException("flange distance, angle or bend radius is invalid");
+            return new JObj().Add("height", Units.CmToMm(heightCm)).Add("angle", angle)
+                .Add("radius", Units.CmToMm(radiusCm));
+        }
+
         public static JObj Plane(double[] originCm, double[] xDir, double[] yDir)
         {
             double[] originMm = new double[] { Units.CmToMm(originCm[0]), Units.CmToMm(originCm[1]), Units.CmToMm(originCm[2]) };

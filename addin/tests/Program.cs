@@ -39,6 +39,14 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
+            Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
+            Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("height"), 20, "flange height mm");
+            Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("angle"), 90, "flange angle degrees");
+            try { ModelBuilder.FlangeOption("bend position", "unknown"); Check(false, "unknown bend position refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("unknown"), "unknown option named"); }
+            try { ModelBuilder.FlangeDimensions(double.NaN, 0, -1); Check(false, "invalid flange refused"); }
+            catch (InvalidOperationException) { Check(true, "invalid flange refused"); }
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
         }

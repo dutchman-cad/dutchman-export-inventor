@@ -362,3 +362,23 @@ fn disconnected_new_body_regions_are_emitted() {
         .any(|c| c["command"] == "solid.extrude"
             && c["params"]["profiles"].as_array().unwrap().len() == 2));
 }
+
+#[test]
+fn sheet_flange_matches_golden() {
+    check("sheet_flange");
+}
+
+#[test]
+fn flange_unknown_override_is_refused() {
+    let mut model = read(repo_root().join("tests/models/sheet_flange.json"));
+    model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["parameters"]["offset"] = json!(5);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("unrecognized parameter")));
+}
