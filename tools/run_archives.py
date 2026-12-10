@@ -1,0 +1,59 @@
+"""Build bounded, flat archives for a Windows run."""
+import pathlib
+import zipfile
+
+
+LIMIT = 200 * 1024 * 1024
+
+
+def build(ids, inputs, have, runner, output, limit=LIMIT):
+    inputs, output = pathlib.Path(inputs), pathlib.Path(output)
+    expected = [(name, (inputs / name).stat().st_size)
+                for name in ids if not name.lower().endswith('.iam')]
+    files = [(inputs / name, name) for name, size in expected
+             if have.get(name) != size]
+    manifest = output / 'ids.txt'
+    manifest.write_text('\n'.join(ids) + '\n')
+    files += [(manifest, 'ids.txt'), (pathlib.Path(runner), 'run-parts.ps1')]
+    expected += [(name, path.stat().st_size) for path, name in files[-2:]]
+    archives = []
+    batch = []
+
+    def write(path, entries, mode='w'):
+        with zipfile.ZipFile(path, mode, zipfile.ZIP_DEFLATED) as archive:
+            for source, name in entries:
+                archive.write(source, name)
+
+    for entry in files:
+        path = output / ('parts-%03d.zip' % len(archives))
+        write(path, [entry], 'a' if batch else 'w')
+        if path.stat().st_size > limit:
+            if not batch:
+                raise ValueError('input exceeds archive size limit: ' + entry[1])
+            write(path, batch)
+            archives.append(path)
+            batch = []
+            path = output / ('parts-%03d.zip' % len(archives))
+            write(path, [entry])
+            if path.stat().st_size > limit:
+                raise ValueError('input exceeds archive size limit: ' + entry[1])
+        batch.append(entry)
+    if batch:
+        archives.append(path)
+    return archives, expected
+
+
+if __name__ == '__main__':
+    import sys
+    ids_file, inputs, have_file, runner, output = sys.argv[1:]
+    have = {}
+    for line in pathlib.Path(have_file).read_text().splitlines():
+        name, separator, size = line.rpartition(' ')
+        if separator and size.isdigit():
+            have[name] = int(size)
+    archives, expected = build(pathlib.Path(ids_file).read_text().splitlines(),
+                               inputs, have, runner, output)
+    pathlib.Path(output, 'expected.ps1').write_text(
+        '$expected=@{' + ';'.join("'%s'=%d" % pair for pair in expected) + '};')
+    for path in archives:
+        print(path)
