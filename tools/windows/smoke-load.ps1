@@ -1,13 +1,19 @@
-# Smoke run on the XPS: install the add-in, start OUR OWN Inventor 2016, check the add-in loaded and the ribbon panel exists,
+# Smoke run on the Windows test machine: install the add-in, start OUR OWN Inventor 2016, check the add-in loaded and the ribbon panel exists,
 # take a window screenshot, then quit our Inventor and remove the add-in files again.
-# Run it as an interactive scheduled task (see tools/xps-smoke.sh); it follows the winbox rules in inv-guard.ps1:
+# Run it as an interactive scheduled task (see tools/windows-smoke.sh); it follows the CAD-box guard rules in inv-guard.ps1:
 # refuses when any Inventor is already running, writes the active-run marker, never closes a document it did not open.
-param([string]$Tag = 'invexp-A', [string]$Src = 'C:\Users\Ray\FixtureBuilder\dutchman-inv\src\addin\out')
-$base = 'C:\Users\Ray\FixtureBuilder'
-$work = Join-Path $base 'dutchman-inv'
+# -Work: the exporter folder on this machine; -GuardDir: folder with inv-guard.ps1; -GuardBase: folder the guard keeps its pid files in.
+param([string]$Tag = 'invexp-A',
+      [Parameter(Mandatory=$true)][string]$Work,
+      [Parameter(Mandatory=$true)][string]$GuardDir,
+      [Parameter(Mandatory=$true)][string]$GuardBase,
+      [string]$Src = '')
+if (-not $Src) { $Src = Join-Path $Work 'src\addin\out' }
+$base = $GuardBase
+$work = $Work
 $log = Join-Path $work "run-$Tag.log"
 $marker = 'C:\FixtureOut\.active-run.json'
-. (Join-Path $base 'runner\inv-guard.ps1')
+. (Join-Path $GuardDir 'inv-guard.ps1')
 $script:GuardLog = $log
 function Log($m) { Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format o), $m) }
 Set-Content $log ("{0} start" -f (Get-Date -Format o))

@@ -1,4 +1,4 @@
-param([string]$Out = 'C:\Users\Ray\FixtureBuilder\dutchman-inv\desktop.png')
+param([string]$Out = (Join-Path $PSScriptRoot 'desktop.png'))
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds

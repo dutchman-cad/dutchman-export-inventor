@@ -1,9 +1,10 @@
 param([Parameter(Mandatory=$true)][string]$Tag,
-      [Parameter(Mandatory=$true)][string]$IdFile)
+      [Parameter(Mandatory=$true)][string]$IdFile,
+      [Parameter(Mandatory=$true)][string]$GuardDir) # folder with inv-guard.ps1 and batch-lib.ps1
 $ErrorActionPreference = 'Stop'
 if ($Tag -notmatch '^[A-Za-z0-9_-]+$') { throw 'invalid tag' }
-. 'C:\Users\Ray\FixtureBuilder\runner\inv-guard.ps1'
-. 'C:\Users\Ray\FixtureBuilder\runner\batch-lib.ps1'
+. (Join-Path $GuardDir 'inv-guard.ps1')
+. (Join-Path $GuardDir 'batch-lib.ps1')
 $out = "C:\FixtureOut\invexp-$Tag"
 $marker = 'C:\FixtureOut\.active-run.json'
 $progress = "C:\FixtureOut\run-invexp-$Tag.progress"
