@@ -362,6 +362,20 @@ fn emit_extrude(
         p.insert("targets".into(), json!(arr_of(item, "targets")));
     }
     match str_of(extent, "type") {
+        Some("to") => {
+            p.insert("to".into(), need_val(extent, "to", &what)?.clone());
+            p.insert(
+                "extend_to_face".into(),
+                json!(extent
+                    .get("extend_to_face")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)),
+            );
+            p.insert(
+                "direction".into(),
+                json!(str_of(extent, "direction").unwrap_or("positive")),
+            );
+        }
         Some("distance") => {
             p.insert(
                 "distance".into(),
@@ -669,6 +683,18 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 }
                 "sheet_face" => emit_sheet_face(item, &sketches, &mut commands)?,
                 "sheet_flange" => emit_sheet_flange(item, &mut commands)?,
+                "shell" => {
+                    commands.push(cmd(
+                        "solid.shell",
+                        json!({
+                            "name": name,
+                            "thickness": need_num(item, "thickness_mm", "shell")?,
+                            "direction": need_str(item, "direction", "shell")?,
+                            "faces": need_val(item, "faces", "shell")?,
+                            "tangent_chain": false,
+                        }),
+                    ));
+                }
                 "chamfer" => emit_chamfer(item, &mut commands)?,
                 "extrude" => emit_extrude(item, &sketches, &mut commands, &mut warnings)?,
                 "rectangular_pattern" | "circular_pattern" => {

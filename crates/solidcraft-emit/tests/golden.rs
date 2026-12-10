@@ -402,3 +402,17 @@ fn coil_matches_golden() {
 fn sweep_matches_golden() {
     check("sweep");
 }
+
+#[test]
+fn shell_matches_golden() {
+    check("shell");
+}
+#[test]
+fn split_matches_golden() {
+    check("split");
+}
+
+#[test]
+fn extrude_to_matches_golden() {
+    check("extrude_to");
+}
