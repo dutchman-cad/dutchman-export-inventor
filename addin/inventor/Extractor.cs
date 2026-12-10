@@ -397,7 +397,6 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
-            if (f.IsTwoDirectional) throw new UnsupportedException("two-directional extrusion requires both taper angles and start conditions, which are not translated");
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile(profile, out sb, out sk);
@@ -415,10 +414,7 @@ namespace Dutchman.Export.Inv
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
                     string dir2 = Direction(d2.Direction);
-                    if (dir == "symmetric" || dir2 == "symmetric" || dir == dir2)
-                        throw new UnsupportedException("two-sided extrusion extents must have opposite directions");
-                    bool firstPositive = (dir == "positive") != flip;
-                    extent = ModelBuilder.TwoSidesExtent(firstPositive ? d : (double)d2.Distance.Value, firstPositive ? (double)d2.Distance.Value : d);
+                    extent = ModelBuilder.DirectedTwoSidesExtent(d, (double)d2.Distance.Value, dir, dir2, flip);
                 }
                 else
                 {
@@ -441,6 +437,12 @@ namespace Dutchman.Export.Inv
             try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
             catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
             if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
+            if (f.IsTwoDirectional)
+            {
+                double taperTwo = Units.RadToDeg(ParameterValue(Property(f, "TaperAngleTwo")));
+                if (Math.Abs(taperTwo) > 1e-9)
+                    throw new UnsupportedException("the second extrusion side is tapered");
+            }
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
             if (!suppressed) _hasBody = true;

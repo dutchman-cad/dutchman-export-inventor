@@ -87,6 +87,17 @@ namespace Dutchman.Export
             return new JObj().Add("type", "two_sides").Add("distance_mm", a).Add("distance2_mm", b);
         }
 
+        public static JObj DirectedTwoSidesExtent(double firstCm, double secondCm,
+            string firstDirection, string secondDirection, bool flipped)
+        {
+            if ((firstDirection != "positive" && firstDirection != "negative") ||
+                (secondDirection != "positive" && secondDirection != "negative") ||
+                firstDirection == secondDirection)
+                throw new InvalidOperationException("two-sided extrusion extents must have opposite directions");
+            bool firstPositive = (firstDirection == "positive") != flipped;
+            return TwoSidesExtent(firstPositive ? firstCm : secondCm, firstPositive ? secondCm : firstCm);
+        }
+
         public static JObj ThroughAllExtent(string direction)
         {
             return new JObj().Add("type", "through_all").Add("direction", direction);

@@ -76,6 +76,14 @@ namespace Dutchman.Export.Tests
 
         private static void SketchTests()
         {
+            Check(W(ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "negative", false)) ==
+                W(ModelBuilder.TwoSidesExtent(1, 2)), "two sides preserve distances");
+            Check(W(ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "negative", true)) ==
+                W(ModelBuilder.TwoSidesExtent(2, 1)), "flipped normal swaps distances");
+            bool invalidSides = false;
+            try { ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "positive", false); }
+            catch (InvalidOperationException) { invalidSides = true; }
+            Check(invalidSides, "same-direction extents are refused");
             SketchBuilder sb = new SketchBuilder("t1", "Sketch1", false);
             sb.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
             string l1 = sb.AddLine(0, 0, 4, 0, false);
