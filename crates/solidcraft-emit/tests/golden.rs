@@ -101,7 +101,7 @@ fn refusal_reason_survives_emission() {
 }
 
 #[test]
-fn single_loop_profile_keeps_outer_identity() {
+fn single_outer_loop_is_a_curve_selection() {
     let model = read(repo_root().join("tests/models/box.json"));
     let emitted = emit(&model).unwrap();
     let commands = emitted.script["commands"].as_array().unwrap();
@@ -110,8 +110,8 @@ fn single_loop_profile_keeps_outer_identity() {
         .find(|c| c["command"] == "solid.extrude")
         .unwrap();
     let profile = &extrude["params"]["profiles"][0];
-    assert!(profile.get("curves").is_none());
-    assert_eq!(profile["loops"][0]["outer"], json!(true));
+    assert!(profile.get("loops").is_none());
+    assert_eq!(profile["curves"], json!(["l1", "l2", "l3", "l4"]));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn point_profile_pick_is_an_exact_region() {
 }
 
 #[test]
-fn profiles_without_a_point_each_keep_every_profile_on_loops() {
+fn profiles_without_a_point_each_drop_every_point_pick() {
     // SolidCraft refuses one command mixing loop and point picks.
     let model = json!({"schema": "dutchman-export.model/1", "timeline": [
         {"kind":"sketch", "id":"s", "name":"Sketch", "plane":{"standard":"XY"}},
@@ -248,10 +248,7 @@ fn profiles_without_a_point_each_keep_every_profile_on_loops() {
     let params = &result.script["commands"][2]["params"];
     assert_eq!(
         params["profiles"],
-        json!([
-            {"loops":[{"curves":["a"], "outer":true}]},
-            {"loops":[{"curves":["b"], "outer":true}]}
-        ])
+        json!([{"curves":["a"]}, {"curves":["b"]}])
     );
     assert!(params.get("exact_regions").is_none());
 }
@@ -280,6 +277,21 @@ fn several_fillet_radii_are_one_command() {
     let commands = result.script["commands"].as_array().unwrap();
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0]["params"]["edge_radii"], json!([1.0, 2.0]));
+}
+
+#[test]
+fn body_move_matches_golden() {
+    check("move");
+}
+
+#[test]
+fn body_remove_matches_golden() {
+    check("remove");
+}
+
+#[test]
+fn two_sided_revolve_matches_golden() {
+    check("revolve_two_sides");
 }
 
 #[test]
@@ -313,5 +325,191 @@ fn sheet_face_and_chamfer_refuse_incomplete_or_asymmetric_inputs() {
             .unwrap()
             .iter()
             .any(|c| c["command"] == "sheet.manage_rules" || c["command"] == "solid.chamfer"));
+    }
+}
+
+#[test]
+fn sweep_matches_golden() {
+    check("sweep");
+}
+
+#[test]
+fn sweep_refuses_missing_path_sketch_and_unverified_taper() {
+    let mut model = read(repo_root().join("tests/models/sweep.json"));
+    model["timeline"][2]["path"][0]["sketch"] = json!("missing");
+    let result = emit(&model).unwrap();
+    assert!(result
+        .warnings
+        .iter()
+        .any(|w| w.contains("unknown path sketch")));
+    model["timeline"][2]["path"][0]["sketch"] = json!("path");
+    model["timeline"][2]["taper_deg"] = json!(2);
+    let result = emit(&model).unwrap();
+    assert!(result.warnings.iter().any(|w| w.contains("taper_deg")));
+    assert!(!result.script.to_string().contains("solid.sweep"));
+}
+
+#[test]
+fn centered_thin_wall_matches_golden() {
+    check("thin_center");
+}
+
+#[test]
+fn base_step_matches_golden_and_returns_sidecar() {
+    check("base_step");
+    let model = read(repo_root().join("tests/models/base_step.json"));
+    let emitted = emit(&model).unwrap();
+    assert_eq!(emitted.sidecars.len(), 1);
+    assert_eq!(emitted.sidecars[0].path, "base-0-0.step");
+    assert_eq!(
+        emitted.sidecars[0].text,
+        model["timeline"][0]["step_bodies"][0]["step_text"]
+    );
+}
+
+#[test]
+fn base_step_refuses_wire_payload_by_body_name() {
+    let result = emit(&json!({"schema":solidcraft_emit::MODEL_SCHEMA,"timeline":[{
+        "kind":"base_step","name":"Base","step_bodies":[{"name":"Wire","step_text":"ISO-10303-21;"}]
+    }]}))
+    .unwrap();
+    assert!(result.sidecars.is_empty());
+    assert_eq!(result.script["commands"], json!([]));
+    assert!(result.warnings[0].contains("Wire"));
+}
+
+#[test]
+fn split_names_match_geometry_not_collection_order() {
+    check("split_names");
+}
+
+#[test]
+fn ambiguous_split_names_are_refused() {
+    let mut model = read(repo_root().join("tests/models/split_names.json"));
+    let split = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["kind"] == "split")
+        .unwrap();
+    split["result_bodies"][0]["center_of_mass_mm"] = json!([20, 15, 5]);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("ambiguous result centroid")));
+    assert!(!emitted.script.to_string().contains("body.rename"));
+}
+
+#[test]
+fn refused_two_sided_extrusion_cannot_become_an_empty_script() {
+    let model = json!({"schema":"dutchman-export.model/1", "timeline":[{
+        "kind":"unsupported", "name":"SyntheticExtrude", "fusion_type":"ExtrudeFeature",
+        "reason":"two-sided extrusion extents must have opposite directions"
+    }]});
+    assert!(emit(&model).unwrap_err().contains("two-sided extrusion"));
+}
+
+#[test]
+fn crossed_rectangle_matches_golden() {
+    check("crossed_rectangle");
+}
+
+#[test]
+fn disconnected_new_body_regions_are_emitted() {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    let feature = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["kind"] == "extrude")
+        .unwrap();
+    let profile = feature["profiles"][0].clone();
+    feature["profiles"] = json!([profile.clone(), profile]);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty());
+    assert!(emitted.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["command"] == "solid.extrude"
+            && c["params"]["profiles"].as_array().unwrap().len() == 2));
+}
+
+#[test]
+fn sheet_flange_matches_golden() {
+    check("sheet_flange");
+}
+
+#[test]
+fn flange_unknown_override_is_refused() {
+    let mut model = read(repo_root().join("tests/models/sheet_flange.json"));
+    model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["parameters"]["offset"] = json!(5);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("unrecognized parameter")));
+}
+
+#[test]
+fn rectangular_pattern_matches_golden() {
+    check("rectangular_pattern");
+}
+
+#[test]
+fn circular_pattern_matches_golden() {
+    check("circular_pattern");
+}
+
+#[test]
+fn coil_matches_golden() {
+    check("coil");
+}
+
+#[test]
+fn inventor_sweep_matches_golden() {
+    check("sweep_inventor");
+}
+
+#[test]
+fn shell_matches_golden() {
+    check("shell");
+}
+#[test]
+fn split_matches_golden() {
+    check("split");
+}
+
+#[test]
+fn extrude_to_matches_golden() {
+    check("extrude_to");
+}
+
+#[test]
+fn both_sweep_forms_keep_translation_refusals() {
+    for fixture in ["sweep", "sweep_inventor"] {
+        for (key, value) in [
+            ("twist_deg", json!(3)),
+            ("taper_deg", json!(2)),
+            ("rails", json!([])),
+        ] {
+            let mut model = read(repo_root().join(format!("tests/models/{fixture}.json")));
+            model["timeline"][2][key] = value;
+            let emitted = emit(&model).unwrap();
+            assert!(emitted
+                .warnings
+                .iter()
+                .any(|w| w.contains(key) || w.contains("guide rails")));
+            assert!(!emitted.script["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["command"] == "solid.sweep"));
+        }
     }
 }
