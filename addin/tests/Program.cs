@@ -32,6 +32,7 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
+            PatternTests();
             UnitTests();
             JsonTests();
             GeometryTests();
@@ -70,6 +71,23 @@ namespace Dutchman.Export.Tests
                 Check((string)item.Get("reason") == ModelBuilder.UnsupportedReason(type),
                     "flange refusal retains named missing options");
             }
+        }
+
+        private static void PatternTests()
+        {
+            JObj spacing = ModelBuilder.PatternDirection(new[] {2.0,0.0,0.0}, 3, 2, false, false);
+            Check(W(spacing).Contains("count_spacing"), "pattern spacing mode");
+            Check(W(spacing.Get("dir")) == "[-1,0,0]", "pattern direction normalized and reversed");
+            Near((double)spacing.Get("spacing"), 20, "pattern cm to mm");
+            JObj extent = ModelBuilder.PatternDirection(new[] {0.0,1.0,0.0}, 4, 6, true, true);
+            Near((double)extent.Get("extent"), 60, "pattern extent retained");
+            bool refused = false;
+            try { ModelBuilder.PatternDirection(new[] {1.0,0.0,0.0}, 2.5, 1, false, true); }
+            catch (InvalidOperationException ex) { refused = ex.Message.StartsWith("pattern_count:"); }
+            Check(refused, "fractional pattern count refused by name");
+            JObj pattern = ModelBuilder.Pattern("p", "Grid", false, false, false, new JArr("Hole1"), new JObj());
+            Check(W(pattern).Contains("rectangular_pattern"), "pattern kind");
+            Check(W(pattern).Contains("Hole1"), "pattern parents retained");
         }
 
         private static Region Rectangle(double x, double y, double width, double height, string prefix)

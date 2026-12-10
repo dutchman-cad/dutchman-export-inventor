@@ -382,3 +382,13 @@ fn flange_unknown_override_is_refused() {
         .iter()
         .any(|w| w.contains("unrecognized parameter")));
 }
+
+#[test]
+fn rectangular_pattern_matches_golden() {
+    check("rectangular_pattern");
+}
+
+#[test]
+fn circular_pattern_matches_golden() {
+    check("circular_pattern");
+}

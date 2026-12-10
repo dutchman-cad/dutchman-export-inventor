@@ -11,3 +11,4 @@ __pycache__/
 *.solidcraft.json.tmp
 
 /.lane/
+/COMMIT_MSG.txt

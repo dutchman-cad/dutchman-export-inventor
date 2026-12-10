@@ -115,6 +115,8 @@ namespace Dutchman.Export.Inv
         {
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
+            if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
+                return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             switch (f.Type)
@@ -494,6 +496,97 @@ namespace Dutchman.Export.Inv
                 .Add("bend_relief_shape", "tear").Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
                 .Add("suppressed", suppressed).Add("parameters", parameters);
+        }
+
+        private static object Indexed(object source, int index)
+        {
+            return source.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty,
+                null, source, new object[] { index });
+        }
+
+        private static double[] PatternVector(object entity, out double[] origin)
+        {
+            object geometry = Property(entity, "Geometry");
+            Line line = geometry as Line;
+            LineSegment segment = geometry as LineSegment;
+            UnitVector direction;
+            Point point;
+            if (line != null) { direction = line.Direction; point = line.RootPoint; }
+            else if (segment != null)
+            { direction = segment.Direction; point = segment.StartPoint; }
+            else throw new UnsupportedException("pattern_curved_path: only straight edges and work axes are supported");
+            origin = new double[] { point.X, point.Y, point.Z };
+            return new double[] { direction.X, direction.Y, direction.Z };
+        }
+
+        private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
+        {
+            object definition = Property(feature, "Definition");
+            string compute = EnumName(Property(definition, "ComputeType"), "PatternComputeTypeEnum");
+            if (compute != "kIdenticalCompute")
+                throw new UnsupportedException("pattern_compute_type: " + compute);
+            object collection = Property(definition, "ParentFeatures");
+            JArr parents = new JArr();
+            bool? bodies = null;
+            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+            {
+                object parent = Indexed(collection, i);
+                bool body = parent is SurfaceBody;
+                if (!(parent is PartFeature) && !body)
+                    throw new UnsupportedException("pattern_parent_type: only features and solid bodies are supported");
+                if (bodies.HasValue && bodies.Value != body)
+                    throw new UnsupportedException("pattern_mixed_parents: features and bodies cannot be mixed");
+                bodies = body;
+                parents.Add(Convert.ToString(Property(parent, "Name")));
+            }
+            // Inventor's element ordering differs for two directions. Refuse skips until
+            // their placement coordinates can be recovered, rather than guessing indices.
+            object elements = Property(feature, "PatternElements");
+            for (int i = 1; i <= Convert.ToInt32(Property(elements, "Count")); i++)
+                if (Convert.ToBoolean(Property(Indexed(elements, i), "Suppressed")))
+                    throw new UnsupportedException("pattern_skipped_instances: suppressed placements cannot yet be mapped exactly");
+            JObj parameters = new JObj().Add("join", !bodies.GetValueOrDefault());
+            double[] origin;
+            if (circular)
+            {
+                double[] axis = PatternVector(Property(definition, "AxisEntity"), out origin);
+                double count = ParameterValue(Property(definition, "Count"));
+                if (count < 2 || count != Math.Truncate(count) || count > 10000)
+                    throw new UnsupportedException("pattern_count: invalid circular count");
+                double angle = Units.RadToDeg(ParameterValue(Property(definition, "Angle")));
+                bool fit = Convert.ToBoolean(Property(definition, "FitWithinAngle"));
+                if (!fit)
+                {
+                    // A full turn has no duplicate endpoint in SolidCraft.
+                    angle = Math.Abs(angle * count - 360) < 1e-8 ? 360 : angle * (count - 1);
+                }
+                if (angle <= 0 || angle > 360)
+                    throw new UnsupportedException("pattern_angle: overlapping or invalid angular range");
+                parameters.Add("axis", new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
+                    .Add("dir", Units.Vector3(axis[0], axis[1], axis[2])))
+                    .Add("count", (int)count).Add("angle", angle)
+                    .Add("reversed", !Convert.ToBoolean(Property(definition, "NaturalAxisDirection")));
+            }
+            else
+            {
+                foreach (string axis in new string[] { "X", "Y" })
+                {
+                    double count = ParameterValue(Property(definition, axis + "Count"));
+                    if (axis == "Y" && count == 1) continue;
+                    string mode = EnumName(Property(definition, axis + "SpacingType"), "PatternSpacingTypeEnum");
+                    if (mode != "kDefault" && mode != "kFitToPathLength")
+                        throw new UnsupportedException("pattern_spacing_type: " + mode);
+                    double[] vector = PatternVector(Property(definition, axis + "DirectionEntity"), out origin);
+                    JObj d = ModelBuilder.PatternDirection(vector, count,
+                        ParameterValue(Property(definition, axis + "Spacing")), mode == "kFitToPathLength",
+                        Convert.ToBoolean(Property(definition, "Natural" + axis + "Direction")));
+                    string suffix = axis == "X" ? "1" : "2";
+                    foreach (KeyValuePair<string, object> pair in d.Items)
+                        parameters.Add(pair.Key + suffix, pair.Value);
+                }
+            }
+            return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
+                bodies.GetValueOrDefault(), parents, parameters);
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)

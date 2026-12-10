@@ -606,6 +606,20 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 "sheet_flange" => emit_sheet_flange(item, &mut commands)?,
                 "chamfer" => emit_chamfer(item, &mut commands)?,
                 "extrude" => emit_extrude(item, &sketches, &mut commands, &mut warnings)?,
+                "rectangular_pattern" | "circular_pattern" => {
+                    let params = need_val(item, "parameters", "pattern")?;
+                    if !params.is_object() {
+                        return Err(format!("pattern {name}: parameters must be an object"));
+                    }
+                    commands.push(cmd(
+                        if kind == "rectangular_pattern" {
+                            "solid.pattern.rectangular"
+                        } else {
+                            "solid.pattern.circular"
+                        },
+                        params.clone(),
+                    ));
+                }
                 "mirror" => {
                     let selection = if item.get("bodies").is_some() {
                         "bodies"
