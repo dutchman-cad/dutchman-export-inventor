@@ -17,7 +17,7 @@ paste the printed lines (`model ...`, notes) and the part names. Where the parts
 and the warnings that were printed. For a change that adds a feature kind, include a part that uses it and the
 mass-property comparison from `validate`.
 
-`tools/xps-smoke.sh` and `tools/xps/` are the scripts the maintainers use on their Inventor machine; they
+`tools/windows-*.sh` and `tools/windows/` are the scripts the maintainers use on their Windows Inventor test machine (described by environment variables, see `tools/WINDOWS-RUN.md`); they
 follow its rules (only our own Inventor instance, never close a document we did not open).
 
 ## Setup
