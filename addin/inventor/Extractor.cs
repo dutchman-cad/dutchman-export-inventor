@@ -451,7 +451,38 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { throw new UnsupportedException("flange " + name + " could not be read exactly: " + ex.Message); }
         }
 
+        // Probe every independent option before deciding whether a feature is representable.
+        // Property availability differs across Inventor releases; missing is never default.
+        private static object FlangePath(object definition, string path)
+        {
+            object value = definition;
+            foreach (string part in path.Split('.'))
+            {
+                if (value == null) return null;
+                value = Property(value, part);
+            }
+            return value;
+        }
+
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
+        {
+            object definition = FlangeProperty(f, "Definition");
+            string audit = ModelBuilder.FlangeAudit(contour,
+                delegate(string path) { return FlangePath(definition, path); });
+            try
+            {
+                ReadFlangeCore(f, name, suppressed, contour);
+                // EdgeSet and corner defaults must be proven, rather than inherited from
+                // SolidCraft's active sheet rule. The audit records the source read failures.
+                throw new UnsupportedException("flange per-edge width extents/offsets and corner miter/relief have no verified mapping");
+            }
+            catch (UnsupportedException ex)
+            {
+                throw new UnsupportedException(ex.Message + "; " + audit);
+            }
+        }
+
+        private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
         {
             object d = FlangeProperty(f, "Definition");
             object extent = FlangeProperty(d, contour ? "Extent" : "HeightExtent");
