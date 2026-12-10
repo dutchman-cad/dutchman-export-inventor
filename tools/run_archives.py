@@ -53,7 +53,7 @@ if __name__ == '__main__':
             have[name] = int(size)
     archives, expected = build(pathlib.Path(ids_file).read_text().splitlines(),
                                inputs, have, runner, output)
-    pathlib.Path(output, 'expected.ps1').write_text(
-        '$expected=@{' + ';'.join("'%s'=%d" % pair for pair in expected) + '};')
+    # name<TAB>size per line: uploaded as one small file and checked on the machine (a long inline list would pass the command-line limit)
+    pathlib.Path(output, 'expected.txt').write_text(''.join('%s\t%d\n' % pair for pair in expected))
     for path in archives:
         print(path)
