@@ -14,8 +14,7 @@ if [[ ${1:-} == --inputs-from ]]; then from=${2:-}; shift 2 || true; [[ $from =~
 tag=$1
 [[ $tag =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "$root/.lane"
-work=$(mktemp -d "$root/.lane/upload.XXXXXX"); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 manifest="$work/ids-$tag.txt"
 # Validate the entire set before uploading anything. No paths or ambiguous ids.
 python3 -I - "$2" "$3" "$manifest" "$dry" <<'PY'
@@ -67,8 +66,8 @@ while IFS= read -r archive; do
   result=$(wr "\$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; \$z=[IO.Compression.ZipFile]::OpenRead('$base\\$archive_name'); try { \$count=0; foreach (\$e in \$z.Entries) { \$t=Join-Path '$base' \$e.Name; [IO.Compression.ZipFileExtensions]::ExtractToFile(\$e,\$t,\$true); if ((Get-Item -LiteralPath \$t).Length -ne \$e.Length) { throw 'unpacked size mismatch' }; \$count++ }; if (\$count -ne \$z.Entries.Count) { throw 'unpacked count mismatch' } } finally { \$z.Dispose() }; Remove-Item -LiteralPath '$base\\$archive_name'; 'ARCHIVE-OK'")
   [[ $result == *'ARCHIVE-OK'* ]] || { echo 'archive verification failed'; exit 4; }
 done < "$work/archives.txt"
-expected=$(cat "$work/expected.ps1")
-result=$(wr "\$ErrorActionPreference='Stop'; $expected \$count=0; foreach (\$name in \$expected.Keys) { \$f=Get-Item -LiteralPath (Join-Path '$base' \$name); if (\$f.Length -ne \$expected[\$name]) { throw 'input size mismatch' }; \$count++ }; if (\$count -ne \$expected.Count) { throw 'input count mismatch' }; 'INPUTS-OK'")
+put "$work/expected.txt"
+result=$(wr "\$ErrorActionPreference='Stop'; \$n=0; foreach (\$l in Get-Content -LiteralPath '$base\\expected.txt') { if (-not \$l) { continue }; \$p=\$l.Split([char]9); \$f=Get-Item -LiteralPath (Join-Path '$base' \$p[0]); if (\$f.Length -ne [long]\$p[1]) { throw ('input size mismatch: ' + \$p[0]) }; \$n++ }; Remove-Item -LiteralPath '$base\\expected.txt'; 'INPUTS-OK ' + \$n")
 [[ $result == *'INPUTS-OK'* ]] || { echo 'input verification failed'; exit 4; }
 wr "\$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $base\\run-parts.ps1 -Tag $tag -IdFile $base\\ids.txt -GuardDir \"$INV_GUARD_DIR\"'; \$p=New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive -RunLevel Limited; Register-ScheduledTask -TaskName InvExport-$tag -Action \$a -Principal \$p | Out-Null; Start-ScheduledTask InvExport-$tag"
 echo "Watch: win-run $INV_BOX 'Get-Content C:\\FixtureOut\\run-invexp-$tag.progress'"
