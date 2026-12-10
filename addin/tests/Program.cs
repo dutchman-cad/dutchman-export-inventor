@@ -55,6 +55,18 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            var reads = new List<string>();
+            string audit = ModelBuilder.FlangeAudit(true, delegate(string path) {
+                reads.Add(path);
+                if (path == "Edge") throw new InvalidOperationException("missing API member");
+                return path == "Face" ? null : new object();
+            });
+            Check(audit.Contains("Edge=unavailable"), "attachment read failure is explicit");
+            Check(audit.Contains("Face=null"), "null attachment differs from failed read");
+            foreach (string path in new[] { "Extent.Distance", "Extent.Direction", "BendRadius",
+                "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
+                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
+                Check(reads.Contains(path), "audit continues after missing attachment: " + path);
             string edge = ModelBuilder.UnsupportedReason("FlangeFeature");
             foreach (string option in new[] { "edges", "distance/extent type", "height reference",
                 "angle", "bend radius", "bend position", "side/direction", "relief" })

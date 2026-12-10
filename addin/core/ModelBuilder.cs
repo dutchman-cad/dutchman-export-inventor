@@ -35,6 +35,35 @@ namespace Dutchman.Export
         public const string Schema = "dutchman-export.model/1";
 
         // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
+        // The caller supplies the CAD property accessor so this diagnostic contract can
+        // be exercised without Inventor. Probe names are not claims of API availability:
+        // failed reads are included explicitly and must never authorize emission.
+        public static string FlangeAudit(bool contour, Func<string, object> read)
+        {
+            var paths = new List<string> {
+                "BendRadius", "BendOptions.ReliefShape", "BendOptions.ReliefWidth",
+                "BendOptions.ReliefDepth", "EdgeSet.ExtentType", "EdgeSet.WidthExtent",
+                "EdgeSet.Offset", "CornerOptions.MiterType", "CornerOptions.GapSize",
+                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize"
+            };
+            if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
+                "Extent", "Extent.Distance", "Extent.Direction" });
+            else paths.AddRange(new[] { "Edges", "HeightExtent" });
+            var results = new List<string>();
+            foreach (string path in paths)
+            {
+                try
+                {
+                    object value = read(path);
+                    // Avoid COM ToString (often only System.__ComObject) and do not
+                    // serialize source geometry or unconverted CAD parameters.
+                    results.Add(path + (value == null ? "=null" : "=read"));
+                }
+                catch (Exception) { results.Add(path + "=unavailable"); }
+            }
+            return "source flange options: " + String.Join(", ", results.ToArray());
+        }
+
         public static string FlangeOption(string option, string value)
         {
             switch (option + ":" + value)
