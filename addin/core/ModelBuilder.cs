@@ -72,6 +72,14 @@ namespace Dutchman.Export
             }
         }
 
+        /// <summary>Do not guess whether a later NewBody actually merged with an existing body.</summary>
+        public static string CheckedExtrudeOperation(string operation, bool hasBody)
+        {
+            if (operation == "new" && hasBody)
+                throw new InvalidOperationException("extrude_new_body_result_unverified: source NewBody result ownership is unavailable");
+            return operation;
+        }
+
         /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>
         public static JObj DistanceExtent(double distanceCm, string direction)
         {

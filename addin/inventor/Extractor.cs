@@ -400,7 +400,11 @@ namespace Dutchman.Export.Inv
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile(profile, out sb, out sk);
-            string op = Operation(f.Operation);
+            // Read the definition's operation, not the feature wrapper's cached value.
+            object definition = Property(f, "Definition");
+            PartFeatureOperationEnum sourceOperation = (PartFeatureOperationEnum)Convert.ToInt32(
+                Property(definition, "Operation"), System.Globalization.CultureInfo.InvariantCulture);
+            string op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), _hasBody);
             bool flip = InventorNormalFlipped(sk);
 
             JObj extent;

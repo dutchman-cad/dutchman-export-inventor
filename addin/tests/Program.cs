@@ -26,6 +26,12 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
+            Check(ModelBuilder.CheckedExtrudeOperation("new", false) == "new", "first new body");
+            Check(ModelBuilder.CheckedExtrudeOperation("join", true) == "join", "source join");
+            bool refused = false;
+            try { ModelBuilder.CheckedExtrudeOperation("new", true); }
+            catch (InvalidOperationException e) { refused = e.Message.Contains("extrude_new_body_result_unverified"); }
+            Check(refused, "ambiguous subsequent new body is refused");
             UnitTests();
             JsonTests();
             GeometryTests();
