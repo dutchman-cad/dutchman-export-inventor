@@ -12,6 +12,8 @@ namespace Dutchman.Export.Inv
         private readonly ExportContext _ctx = new ExportContext();
         private readonly JArr _timeline = new JArr();
         private bool _hasBody;
+        private bool _profileOnly;
+        private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app)
         {
@@ -113,8 +115,17 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
+                return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
+            if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
+                return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
+            if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
+            if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
+            if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
+            if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
+            if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -134,7 +145,12 @@ namespace Dutchman.Export.Inv
         private SketchBuilder SketchFor(PlanarSketch sk)
         {
             SketchBuilder sb;
-            if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb)) return sb;
+            if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb))
+            {
+                if (!_profileOnly && _partialSketches.Contains(sk.Name))
+                    throw new UnsupportedException(sk.Name + ": partial sketch requires selected-profile validation");
+                return sb;
+            }
             sb = new SketchBuilder(_ctx.NextId(), sk.Name, false);
             sb.Plane = ReadPlane(sk);
             int bad = 0;
@@ -175,9 +191,10 @@ namespace Dutchman.Export.Inv
                 }
                 catch (Exception) { bad++; }
             }
-            if (bad > 0) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
+            if (bad > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
             int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
-            if (other > 0) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            if (other > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
             try { ReadDimensions(sk, sb); }
@@ -272,11 +289,21 @@ namespace Dutchman.Export.Inv
 
         private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar)
         {
+            IList<Region> sourceRegions;
+            return ReadProfile(profile, out sketch, out planar, out sourceRegions);
+        }
+
+        private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar,
+            out IList<Region> sourceRegions)
+        {
             planar = profile.Parent as PlanarSketch;
             if (planar == null) throw new UnsupportedException("the profile is not on a planar sketch");
             sketch = SketchFor(planar);
             List<Region> regions = new List<Region>();
             Region current = null;
+            Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
+            bool needsPoints = false;
+            bool straight = planar.SketchArcs.Count == 0 && planar.SketchCircles.Count == 0;
             for (int i = 1; i <= profile.Count; i++)
             {
                 ProfilePath path = profile[i];
@@ -285,6 +312,7 @@ namespace Dutchman.Export.Inv
                     current = new Region();
                     regions.Add(current);
                 }
+                if (!path.Closed) throw new UnsupportedException(planar.Name + ": open profile path");
                 Loop loop = new Loop(path.AddsMaterial);
                 for (int j = 1; j <= path.Count; j++)
                 {
@@ -293,11 +321,83 @@ namespace Dutchman.Export.Inv
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
                     if (id == null) throw new UnsupportedException("a profile curve is not a line, arc or circle of its sketch");
+                    if (straight)
+                    {
+                        try
+                        {
+                            LineSegment2d piece = pe.Curve as LineSegment2d;
+                            if (piece == null) throw new InvalidOperationException("not an exact line segment");
+                            Point2d a = piece.StartPoint, b = piece.EndPoint;
+                            // Each occurrence can be a different trimmed piece of one parent.
+                            if (SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key) needsPoints = true;
+                            // Keep the original curve id for ordinary loops.
+                            if (needsPoints || SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key)
+                                id = id + "_profile_" + i + "_" + j;
+                            boundary[id] = new double[] { a.X, a.Y, b.X, b.Y };
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
+                    }
+                    if (!straight)
+                    {
+                        try
+                        {
+                            LineSegment2d line = pe.Curve as LineSegment2d;
+                            Arc2d arc = pe.Curve as Arc2d;
+                            string trimmed = null;
+                            if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
+                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                            else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
+                            if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
+                            if (trimmed != key)
+                            {
+                                if (line != null) id = sketch.AddLine(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y, false);
+                                else id = sketch.AddArc(arc.Center.X, arc.Center.Y, arc.StartPoint.X, arc.StartPoint.Y,
+                                    arc.EndPoint.X, arc.EndPoint.Y, arc.Radius, arc.SweepAngle, false);
+                            }
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
+                    }
+                    // Retain topology from each actual profile occurrence, not the whole sketch.
+                    LineSegment2d segment = pe.Curve as LineSegment2d;
+                    Arc2d arcPiece = pe.Curve as Arc2d;
+                    if (segment != null)
+                    {
+                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        bool useX = Math.Abs(b.X-a.X) >= Math.Abs(b.Y-a.Y);
+                        double u = useX ? a.X : a.Y, v = useX ? b.X : b.Y;
+                        loop.Pieces.Add(new BoundaryPiece { Parent = key, Min = Math.Min(u,v), Max = Math.Max(u,v),
+                            Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
+                    }
+                    else if (arcPiece != null)
+                    {
+                        Point2d a = arcPiece.StartPoint, b = arcPiece.EndPoint;
+                        double start = Math.Atan2(a.Y-arcPiece.Center.Y, a.X-arcPiece.Center.X);
+                        double end = start + arcPiece.SweepAngle;
+                        double lo = Math.Min(start,end), hi = Math.Max(start,end);
+                        // Shift copies handle intervals crossing the angular seam.
+                        for (int shift = -1; shift <= 1; shift++)
+                            loop.Pieces.Add(new BoundaryPiece { Parent = key,
+                                Min = lo + shift*2*Math.PI, Max = hi + shift*2*Math.PI,
+                                Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
+                    }
                     loop.Curves.Add(id);
                 }
                 current.Loops.Add(loop);
             }
+            sourceRegions = regions;
             if (regions.Count == 0) throw new UnsupportedException("no profile");
+            if (straight && needsPoints)
+            {
+                List<double[]> lines = new List<double[]>(boundary.Values);
+                foreach (SketchLine line in planar.SketchLines)
+                {
+                    if (line.Construction) continue;
+                    Point2d a = line.StartSketchPoint.Geometry, b = line.EndSketchPoint.Geometry;
+                    lines.Add(new double[] { a.X, a.Y, b.X, b.Y });
+                }
+                try { return ModelBuilder.ExactLineRegions(regions, lines, boundary); }
+                catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
+            }
             return regions;
         }
 
@@ -348,6 +448,191 @@ namespace Dutchman.Export.Inv
             return Convert.ToDouble(Property(source, "Value"), System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        private static object FlangeProperty(object source, string name)
+        {
+            try { return Property(source, name); }
+            catch (Exception ex) { throw new UnsupportedException("flange " + name + " could not be read exactly: " + ex.Message); }
+        }
+
+        // Probe every independent option before deciding whether a feature is representable.
+        // Property availability differs across Inventor releases; missing is never default.
+        private static object FlangePath(object definition, string path)
+        {
+            object value = definition;
+            foreach (string part in path.Split('.'))
+            {
+                if (value == null) return null;
+                value = Property(value, part);
+            }
+            return value;
+        }
+
+        private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
+        {
+            object definition = FlangeProperty(f, "Definition");
+            string audit = ModelBuilder.FlangeAudit(contour,
+                delegate(string path) { return FlangePath(definition, path); });
+            try
+            {
+                ReadFlangeCore(f, name, suppressed, contour);
+                // EdgeSet and corner defaults must be proven, rather than inherited from
+                // SolidCraft's active sheet rule. The audit records the source read failures.
+                throw new UnsupportedException("flange per-edge width extents/offsets and corner miter/relief have no verified mapping");
+            }
+            catch (UnsupportedException ex)
+            {
+                throw new UnsupportedException(ex.Message + "; " + audit);
+            }
+        }
+
+        private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
+        {
+            object d = FlangeProperty(f, "Definition");
+            object extent = FlangeProperty(d, contour ? "Extent" : "HeightExtent");
+            DistanceExtent distance = extent as DistanceExtent;
+            if (distance == null) throw new UnsupportedException("flange distance/extent type is not DistanceExtent (ToEntity and other extents are refused)");
+            string direction = Direction(distance.Direction);
+            if (direction == "symmetric") throw new UnsupportedException("flange symmetric direction is not mapped exactly");
+            double radius = ParameterValue(FlangeProperty(d, "BendRadius"));
+            JObj parameters;
+            try
+            {
+                parameters = ModelBuilder.FlangeDimensions((double)distance.Distance.Value,
+                    contour ? Math.PI / 2 : ParameterValue(FlangeProperty(d, "FlangeAngle")), radius);
+                if (!contour)
+                {
+                    parameters.Add("position", ModelBuilder.FlangeOption("bend position",
+                        EnumName(FlangeProperty(d, "BendPosition"), "BendPositionEnum")));
+                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum",
+                        EnumName(FlangeProperty(d, "HeightDatum"), "FlangeHeightDatumEnum")));
+                }
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            // Relief width/depth and edge overrides cannot be silently inherited from the target rule.
+            // Read the source settings before rejecting options without a proven equivalent.
+            object bend = FlangeProperty(d, "BendOptions");
+            string relief = EnumName(FlangeProperty(bend, "ReliefShape"), "BendReliefShapeEnum");
+            if (relief != "kTearReliefShape")
+                throw new UnsupportedException("flange relief width/depth for " + relief + " cannot be overridden exactly by sheet.flange");
+            if (contour)
+            {
+                // Attached contour flanges need explicit attachment translation; a new contour body
+                // is not an equivalent replacement for an Inventor feature on an existing sheet.
+                Profile profile = (Profile)FlangeProperty(d, "Profile");
+                SketchBuilder sb; PlanarSketch sk;
+                ReadProfile(profile, out sb, out sk);
+                throw new UnsupportedException("contour flange attachment edges and material side are not mapped exactly");
+            }
+            EdgeCollection edges = (EdgeCollection)FlangeProperty(d, "Edges");
+            if (edges.Count == 0) throw new UnsupportedException("flange Edges is empty");
+            JArr points = new JArr();
+            for (int i = 1; i <= edges.Count; i++)
+            {
+                Edge edge = (Edge)edges[i];
+                if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
+                double[] point = PointOn(edge);
+                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
+            }
+            // Non-default edge extents can trim or split a flange independently of its height.
+            object edgeSet = FlangeProperty(d, "EdgeSet");
+            if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
+            parameters.Add("type", "edge").Add("edges", points).Add("flip", direction == "negative")
+                .Add("bend_relief_shape", "tear").Add("name", name);
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
+                .Add("suppressed", suppressed).Add("parameters", parameters);
+        }
+
+        private static object Indexed(object source, int index)
+        {
+            return source.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty,
+                null, source, new object[] { index });
+        }
+
+        private static double[] PatternVector(object entity, out double[] origin)
+        {
+            object geometry = Property(entity, "Geometry");
+            Line line = geometry as Line;
+            LineSegment segment = geometry as LineSegment;
+            UnitVector direction;
+            Point point;
+            if (line != null) { direction = line.Direction; point = line.RootPoint; }
+            else if (segment != null)
+            { direction = segment.Direction; point = segment.StartPoint; }
+            else throw new UnsupportedException("pattern_curved_path: only straight edges and work axes are supported");
+            origin = new double[] { point.X, point.Y, point.Z };
+            return new double[] { direction.X, direction.Y, direction.Z };
+        }
+
+        private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
+        {
+            object definition = Property(feature, "Definition");
+            string compute = EnumName(Property(definition, "ComputeType"), "PatternComputeTypeEnum");
+            if (compute != "kIdenticalCompute")
+                throw new UnsupportedException("pattern_compute_type: " + compute);
+            object collection = Property(definition, "ParentFeatures");
+            JArr parents = new JArr();
+            bool? bodies = null;
+            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+            {
+                object parent = Indexed(collection, i);
+                bool body = parent is SurfaceBody;
+                if (!(parent is PartFeature) && !body)
+                    throw new UnsupportedException("pattern_parent_type: only features and solid bodies are supported");
+                if (bodies.HasValue && bodies.Value != body)
+                    throw new UnsupportedException("pattern_mixed_parents: features and bodies cannot be mixed");
+                bodies = body;
+                parents.Add(Convert.ToString(Property(parent, "Name")));
+            }
+            // Inventor's element ordering differs for two directions. Refuse skips until
+            // their placement coordinates can be recovered, rather than guessing indices.
+            object elements = Property(feature, "PatternElements");
+            for (int i = 1; i <= Convert.ToInt32(Property(elements, "Count")); i++)
+                if (Convert.ToBoolean(Property(Indexed(elements, i), "Suppressed")))
+                    throw new UnsupportedException("pattern_skipped_instances: suppressed placements cannot yet be mapped exactly");
+            JObj parameters = new JObj().Add("join", !bodies.GetValueOrDefault());
+            double[] origin;
+            if (circular)
+            {
+                double[] axis = PatternVector(Property(definition, "AxisEntity"), out origin);
+                double count = ParameterValue(Property(definition, "Count"));
+                if (count < 2 || count != Math.Truncate(count) || count > 10000)
+                    throw new UnsupportedException("pattern_count: invalid circular count");
+                double angle = Units.RadToDeg(ParameterValue(Property(definition, "Angle")));
+                bool fit = Convert.ToBoolean(Property(definition, "FitWithinAngle"));
+                if (!fit)
+                {
+                    // A full turn has no duplicate endpoint in SolidCraft.
+                    angle = Math.Abs(angle * count - 360) < 1e-8 ? 360 : angle * (count - 1);
+                }
+                if (angle <= 0 || angle > 360)
+                    throw new UnsupportedException("pattern_angle: overlapping or invalid angular range");
+                parameters.Add("axis", new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
+                    .Add("dir", Units.Vector3(axis[0], axis[1], axis[2])))
+                    .Add("count", (int)count).Add("angle", angle)
+                    .Add("reversed", !Convert.ToBoolean(Property(definition, "NaturalAxisDirection")));
+            }
+            else
+            {
+                foreach (string axis in new string[] { "X", "Y" })
+                {
+                    double count = ParameterValue(Property(definition, axis + "Count"));
+                    if (axis == "Y" && count == 1) continue;
+                    string mode = EnumName(Property(definition, axis + "SpacingType"), "PatternSpacingTypeEnum");
+                    if (mode != "kDefault" && mode != "kFitToPathLength")
+                        throw new UnsupportedException("pattern_spacing_type: " + mode);
+                    double[] vector = PatternVector(Property(definition, axis + "DirectionEntity"), out origin);
+                    JObj d = ModelBuilder.PatternDirection(vector, count,
+                        ParameterValue(Property(definition, axis + "Spacing")), mode == "kFitToPathLength",
+                        Convert.ToBoolean(Property(definition, "Natural" + axis + "Direction")));
+                    string suffix = axis == "X" ? "1" : "2";
+                    foreach (KeyValuePair<string, object> pair in d.Items)
+                        parameters.Add(pair.Key + suffix, pair.Value);
+                }
+            }
+            return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
+                bodies.GetValueOrDefault(), parents, parameters);
+        }
+
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)
         {
             if (_hasBody) throw new UnsupportedException("sheet-metal face joining an existing body requires bend and junction translation");
@@ -395,13 +680,75 @@ namespace Dutchman.Export.Inv
                 .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distance)).Add("edges", points);
         }
 
+        private static JArr FacePoints(object collection)
+        {
+            JArr points = new JArr();
+            foreach (Face face in (System.Collections.IEnumerable)collection)
+            {
+                Point p = face.PointOnFace;
+                points.Add(Units.Point3Mm(p.X, p.Y, p.Z));
+            }
+            return points;
+        }
+
+        private JObj ReadShell(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            // Non-default thicknesses must never be flattened to the nominal thickness.
+            object overrides = Property(d, "ThicknessFaceSets");
+            if (Convert.ToInt32(Property(overrides, "Count")) != 0)
+                throw new UnsupportedException("Shell: non-uniform face thickness has no exact SolidCraft shell equivalent");
+            string direction = EnumName(Property(d, "Direction"), "ShellDirectionEnum");
+            string mapped = direction == "kInsideShellDirection" ? "inside" :
+                direction == "kOutsideShellDirection" ? "outside" : null;
+            if (mapped == null) throw new UnsupportedException("Shell: direction " + direction + " is not mapped exactly");
+            double thickness = ParameterValue(Property(d, "Thickness"));
+            if (!(thickness > 0)) throw new UnsupportedException("Shell: thickness must be positive");
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "shell")
+                .Add("suppressed", suppressed).Add("thickness_mm", Units.CmToMm(thickness))
+                .Add("direction", mapped).Add("faces", FacePoints(Property(d, "RemovedFaces")));
+        }
+
+        private JObj ReadSplit(PartFeature f, string name, bool suppressed)
+        {
+            object tool = Property(f, "SplitTool");
+            WorkPlane work = tool as WorkPlane;
+            if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
+            if (!Convert.ToBoolean(Property(f, "SplitBody")))
+                throw new UnsupportedException("Split: face splitting is not yet mapped to solid.split_face");
+            SurfaceBody body = Property(f, "SurfaceBody") as SurfaceBody;
+            if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
+            Plane plane = work.Plane;
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "split")
+                .Add("suppressed", suppressed).Add("body", body.Name)
+                .Add("plane", new JObj().Add("origin", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
+                    .Add("normal", new JArr(plane.Normal.X, plane.Normal.Y, plane.Normal.Z)));
+        }
+
+        private JObj ReadCornerRound(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            double radius = ParameterValue(Property(d, "Radius"));
+            List<double[]> points = new List<double[]>();
+            foreach (Edge edge in (System.Collections.IEnumerable)Property(d, "Edges")) points.Add(PointOn(edge));
+            if (!(radius > 0) || points.Count == 0) throw new UnsupportedException("CornerRound: no positive radius and selected edges");
+            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+        }
+
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
-            if (f.IsTwoDirectional) throw new UnsupportedException("two-directional extrusion requires both taper angles and start conditions, which are not translated");
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile(profile, out sb, out sk);
-            string op = Operation(f.Operation);
+            IList<Region> sourceRegions;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk, out sourceRegions);
+            // Read the definition's operation, not the feature wrapper's cached value.
+            object definition = Property(f, "Definition");
+            PartFeatureOperationEnum sourceOperation = (PartFeatureOperationEnum)Convert.ToInt32(
+                Property(definition, "Operation"), System.Globalization.CultureInfo.InvariantCulture);
+            string op;
+            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), sourceRegions); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 
             JObj extent;
@@ -415,10 +762,7 @@ namespace Dutchman.Export.Inv
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
                     string dir2 = Direction(d2.Direction);
-                    if (dir == "symmetric" || dir2 == "symmetric" || dir == dir2)
-                        throw new UnsupportedException("two-sided extrusion extents must have opposite directions");
-                    bool firstPositive = (dir == "positive") != flip;
-                    extent = ModelBuilder.TwoSidesExtent(firstPositive ? d : (double)d2.Distance.Value, firstPositive ? (double)d2.Distance.Value : d);
+                    extent = ModelBuilder.DirectedTwoSidesExtent(d, (double)d2.Distance.Value, dir, dir2, flip);
                 }
                 else
                 {
@@ -432,6 +776,18 @@ namespace Dutchman.Export.Inv
                 string dir = Direction(ta.Direction);
                 extent = ModelBuilder.ThroughAllExtent(flip ? ModelBuilder.FlipDirection(dir) : dir);
             }
+            else if (f.ExtentType == PartFeatureExtentEnum.kToExtent)
+            {
+                if (f.IsTwoDirectional) throw new UnsupportedException("kToExtent: two-directional To extents are not mapped exactly");
+                object to = f.Extent;
+                Face target = Property(to, "ToEntity") as Face;
+                if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
+                Point point = target.PointOnFace;
+                string dir = Direction((PartFeatureExtentDirectionEnum)Property(to, "Direction"));
+                extent = new JObj().Add("type", "to").Add("to", Units.Point3Mm(point.X, point.Y, point.Z))
+                    .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
+                    .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
+            }
             else
             {
                 throw new UnsupportedException("the extent type " + f.ExtentType + " is not supported");
@@ -441,8 +797,83 @@ namespace Dutchman.Export.Inv
             try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
             catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
             if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
+            if (f.IsTwoDirectional)
+            {
+                double taperTwo = Units.RadToDeg(ParameterValue(Property(f, "TaperAngleTwo")));
+                if (Math.Abs(taperTwo) > 1e-9)
+                    throw new UnsupportedException("the second extrusion side is tapered");
+            }
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadCoil(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            Profile profile = (Profile)Property(d, "Profile");
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            SketchLine axis = Property(d, "AxisEntity") as SketchLine;
+            if (axis == null || axis.Parent != sk)
+                throw new UnsupportedException("coil axis must be a line in the profile sketch");
+            Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
+            string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
+            if (axisId == null) throw new UnsupportedException("coil axis was not read exactly");
+            // Coil end transitions change the helix: never discard them.
+            if (Convert.ToBoolean(Property(d, "FlatStart")) || Convert.ToBoolean(Property(d, "FlatEnd")))
+                throw new UnsupportedException("coil flat/transition ends have no exact SolidCraft command");
+            double pitch = ParameterValue(Property(d, "Pitch"));
+            double turns = ParameterValue(Property(d, "Revolutions"));
+            double height = ParameterValue(Property(d, "Height"));
+            if (Math.Abs(height - pitch * turns) > 1e-8 * Math.Max(1, Math.Abs(height)))
+                throw new UnsupportedException("coil height, pitch and revolutions are inconsistent");
+            double taper = ParameterValue(Property(d, "TaperAngle"));
+            bool clockwise = Convert.ToBoolean(Property(d, "ClockwiseRotation"));
+            bool reversed = !Convert.ToBoolean(Property(d, "AxisDirection"));
+            if (InventorNormalFlipped(sk)) throw new UnsupportedException("coil profile normal is flipped");
+            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId,
+                pitch, turns, clockwise, reversed, taper,
+                Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadSweep(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            string type = EnumName(Property(d, "SweepType"), "SweepTypeEnum");
+            if (type != "kPathSweepType") throw new UnsupportedException("sweep guide rails or surface are not translated exactly");
+            string orientation = EnumName(Property(d, "Orientation"), "SweepProfileOrientationEnum");
+            string mapped = orientation == "kNormalToPath" ? "perpendicular" :
+                orientation == "kParallelToOriginalProfile" ? "parallel" : null;
+            if (mapped == null) throw new UnsupportedException("sweep orientation " + orientation);
+            if (Math.Abs(ParameterValue(Property(d, "TwistAngle"))) > 1e-12 ||
+                Math.Abs(ParameterValue(Property(d, "TaperAngle"))) > 1e-12)
+                throw new UnsupportedException("sweep twist or taper is not translated exactly");
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile((Profile)Property(d, "Profile"), out sb, out sk);
+            Path path = (Path)Property(d, "Path");
+            List<string> curves = new List<string>();
+            SketchBuilder pathBuilder = null;
+            for (int i = 1; i <= path.Count; i++)
+            {
+                SketchEntity entity = path[i].SketchEntity as SketchEntity;
+                PlanarSketch plane = entity == null ? null : entity.Parent as PlanarSketch;
+                if (plane == null) throw new UnsupportedException("non-planar sweep path: fitted 3D splines are inexact");
+                SketchBuilder current = SketchFor(plane);
+                if (pathBuilder != null && current != pathBuilder)
+                    throw new UnsupportedException("sweep path spans multiple sketches");
+                pathBuilder = current;
+                string key = KeyOf(entity);
+                string curve = key == null ? null : current.Find(key);
+                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc or circle");
+                curves.Add(curve);
+            }
+            if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
+            JObj item = ModelBuilder.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
+                pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)Property(d, "Operation")));
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -451,7 +882,10 @@ namespace Dutchman.Export.Inv
         {
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            IList<Region> regions;
+            _profileOnly = true;
+            try { regions = ReadProfile(profile, out sb, out sk); }
+            finally { _profileOnly = false; }
             string op = Operation(f.Operation);
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");
@@ -481,7 +915,7 @@ namespace Dutchman.Export.Inv
             for (int i = 1; i <= fd.EdgeSetCount; i++)
             {
                 FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
-                if (es == null) throw new UnsupportedException("only constant-radius fillets are supported");
+                if (es == null) throw new UnsupportedException("Variable-radius fillet: Inventor radius interpolation and edge orientation are not mapped exactly to SolidCraft variable/spline laws");
                 List<double[]> pts = new List<double[]>();
                 EdgeCollection edges = es.Edges;
                 for (int k = 1; k <= edges.Count; k++)
@@ -581,24 +1015,14 @@ namespace Dutchman.Export.Inv
 
         private void ReadBodies(PartComponentDefinition def, JArr outList)
         {
-            MassProperties mp = def.MassProperties;
-            int solids = 0;
-            string bodyName = "Body1";
-            foreach (SurfaceBody b in def.SurfaceBodies)
+            foreach (SurfaceBody body in def.SurfaceBodies)
             {
-                if (!b.IsSolid) continue;
-                solids++;
-                bodyName = b.Name;
+                if (!body.IsSolid) continue;
+                double area = 0;
+                foreach (Face face in body.Faces) area += face.Evaluator.Area;
+                // SurfaceBody has no per-body center-of-mass API. Never use the part center.
+                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null));
             }
-            if (solids == 0) return;
-            try { mp.Accuracy = MassPropertiesAccuracyEnum.k_VeryHigh; } catch (Exception) { }
-            if (solids > 1)
-            {
-                _ctx.Warn("the part has " + solids + " solid bodies; the mass properties are the whole part");
-                bodyName = "Part";
-            }
-            Point c = mp.CenterOfMass;
-            outList.Add(ModelBuilder.Body(bodyName, mp.Volume, mp.Area, new double[] { c.X, c.Y, c.Z }));
         }
 
         private void ReadWorkGeometry(PartComponentDefinition def, JArr outList)
