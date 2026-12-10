@@ -1,5 +1,11 @@
 {
   "schema": "dutchman-export.model/1",
+  "source": {
+    "app": "inventor",
+    "app_version": "2026",
+    "document": "circular_pattern"
+  },
+  "units": "mm",
   "timeline": [
     {
       "id": "t1",
@@ -139,5 +145,8 @@
       },
       "suppressed": false
     }
-  ]
+  ],
+  "parameters": [],
+  "bodies": [],
+  "warnings": []
 }

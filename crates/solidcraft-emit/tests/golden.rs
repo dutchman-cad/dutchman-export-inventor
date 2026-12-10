@@ -329,6 +329,79 @@ fn sheet_face_and_chamfer_refuse_incomplete_or_asymmetric_inputs() {
 }
 
 #[test]
+fn sweep_matches_golden() {
+    check("sweep");
+}
+
+#[test]
+fn sweep_refuses_missing_path_sketch_and_unverified_taper() {
+    let mut model = read(repo_root().join("tests/models/sweep.json"));
+    model["timeline"][2]["path"][0]["sketch"] = json!("missing");
+    let result = emit(&model).unwrap();
+    assert!(result
+        .warnings
+        .iter()
+        .any(|w| w.contains("unknown path sketch")));
+    model["timeline"][2]["path"][0]["sketch"] = json!("path");
+    model["timeline"][2]["taper_deg"] = json!(2);
+    let result = emit(&model).unwrap();
+    assert!(result.warnings.iter().any(|w| w.contains("taper_deg")));
+    assert!(!result.script.to_string().contains("solid.sweep"));
+}
+
+#[test]
+fn centered_thin_wall_matches_golden() {
+    check("thin_center");
+}
+
+#[test]
+fn base_step_matches_golden_and_returns_sidecar() {
+    check("base_step");
+    let model = read(repo_root().join("tests/models/base_step.json"));
+    let emitted = emit(&model).unwrap();
+    assert_eq!(emitted.sidecars.len(), 1);
+    assert_eq!(emitted.sidecars[0].path, "base-0-0.step");
+    assert_eq!(
+        emitted.sidecars[0].text,
+        model["timeline"][0]["step_bodies"][0]["step_text"]
+    );
+}
+
+#[test]
+fn base_step_refuses_wire_payload_by_body_name() {
+    let result = emit(&json!({"schema":solidcraft_emit::MODEL_SCHEMA,"timeline":[{
+        "kind":"base_step","name":"Base","step_bodies":[{"name":"Wire","step_text":"ISO-10303-21;"}]
+    }]}))
+    .unwrap();
+    assert!(result.sidecars.is_empty());
+    assert_eq!(result.script["commands"], json!([]));
+    assert!(result.warnings[0].contains("Wire"));
+}
+
+#[test]
+fn split_names_match_geometry_not_collection_order() {
+    check("split_names");
+}
+
+#[test]
+fn ambiguous_split_names_are_refused() {
+    let mut model = read(repo_root().join("tests/models/split_names.json"));
+    let split = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["kind"] == "split")
+        .unwrap();
+    split["result_bodies"][0]["center_of_mass_mm"] = json!([20, 15, 5]);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("ambiguous result centroid")));
+    assert!(!emitted.script.to_string().contains("body.rename"));
+}
+
+#[test]
 fn refused_two_sided_extrusion_cannot_become_an_empty_script() {
     let model = json!({"schema":"dutchman-export.model/1", "timeline":[{
         "kind":"unsupported", "name":"SyntheticExtrude", "fusion_type":"ExtrudeFeature",
@@ -399,8 +472,8 @@ fn coil_matches_golden() {
 }
 
 #[test]
-fn sweep_matches_golden() {
-    check("sweep");
+fn inventor_sweep_matches_golden() {
+    check("sweep_inventor");
 }
 
 #[test]
@@ -415,4 +488,28 @@ fn split_matches_golden() {
 #[test]
 fn extrude_to_matches_golden() {
     check("extrude_to");
+}
+
+#[test]
+fn both_sweep_forms_keep_translation_refusals() {
+    for fixture in ["sweep", "sweep_inventor"] {
+        for (key, value) in [
+            ("twist_deg", json!(3)),
+            ("taper_deg", json!(2)),
+            ("rails", json!([])),
+        ] {
+            let mut model = read(repo_root().join(format!("tests/models/{fixture}.json")));
+            model["timeline"][2][key] = value;
+            let emitted = emit(&model).unwrap();
+            assert!(emitted
+                .warnings
+                .iter()
+                .any(|w| w.contains(key) || w.contains("guide rails")));
+            assert!(!emitted.script["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["command"] == "solid.sweep"));
+        }
+    }
 }

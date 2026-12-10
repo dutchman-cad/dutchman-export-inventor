@@ -3,7 +3,7 @@
   "source": {
     "app": "fusion",
     "app_version": "2.0.0",
-    "document": "sweep"
+    "document": "box"
   },
   "units": "mm",
   "parameters": [],
@@ -11,86 +11,6 @@
     {
       "id": "t1",
       "name": "Sketch1",
-      "kind": "sketch",
-      "suppressed": false,
-      "plane": {
-        "origin": [
-          0,
-          0,
-          0
-        ],
-        "x_dir": [
-          1,
-          0,
-          0
-        ],
-        "y_dir": [
-          0,
-          0,
-          1
-        ],
-        "standard": "XZ",
-        "offset_mm": 0
-      },
-      "lines": [
-        {
-          "id": "l1",
-          "start": [
-            -5,
-            -10
-          ],
-          "end": [
-            5,
-            -10
-          ],
-          "construction": false
-        },
-        {
-          "id": "l2",
-          "start": [
-            5,
-            -10
-          ],
-          "end": [
-            5,
-            10
-          ],
-          "construction": false
-        },
-        {
-          "id": "l3",
-          "start": [
-            5,
-            10
-          ],
-          "end": [
-            -5,
-            10
-          ],
-          "construction": false
-        },
-        {
-          "id": "l4",
-          "start": [
-            -5,
-            10
-          ],
-          "end": [
-            -5,
-            -10
-          ],
-          "construction": false
-        }
-      ],
-      "arcs": [],
-      "circles": [],
-      "points": [],
-      "constraints": [],
-      "dimensions": []
-    },
-    {
-      "id": "path",
-      "name": "PathSketch",
       "kind": "sketch",
       "suppressed": false,
       "plane": {
@@ -114,16 +34,52 @@
       },
       "lines": [
         {
-          "id": "l5",
+          "id": "l1",
           "start": [
             0,
             0
           ],
           "end": [
-            0,
-            20
+            40,
+            0
           ],
-          "construction": true
+          "construction": false
+        },
+        {
+          "id": "l2",
+          "start": [
+            40,
+            0
+          ],
+          "end": [
+            40,
+            30
+          ],
+          "construction": false
+        },
+        {
+          "id": "l3",
+          "start": [
+            40,
+            30
+          ],
+          "end": [
+            0,
+            30
+          ],
+          "construction": false
+        },
+        {
+          "id": "l4",
+          "start": [
+            0,
+            30
+          ],
+          "end": [
+            0,
+            0
+          ],
+          "construction": false
         }
       ],
       "arcs": [],
@@ -133,8 +89,50 @@
       "dimensions": []
     },
     {
-      "id": "t2",
-      "name": "Sweep1",
+      "id": "path",
+      "name": "Path",
+      "kind": "sketch",
+      "suppressed": false,
+      "plane": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "x_dir": [
+          1,
+          0,
+          0
+        ],
+        "y_dir": [
+          0,
+          0,
+          1
+        ]
+      },
+      "lines": [
+        {
+          "id": "p1",
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            0,
+            10
+          ],
+          "construction": false
+        }
+      ],
+      "arcs": [],
+      "circles": [],
+      "points": [],
+      "constraints": [],
+      "dimensions": []
+    },
+    {
+      "id": "sweep",
+      "name": "Sweep",
       "kind": "sweep",
       "suppressed": false,
       "sketch": "t1",
@@ -153,23 +151,26 @@
           ]
         }
       ],
-      "operation": "new",
-      "path_sketch": "path",
       "path": [
-        "l5"
+        {
+          "sketch": "path",
+          "curve": "p1"
+        }
       ],
-      "orientation": "perpendicular"
+      "orientation": "perpendicular",
+      "operation": "new",
+      "body_name": "Swept"
     }
   ],
   "bodies": [
     {
       "name": "Body1",
-      "volume_mm3": 4000,
-      "area_mm2": 1600,
+      "volume_mm3": 12000.0,
+      "area_mm2": 3800.0,
       "center_of_mass_mm": [
-        0,
-        10,
-        0
+        20.0,
+        15.0,
+        5.0
       ]
     }
   ],

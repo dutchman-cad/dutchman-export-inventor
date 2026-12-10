@@ -14,7 +14,119 @@ pub const MODEL_SCHEMA: &str = "dutchman-export.model/1";
 #[derive(Debug, Clone)]
 pub struct Emitted {
     pub script: Value,
+    pub sidecars: Vec<Sidecar>,
     pub warnings: Vec<String>,
+}
+
+/// A relative, generated filename and its STEP contents. Writers save these
+/// beside the script and run it with `--script-relative`.
+#[derive(Debug, Clone)]
+pub struct Sidecar {
+    pub path: String,
+    pub text: String,
+    pub body_name: String,
+}
+
+// Only a single explicitly named solid can be mapped without guessing the
+// importer's generated names. Wires, assemblies and unnamed solids refuse.
+fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), String> {
+    let bodies = arr_of(item, "step_bodies");
+    if bodies.is_empty() {
+        return Err("base STEP has no payloads".into());
+    }
+    let mut commands = Vec::new();
+    let mut sidecars = Vec::new();
+    for (j, body) in bodies.iter().enumerate() {
+        let name = need_str(body, "name", "base STEP")?;
+        let text = need_str(body, "step_text", name)?;
+        let solids: Vec<_> = text.split("MANIFOLD_SOLID_BREP(").skip(1).collect();
+        let prefix = format!("'{}',", name.replace('\'', "''"));
+        if name.is_empty() || solids.len() != 1 || !solids[0].trim_start().starts_with(&prefix) {
+            return Err(format!("base STEP body {name:?}: requires exactly one MANIFOLD_SOLID_BREP with the Fusion body name; root body identity cannot be certified"));
+        }
+        let path = format!("base-{index}-{j}.step");
+        let component = format!("__fusion_base_{index}_{j}");
+        commands.push(cmd(
+            "file.insert_step",
+            json!({"path":path,"name":component,"link":false,"names":"solid","up":"z"}),
+        ));
+        commands.push(cmd(
+            "component.move_bodies",
+            json!({"bodies":[name],"component":"root"}),
+        ));
+        commands.push(cmd("component.activate", json!({"component":"root"})));
+        sidecars.push(Sidecar {
+            path,
+            text: text.into(),
+            body_name: name.into(),
+        });
+    }
+    Ok((commands, sidecars))
+}
+
+// The planar split in 0.60.1 keeps the positive half-space under the input
+// name. Certify two separated pieces geometrically, never by Fusion collection order.
+fn split_names(item: &Value) -> Result<Vec<String>, String> {
+    let results = arr_of(item, "result_bodies");
+    if results.is_empty() {
+        return Ok(Vec::new());
+    }
+    let vector = |v: &Value| -> Result<Vec<f64>, String> {
+        let a = v.as_array().ok_or("split: expected 3-vector")?;
+        if a.len() != 3 {
+            return Err("split: expected 3-vector".into());
+        }
+        a.iter()
+            .map(|x| {
+                x.as_f64()
+                    .filter(|n| n.is_finite())
+                    .ok_or("split: invalid coordinate".into())
+            })
+            .collect()
+    };
+    let origin = vector(&item["plane"]["origin"])?;
+    let normal = vector(&item["plane"]["normal"])?;
+    if normal.iter().map(|v| v * v).sum::<f64>() < 1e-12 || results.len() != 2 {
+        return Err("split: requires two geometrically separated result bodies".into());
+    }
+    let mut names = vec![String::new(), String::new()];
+    for result in results {
+        let name = need_str(result, "name", "split result")?;
+        let center = vector(&result["center_of_mass_mm"])?;
+        let lo = vector(&result["bounds_mm"][0])?;
+        let hi = vector(&result["bounds_mm"][1])?;
+        if name.is_empty()
+            || num_of(result, "volume_mm3").map_or(true, |v| !v.is_finite() || v <= 0.0)
+            || (0..3).any(|i| lo[i] > center[i] || center[i] > hi[i])
+        {
+            return Err("split: invalid result mass properties".into());
+        }
+        let dot = (0..3)
+            .map(|i| (center[i] - origin[i]) * normal[i])
+            .sum::<f64>();
+        if dot.abs() < 1e-7 {
+            return Err("split: ambiguous result centroid".into());
+        }
+        let side = if dot > 0.0 { 0 } else { 1 };
+        for mask in 0..8 {
+            let d = (0..3)
+                .map(|i| {
+                    ((if mask & (1 << i) == 0 { lo[i] } else { hi[i] }) - origin[i]) * normal[i]
+                })
+                .sum::<f64>();
+            if (side == 0 && d < -1e-7) || (side == 1 && d > 1e-7) {
+                return Err("split: result bounds cross splitting plane".into());
+            }
+        }
+        if !names[side].is_empty() {
+            return Err("split: ambiguous result correspondence".into());
+        }
+        names[side] = name.into();
+    }
+    if names[0] == names[1] {
+        return Err("split: duplicate result names".into());
+    }
+    Ok(names)
 }
 
 fn cmd(id: &str, params: Value) -> Value {
@@ -149,6 +261,11 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             p.insert("construction".into(), json!(true));
         }
         out.push(cmd("sketch.arc.center_point", Value::Object(p)));
+    }
+    for spline in arr_of(item, "splines") {
+        let mut p = spline.as_object().ok_or("invalid spline")?.clone();
+        p.remove("construction");
+        out.push(cmd("sketch.spline.control_knots", Value::Object(p)));
     }
     for pt in arr_of(item, "points") {
         out.push(cmd(
@@ -353,6 +470,18 @@ fn emit_extrude(
         p.insert("body_name".into(), json!(body));
     }
     p.insert("operation".into(), json!(operation_of(item)));
+    if let Some(thin) = item.get("thin") {
+        let thickness = need_num(thin, "thickness_mm", &what)?;
+        if thickness <= 0.0 || str_of(thin, "side") != Some("center") {
+            return Err(format!(
+                "{what}: thin wall requires positive thickness and verified centered side"
+            ));
+        }
+        p.insert("thin".into(), json!(true));
+        p.insert("thickness".into(), json!(thickness));
+        p.insert("side".into(), json!("center"));
+    }
+
     for (source, target) in [("taper_deg", "taper"), ("start_offset_mm", "start_offset")] {
         if let Some(value) = num_of(item, source).filter(|v| *v != 0.0) {
             p.insert(target.into(), json!(value));
@@ -394,6 +523,16 @@ fn emit_extrude(
             p.insert(
                 "distance2".into(),
                 json!(need_num(extent, "distance2_mm", &what)?),
+            );
+        }
+        Some("to_entity") => {
+            p.insert("to".into(), need_val(extent, "point_mm", &what)?.clone());
+            p.insert(
+                "extend_to_face".into(),
+                json!(extent
+                    .get("extend_to_face")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)),
             );
         }
         Some("through_all") => {
@@ -442,7 +581,11 @@ fn emit_revolve(
         p.insert("body_name".into(), json!(body));
     }
     p.insert("axis".into(), axis_param);
-    p.insert("angle".into(), json!(need_num(item, "angle_deg", &what)?));
+    if let Some(point) = item.get("to_point_mm") {
+        p.insert("to".into(), point.clone());
+    } else {
+        p.insert("angle".into(), json!(need_num(item, "angle_deg", &what)?));
+    }
     if let Some(angle) = num_of(item, "angle2_deg").filter(|v| *v != 0.0) {
         p.insert("angle2".into(), json!(angle));
     }
@@ -461,7 +604,7 @@ fn emit_revolve(
 }
 
 // Inventor's guarded coil and planar sweep readers only produce these exact forms.
-fn emit_path_feature(
+fn emit_coil(
     item: &Value,
     sketches: &HashMap<String, String>,
     out: &mut Vec<Value>,
@@ -504,24 +647,85 @@ fn emit_path_feature(
         }
         // With a sketch section its plane defines the ends. SolidCraft refuses
         // end_cut (and built-in section parameters) in this form.
-    } else {
-        let path_id = need_str(item, "path_sketch", name)?;
-        let path_sketch = sketches
-            .get(path_id)
-            .ok_or_else(|| format!("{name}: unknown path sketch {path_id}"))?;
-        let path = arr_of(item, "path");
-        if path.is_empty() || path.iter().any(|c| c.as_str().is_none()) {
-            return Err(format!("{name}: invalid path"));
-        }
-        let orientation = need_str(item, "orientation", name)?;
-        if !["perpendicular", "parallel"].contains(&orientation) {
-            return Err(format!("{name}: unsupported orientation {orientation}"));
-        }
-        p.insert("path_sketch".into(), json!(path_sketch));
-        p.insert("path".into(), json!(path));
-        p.insert("orientation".into(), json!(orientation));
     }
     out.push(cmd(&format!("solid.{kind}"), Value::Object(p)));
+    Ok(())
+}
+
+fn emit_sweep(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "sweep")?;
+    let sketch_id = need_str(item, "sketch", name)?;
+    let sketch = sketches
+        .get(sketch_id)
+        .ok_or_else(|| format!("{name}: unknown profile sketch"))?;
+    let orientation = need_str(item, "orientation", name)?;
+    if !matches!(orientation, "perpendicular" | "parallel") {
+        return Err(format!("{name}: unsupported sweep orientation"));
+    }
+    for key in ["twist_deg", "taper_deg"] {
+        if num_of(item, key).unwrap_or(0.0) != 0.0 {
+            return Err(format!(
+                "{name}: sweep {key} has no verified exact translation"
+            ));
+        }
+    }
+    if item.get("rails").is_some() {
+        return Err(format!(
+            "{name}: sweep guide rails have no verified exact translation"
+        ));
+    }
+    let inventor_path = item.get("path_sketch").is_some();
+    if inventor_path && (profiles_param(item).is_none() || uses_points(item)) {
+        return Err(format!(
+            "{name}: point-selected or missing path profiles are not supported exactly"
+        ));
+    }
+    let path = arr_of(item, "path")
+        .iter()
+        .map(|entry| {
+            if inventor_path {
+                return entry
+                    .as_str()
+                    .map(|s| json!(s))
+                    .ok_or_else(|| format!("{name}: invalid path"));
+            }
+            let sid = need_str(entry, "sketch", name)?;
+            let sketch = sketches
+                .get(sid)
+                .ok_or_else(|| format!("{name}: unknown path sketch"))?;
+            Ok(json!({"sketch": sketch, "curve": need_str(entry, "curve", name)?}))
+        })
+        .collect::<Result<Vec<Value>, String>>()?;
+    if path.is_empty() {
+        return Err(format!("{name}: empty sweep path"));
+    }
+    let path_sketch = if inventor_path {
+        let sid = need_str(item, "path_sketch", name)?;
+        json!(sketches
+            .get(sid)
+            .ok_or_else(|| format!("{name}: unknown path sketch {sid}"))?)
+    } else {
+        path[0]["sketch"].clone()
+    };
+    let mut params = json!({"name": name, "sketch": sketch, "path_sketch": path_sketch, "path": path,
+        "orientation": orientation, "operation": operation_of(item)});
+    if let Some(body) = str_of(item, "body_name") {
+        params["body_name"] = json!(body);
+    }
+    if !arr_of(item, "targets").is_empty() {
+        params["targets"] = json!(arr_of(item, "targets"));
+    }
+    if let Some(profiles) = profiles_param(item) {
+        params["profiles"] = profiles;
+        if uses_points(item) {
+            params["exact_regions"] = json!(true);
+        }
+    }
+    out.push(cmd("solid.sweep", params));
     Ok(())
 }
 
@@ -658,14 +862,15 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     let mut warnings: Vec<String> = Vec::new();
     let mut sketches: HashMap<String, String> = HashMap::new();
     // Bodies a command named itself, so a later move or removal resolves to the same body in
-    // SolidCraft. A split leaves its pieces' names to SolidCraft, so the split body leaves the set.
+    // SolidCraft. A split without result geometry invalidates its input identity.
     let mut named_bodies: HashSet<String> = HashSet::new();
 
     for p in arr_of(model, "parameters") {
         emit_parameter(p, &mut commands, &mut warnings);
     }
 
-    for item in arr_of(model, "timeline") {
+    let mut sidecars = Vec::new();
+    for (index, item) in arr_of(model, "timeline").iter().enumerate() {
         let kind = str_of(item, "kind").unwrap_or("");
         let name = str_of(item, "name").unwrap_or("?");
         if item.get("suppressed").and_then(Value::as_bool) == Some(true) {
@@ -673,6 +878,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             continue;
         }
         let checkpoint = commands.len();
+        let body_checkpoint = named_bodies.clone();
         let result = (|| -> Result<(), String> {
             match kind {
                 "sketch" => {
@@ -727,6 +933,14 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 }
                 "split" => {
                     let body = need_str(item, "body", "split")?;
+                    let names = split_names(item)?;
+                    if !names.is_empty()
+                        && (!named_bodies.contains(body)
+                            || named_bodies.contains(&format!("{body} (1)"))
+                            || names.iter().any(|n| n != body && named_bodies.contains(n)))
+                    {
+                        return Err("split: input or result body identity collision".into());
+                    }
                     commands.push(cmd(
                         "solid.split_body",
                         json!({
@@ -735,9 +949,37 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }),
                     ));
                     named_bodies.remove(body);
+                    if !names.is_empty() {
+                        // Explicit temporary names prevent swaps from colliding.
+                        let temporary = [
+                            format!("__fusion_split_{index}_0"),
+                            format!("__fusion_split_{index}_1"),
+                        ];
+                        let sources = [body.to_string(), format!("{body} (1)")];
+                        if temporary
+                            .iter()
+                            .any(|n| named_bodies.contains(n) || names.contains(n))
+                        {
+                            return Err("split: temporary name collision".into());
+                        }
+                        for i in 0..2 {
+                            commands.push(cmd(
+                                "body.rename",
+                                json!({"body":sources[i], "name":temporary[i]}),
+                            ));
+                        }
+                        for i in 0..2 {
+                            commands.push(cmd(
+                                "body.rename",
+                                json!({"body":temporary[i], "name":names[i]}),
+                            ));
+                            named_bodies.insert(names[i].clone());
+                        }
+                    }
                 }
                 "revolve" => emit_revolve(item, &sketches, &mut commands)?,
-                "coil" | "sweep" => emit_path_feature(item, &sketches, &mut commands)?,
+                "coil" => emit_coil(item, &sketches, &mut commands)?,
+                "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
                 "hole" => emit_hole(item, &mut commands)?,
                 // Sketches carry evaluated frames; no standalone plane command is needed.
@@ -759,7 +1001,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         .find(|b| !named_bodies.contains(*b))
                     {
                         return Err(format!(
-                            "{name}: body {unknown:?} was not named by an exported feature, so SolidCraft may know it by another name"
+                            "{name}: body {unknown:?} was not named by an exported feature, (missing exported body identity or split-piece correspondence)"
                         ));
                     }
                     if kind == "remove" {
@@ -782,6 +1024,23 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         Value::Object(params),
                     ));
                 }
+                "base_wire" => {
+                    for sketch in arr_of(item, "sketches") {
+                        emit_sketch(sketch, &mut commands)?;
+                        sketches.insert(
+                            need_str(sketch, "id", name)?.into(),
+                            need_str(sketch, "name", name)?.into(),
+                        );
+                    }
+                }
+                "base_step" => {
+                    let (steps, files) = base_steps(item, index)?;
+                    for file in &files {
+                        named_bodies.insert(file.body_name.clone());
+                    }
+                    commands.extend(steps);
+                    sidecars.extend(files);
+                }
                 "empty_base" => {}
                 "unsupported" => {
                     let ty = str_of(item, "source_type")
@@ -802,6 +1061,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         })();
         if let Err(reason) = result {
             commands.truncate(checkpoint);
+            named_bodies = body_checkpoint;
             if reason.contains("two-sided extrusion extents must have opposite directions")
                 || reason.contains("extrude_new_body_result_unverified")
             {
@@ -820,6 +1080,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     Ok(Emitted {
         script: json!({ "commands": commands }),
         warnings,
+        sidecars,
     })
 }
 
@@ -936,6 +1197,24 @@ mod body_name_tests {
         let emitted = emit(&split_then_remove("Body1")).expect("partial emission");
         assert!(!emitted.script.to_string().contains("solid.remove"));
         assert_eq!(emitted.warnings.len(), 1, "{:?}", emitted.warnings);
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    #[test]
+    fn exact_wire_spline_command() {
+        let mut out = Vec::new();
+        emit_sketch(
+            &json!({"name":"Path", "plane":{"standard":"XY"},
+            "splines":[{"id":"e1","degree":2,"points":[[0,0],[1,1],[2,0]],
+                "knots":[0,0,0,1,1,1],"weights":[1,0.5,1]}]}),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out[1]["command"], "sketch.spline.control_knots");
+        assert_eq!(out[1]["params"]["weights"], json!([1, 0.5, 1]));
     }
 }
 

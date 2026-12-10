@@ -3,7 +3,7 @@
     {
       "command": "sketch.create",
       "params": {
-        "plane": "XZ",
+        "plane": "XY",
         "name": "Sketch1"
       }
     },
@@ -12,12 +12,12 @@
       "params": {
         "points": [
           [
-            -5,
-            -10
+            0,
+            0
           ],
           [
-            5,
-            -10
+            40,
+            0
           ]
         ],
         "ids": [
@@ -30,12 +30,12 @@
       "params": {
         "points": [
           [
-            5,
-            -10
+            40,
+            0
           ],
           [
-            5,
-            10
+            40,
+            30
           ]
         ],
         "ids": [
@@ -48,12 +48,12 @@
       "params": {
         "points": [
           [
-            5,
-            10
+            40,
+            30
           ],
           [
-            -5,
-            10
+            0,
+            30
           ]
         ],
         "ids": [
@@ -66,12 +66,12 @@
       "params": {
         "points": [
           [
-            -5,
-            10
+            0,
+            30
           ],
           [
-            -5,
-            -10
+            0,
+            0
           ]
         ],
         "ids": [
@@ -86,8 +86,24 @@
     {
       "command": "sketch.create",
       "params": {
-        "plane": "XY",
-        "name": "PathSketch"
+        "name": "Path",
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            0,
+            1
+          ]
+        }
       }
     },
     {
@@ -100,13 +116,12 @@
           ],
           [
             0,
-            20
+            10
           ]
         ],
         "ids": [
-          "l5"
-        ],
-        "construction": true
+          "p1"
+        ]
       }
     },
     {
@@ -116,8 +131,18 @@
     {
       "command": "solid.sweep",
       "params": {
-        "name": "Sweep1",
+        "name": "Sweep",
         "sketch": "Sketch1",
+        "path_sketch": "Path",
+        "path": [
+          {
+            "sketch": "Path",
+            "curve": "p1"
+          }
+        ],
+        "orientation": "perpendicular",
+        "operation": "new",
+        "body_name": "Swept",
         "profiles": [
           {
             "curves": [
@@ -127,13 +152,7 @@
               "l4"
             ]
           }
-        ],
-        "path_sketch": "PathSketch",
-        "path": [
-          "l5"
-        ],
-        "orientation": "perpendicular",
-        "operation": "new"
+        ]
       }
     }
   ]
