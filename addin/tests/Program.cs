@@ -26,14 +26,161 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
+            var one = new List<Region> { new Region() };
+            var two = new List<Region> { new Region(), new Region() };
+            Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
+            Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
+            ConnectivityTests();
+            Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
+            PatternTests();
             UnitTests();
             JsonTests();
             GeometryTests();
             SketchTests();
             FeatureTests();
+            PathFeatureTests();
             ParameterTests();
+            FlangeRefusalTests();
+            Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
+            Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
+            Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("height"), 20, "flange height mm");
+            Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("angle"), 90, "flange angle degrees");
+            try { ModelBuilder.FlangeOption("bend position", "unknown"); Check(false, "unknown bend position refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("unknown"), "unknown option named"); }
+            try { ModelBuilder.FlangeDimensions(double.NaN, 0, -1); Check(false, "invalid flange refused"); }
+            catch (InvalidOperationException) { Check(true, "invalid flange refused"); }
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void FlangeRefusalTests()
+        {
+            var reads = new List<string>();
+            string audit = ModelBuilder.FlangeAudit(true, delegate(string path) {
+                reads.Add(path);
+                if (path == "Edge") throw new InvalidOperationException("missing API member");
+                return path == "Face" ? null : new object();
+            });
+            Check(audit.Contains("Edge=unavailable"), "attachment read failure is explicit");
+            Check(audit.Contains("Face=null"), "null attachment differs from failed read");
+            foreach (string path in new[] { "Extent.Distance", "Extent.Direction", "BendRadius",
+                "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
+                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
+                Check(reads.Contains(path), "audit continues after missing attachment: " + path);
+            string edge = ModelBuilder.UnsupportedReason("FlangeFeature");
+            foreach (string option in new[] { "edges", "distance/extent type", "height reference",
+                "angle", "bend radius", "bend position", "side/direction", "relief" })
+                Check(edge.Contains(option), "edge flange refusal names " + option);
+            string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
+            foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
+                "side/direction", "bend radius", "relief", "unfold rule" })
+                Check(contour.Contains(option), "contour flange refusal names " + option);
+            foreach (string type in new[] { "FlangeFeature", "ContourFlangeFeature" })
+            {
+                JObj item = ModelBuilder.Unsupported("t1", "Flange1", false, type,
+                    ModelBuilder.UnsupportedReason(type));
+                Check((string)item.Get("kind") == "unsupported", "flange remains explicitly refused");
+                Check((string)item.Get("source_type") == type, "flange refusal retains source type");
+                Check((string)item.Get("reason") == ModelBuilder.UnsupportedReason(type),
+                    "flange refusal retains named missing options");
+            }
+        }
+
+        private static void PatternTests()
+        {
+            JObj spacing = ModelBuilder.PatternDirection(new[] {2.0,0.0,0.0}, 3, 2, false, false);
+            Check(W(spacing).Contains("count_spacing"), "pattern spacing mode");
+            Check(W(spacing.Get("dir")) == "[-1,0,0]", "pattern direction normalized and reversed");
+            Near((double)spacing.Get("spacing"), 20, "pattern cm to mm");
+            JObj extent = ModelBuilder.PatternDirection(new[] {0.0,1.0,0.0}, 4, 6, true, true);
+            Near((double)extent.Get("extent"), 60, "pattern extent retained");
+            bool refused = false;
+            try { ModelBuilder.PatternDirection(new[] {1.0,0.0,0.0}, 2.5, 1, false, true); }
+            catch (InvalidOperationException ex) { refused = ex.Message.StartsWith("pattern_count:"); }
+            Check(refused, "fractional pattern count refused by name");
+            JObj pattern = ModelBuilder.Pattern("p", "Grid", false, false, false, new JArr("Hole1"), new JObj());
+            Check(W(pattern).Contains("rectangular_pattern"), "pattern kind");
+            Check(W(pattern).Contains("Hole1"), "pattern parents retained");
+        }
+
+        private static void PathFeatureTests()
+        {
+            var regions = new List<Region> { Rectangle(1, 0, 1, 1, "p") };
+            string coil = W(ModelBuilder.Coil("c", "Coil", false, "s", regions, "axis", 0.5, 4, true, false, 0, "new"));
+            Check(coil.Contains("\"pitch_mm\":5"), "coil pitch converts cm to mm");
+            Check(coil.Contains("\"clockwise\":true"), "coil handedness preserved");
+            bool refused = false;
+            try { ModelBuilder.Coil("c", "Taper", false, "s", regions, "a", 1, 2, false, false, 0.1, "new"); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "coil taper refused");
+            string sweep = W(ModelBuilder.Sweep("w", "Sweep", false, "s", regions, "p",
+                new List<string> { "l2", "a1" }, "parallel", "new"));
+            Check(sweep.Contains("\"path\":[\"l2\",\"a1\"]"), "ordered sweep path preserved");
+        }
+
+        private static Region Rectangle(double x, double y, double width, double height, string prefix)
+        {
+            Region r = new Region();
+            Loop loop = new Loop(true);
+            double[][] points = { new[] {x,y}, new[] {x+width,y},
+                new[] {x+width,y+height}, new[] {x,y+height} };
+            for (int i=0; i<4; i++)
+            {
+                string id = prefix+i;
+                loop.Curves.Add(id);
+                loop.Pieces.Add(new BoundaryPiece { Parent = id, Min = 0, Max = 1,
+                    Start = points[i], End = points[(i+1)%4] });
+            }
+            r.Loops.Add(loop);
+            return r;
+        }
+
+        private static void ConnectivityTests()
+        {
+            Region a = Rectangle(0,0,1,1,"a");
+            Region b = Rectangle(3,0,1,1,"b");
+            bool refused = false;
+            try { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}); }
+            catch (InvalidOperationException ex)
+            { refused = ex.Message.StartsWith("extrude_disconnected_regions_one_body:"); }
+            Check(refused, "two disjoint rectangles refused by name");
+            Region edge = Rectangle(1,0,1,1,"edge");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge}) == "new", "rectangles sharing edge");
+            Region corner = Rectangle(1,1,1,1,"corner");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,corner}) == "new", "shared point");
+            // Opposite cells of a rectangle crossed by its diagonals share the center.
+            Region lower = new Region(), upper = new Region();
+            Loop l = new Loop(true), u = new Loop(true);
+            l.Curves.AddRange(new[] {"bottom","diag1-low","diag2-low"});
+            u.Curves.AddRange(new[] {"top","diag1-high","diag2-high"});
+            l.Pieces.Add(new BoundaryPiece { Parent="diag1", Min=0, Max=0.5,
+                Start=new[] {0.0,0.0}, End=new[] {1.0,1.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="diag1", Min=0.5, Max=1,
+                Start=new[] {1.0,1.0}, End=new[] {2.0,2.0} });
+            l.Pieces.Add(new BoundaryPiece { Parent="diag2", Min=0, Max=0.5,
+                Start=new[] {2.0,0.0}, End=new[] {1.0,1.0} });
+            l.Pieces.Add(new BoundaryPiece { Parent="bottom", Min=0, Max=2,
+                Start=new[] {0.0,0.0}, End=new[] {2.0,0.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="diag2", Min=0.5, Max=1,
+                Start=new[] {1.0,1.0}, End=new[] {0.0,2.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="top", Min=0, Max=2,
+                Start=new[] {0.0,2.0}, End=new[] {2.0,2.0} });
+            lower.Loops.Add(l); upper.Loops.Add(u);
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}) == "new", "crossed rectangle cells");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge,Rectangle(2,0,1,1,"third")}) == "new", "transitive graph connectivity");
+            // Overlap of trimmed ranges connects even without common endpoints.
+            u.Pieces[0].Min = 0.25;
+            u.Pieces[0].Start = new[] {0.5,0.5};
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}) == "new", "overlapping parent ranges");
+            // Isolate the interval test from the triangles' other shared center.
+            l.Pieces.RemoveRange(1,2);
+            u.Pieces.RemoveRange(1,2);
+            u.Pieces[0].Min = 0.75;
+            u.Pieces[0].Start = new[] {1.5,1.5};
+            refused = false;
+            try { ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "disjoint trims of same parent refused");
         }
 
         private static void UnitTests()
@@ -76,6 +223,14 @@ namespace Dutchman.Export.Tests
 
         private static void SketchTests()
         {
+            Check(W(ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "negative", false)) ==
+                W(ModelBuilder.TwoSidesExtent(1, 2)), "two sides preserve distances");
+            Check(W(ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "negative", true)) ==
+                W(ModelBuilder.TwoSidesExtent(2, 1)), "flipped normal swaps distances");
+            bool invalidSides = false;
+            try { ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "positive", false); }
+            catch (InvalidOperationException) { invalidSides = true; }
+            Check(invalidSides, "same-direction extents are refused");
             SketchBuilder sb = new SketchBuilder("t1", "Sketch1", false);
             sb.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
             string l1 = sb.AddLine(0, 0, 4, 0, false);
@@ -93,6 +248,24 @@ namespace Dutchman.Export.Tests
             Check(SketchBuilder.LineKey(0.000001, 0, 1, 0) != SketchBuilder.LineKey(0.000002, 0, 1, 0), "nearby curves do not share a rounded key");
             Check(SketchBuilder.CircleKey(-0.5, 0, 1) != SketchBuilder.CircleKey(0.5, 0, 1), "circle centers keep their sign");
             Check(SketchBuilder.CircleKey(-0.0, 0, 1) == SketchBuilder.CircleKey(0.0, 0, 1), "signed zero has one key");
+            // Rectangle crossed by a line: pick both cells, strictly away from edges.
+            Dictionary<string, double[]> edges = new Dictionary<string, double[]>();
+            edges.Add("b", new double[] {0,0,4,0});
+            edges.Add("r", new double[] {4,0,4,4});
+            edges.Add("t", new double[] {4,4,0,4});
+            edges.Add("l", new double[] {0,4,0,0});
+            List<double[]> arrangement = new List<double[]>(edges.Values);
+            arrangement.Add(new double[] {0,2,4,2});
+            Region rectangle = new Region();
+            Loop border = new Loop(true);
+            border.Curves.AddRange(new string[] {"b","r","t","l"});
+            rectangle.Loops.Add(border);
+            IList<Region> cells = ModelBuilder.ExactLineRegions(new Region[] {rectangle}, arrangement, edges);
+            Check(cells.Count == 2, "crossed rectangle has two exact cells");
+            Near(cells[0].Point[0], 2, "cell interior x");
+            Near(cells[0].Point[1], 1, "lower cell interior y");
+            Near(cells[1].Point[1], 3, "upper cell interior y");
+            Check(W(ModelBuilder.Profiles(cells)).Contains("\"point\":[20,10]"), "exact points serialized in mm");
             string json = W(sb.Build());
             Check(json.Contains("\"start\":[10,0]"), "swapped arc starts at the old end: " + json);
             Check(json.Contains("\"sweep_deg\":90"), "arc sweep");
