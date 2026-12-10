@@ -38,8 +38,30 @@ namespace Dutchman.Export.Tests
             SketchTests();
             FeatureTests();
             ParameterTests();
+            FlangeRefusalTests();
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void FlangeRefusalTests()
+        {
+            string edge = ModelBuilder.UnsupportedReason("FlangeFeature");
+            foreach (string option in new[] { "edges", "distance/extent type", "height reference",
+                "angle", "bend radius", "bend position", "side/direction", "relief" })
+                Check(edge.Contains(option), "edge flange refusal names " + option);
+            string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
+            foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
+                "side/direction", "bend radius", "relief", "unfold rule" })
+                Check(contour.Contains(option), "contour flange refusal names " + option);
+            foreach (string type in new[] { "FlangeFeature", "ContourFlangeFeature" })
+            {
+                JObj item = ModelBuilder.Unsupported("t1", "Flange1", false, type,
+                    ModelBuilder.UnsupportedReason(type));
+                Check((string)item.Get("kind") == "unsupported", "flange remains explicitly refused");
+                Check((string)item.Get("source_type") == type, "flange refusal retains source type");
+                Check((string)item.Get("reason") == ModelBuilder.UnsupportedReason(type),
+                    "flange refusal retains named missing options");
+            }
         }
 
         private static Region Rectangle(double x, double y, double width, double height, string prefix)

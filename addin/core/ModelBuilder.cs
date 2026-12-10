@@ -323,7 +323,8 @@ namespace Dutchman.Export
             switch (type)
             {
                 case "FaceFeature": return "sheet-metal face thickness, side, bend radius and unfold rule are not translated";
-                case "ContourFlangeFeature": return "contour flange profile, side, bends and unfold rule are not translated";
+                case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction and relief are not translated exactly";
+                case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief and unfold rule are not translated exactly";
                 case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
                 case "CoilFeature": return "coil axis, pitch, turns, taper and end conditions are not translated";
                 case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count and suppressed instances are not translated";
