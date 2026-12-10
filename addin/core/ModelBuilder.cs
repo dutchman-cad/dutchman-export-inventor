@@ -363,6 +363,47 @@ namespace Dutchman.Export
                 .Add("path", curves).Add("orientation", orientation).Add("operation", operation);
         }
 
+        // Keep COM read failures tied to the feature and property, rather than the
+        // runtime's unhelpful InvokeDispMethod/ForwardCallToInvokeMember frame.
+        public static T RequiredEdgeValue<T>(string feature, string property, Func<T> read)
+        {
+            try
+            {
+                T value = read();
+                if (object.Equals(value, null)) throw new InvalidOperationException("null value");
+                return value;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(feature + "_read: " + property + ": " + ex.Message, ex);
+            }
+        }
+
+        public static JObj Chamfer(string id, string name, bool suppressed, string type,
+            double distanceCm, IList<double[]> pointsCm)
+        {
+            if (type != "kEqualDistanceChamfer")
+                throw new InvalidOperationException("Chamfer_definition: " + type + ": reference face for unequal-distance or distance-angle chamfer is not mapped exactly");
+            if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
+                throw new InvalidOperationException("Chamfer_distance: expected finite positive distance");
+            if (pointsCm == null || pointsCm.Count == 0)
+                throw new InvalidOperationException("Chamfer_edges: no readable edges");
+            JArr points = new JArr();
+            foreach (double[] p in pointsCm)
+            {
+                ValidateEdgePoint(p, "Chamfer");
+                points.Add(Units.Point3Mm(p[0], p[1], p[2]));
+            }
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "chamfer")
+                .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distanceCm)).Add("edges", points);
+        }
+
+        private static void ValidateEdgePoint(double[] point, string feature)
+        {
+            if (point == null || point.Length != 3 || point.Any(v => double.IsNaN(v) || double.IsInfinity(v)))
+                throw new InvalidOperationException(feature + "_edges: expected finite model-space point");
+        }
+
         /// <summary>A fillet: each set is a radius (cm) and points (cm, model space), one on each edge.</summary>
         public static JObj Fillet(string id, string name, bool suppressed, IList<KeyValuePair<double, List<double[]>>> sets)
         {
@@ -370,9 +411,15 @@ namespace Dutchman.Export
             JArr edgeSets = new JArr();
             foreach (KeyValuePair<double, List<double[]>> s in sets)
             {
-                if (s.Value.Count == 0) throw new InvalidOperationException("a fillet with no readable edges");
+                if (double.IsNaN(s.Key) || double.IsInfinity(s.Key) || s.Key <= 0)
+                    throw new InvalidOperationException("Fillet_radius: expected finite positive radius");
+                if (s.Value == null || s.Value.Count == 0) throw new InvalidOperationException("a fillet with no readable edges");
                 JArr edges = new JArr();
-                foreach (double[] p in s.Value) edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
+                foreach (double[] p in s.Value)
+                {
+                    ValidateEdgePoint(p, "Fillet");
+                    edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
+                }
                 edgeSets.Add(new JObj().Add("radius_mm", Units.CmToMm(s.Key)).Add("edges", edges));
             }
             return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets).Add("tangent_chain", false);

@@ -513,3 +513,9 @@ fn both_sweep_forms_keep_translation_refusals() {
         }
     }
 }
+
+#[test]
+fn inventor_edge_readers_match_goldens() {
+    check("inventor_chamfer_reader");
+    check("inventor_fillet_reader");
+}
