@@ -119,6 +119,9 @@ namespace Dutchman.Export.Inv
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
                 return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
+            if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
+            if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
+            if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
@@ -677,6 +680,62 @@ namespace Dutchman.Export.Inv
                 .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distance)).Add("edges", points);
         }
 
+        private static JArr FacePoints(object collection)
+        {
+            JArr points = new JArr();
+            foreach (Face face in (System.Collections.IEnumerable)collection)
+            {
+                Point p = face.PointOnFace;
+                points.Add(Units.Point3Mm(p.X, p.Y, p.Z));
+            }
+            return points;
+        }
+
+        private JObj ReadShell(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            // Non-default thicknesses must never be flattened to the nominal thickness.
+            object overrides = Property(d, "ThicknessFaceSets");
+            if (Convert.ToInt32(Property(overrides, "Count")) != 0)
+                throw new UnsupportedException("Shell: non-uniform face thickness has no exact SolidCraft shell equivalent");
+            string direction = EnumName(Property(d, "Direction"), "ShellDirectionEnum");
+            string mapped = direction == "kInsideShellDirection" ? "inside" :
+                direction == "kOutsideShellDirection" ? "outside" : null;
+            if (mapped == null) throw new UnsupportedException("Shell: direction " + direction + " is not mapped exactly");
+            double thickness = ParameterValue(Property(d, "Thickness"));
+            if (!(thickness > 0)) throw new UnsupportedException("Shell: thickness must be positive");
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "shell")
+                .Add("suppressed", suppressed).Add("thickness_mm", Units.CmToMm(thickness))
+                .Add("direction", mapped).Add("faces", FacePoints(Property(d, "RemovedFaces")));
+        }
+
+        private JObj ReadSplit(PartFeature f, string name, bool suppressed)
+        {
+            object tool = Property(f, "SplitTool");
+            WorkPlane work = tool as WorkPlane;
+            if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
+            if (!Convert.ToBoolean(Property(f, "SplitBody")))
+                throw new UnsupportedException("Split: face splitting is not yet mapped to solid.split_face");
+            SurfaceBody body = Property(f, "SurfaceBody") as SurfaceBody;
+            if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
+            Plane plane = work.Plane;
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "split")
+                .Add("suppressed", suppressed).Add("body", body.Name)
+                .Add("plane", new JObj().Add("origin", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
+                    .Add("normal", new JArr(plane.Normal.X, plane.Normal.Y, plane.Normal.Z)));
+        }
+
+        private JObj ReadCornerRound(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            double radius = ParameterValue(Property(d, "Radius"));
+            List<double[]> points = new List<double[]>();
+            foreach (Edge edge in (System.Collections.IEnumerable)Property(d, "Edges")) points.Add(PointOn(edge));
+            if (!(radius > 0) || points.Count == 0) throw new UnsupportedException("CornerRound: no positive radius and selected edges");
+            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+        }
+
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
             Profile profile = f.Profile;
@@ -716,6 +775,18 @@ namespace Dutchman.Export.Inv
                 ThroughAllExtent ta = (ThroughAllExtent)f.Extent;
                 string dir = Direction(ta.Direction);
                 extent = ModelBuilder.ThroughAllExtent(flip ? ModelBuilder.FlipDirection(dir) : dir);
+            }
+            else if (f.ExtentType == PartFeatureExtentEnum.kToExtent)
+            {
+                if (f.IsTwoDirectional) throw new UnsupportedException("kToExtent: two-directional To extents are not mapped exactly");
+                object to = f.Extent;
+                Face target = Property(to, "ToEntity") as Face;
+                if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
+                Point point = target.PointOnFace;
+                string dir = Direction((PartFeatureExtentDirectionEnum)Property(to, "Direction"));
+                extent = new JObj().Add("type", "to").Add("to", Units.Point3Mm(point.X, point.Y, point.Z))
+                    .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
+                    .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
             }
             else
             {
@@ -844,7 +915,7 @@ namespace Dutchman.Export.Inv
             for (int i = 1; i <= fd.EdgeSetCount; i++)
             {
                 FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
-                if (es == null) throw new UnsupportedException("only constant-radius fillets are supported");
+                if (es == null) throw new UnsupportedException("Variable-radius fillet: Inventor radius interpolation and edge orientation are not mapped exactly to SolidCraft variable/spline laws");
                 List<double[]> pts = new List<double[]>();
                 EdgeCollection edges = es.Edges;
                 for (int k = 1; k <= edges.Count; k++)

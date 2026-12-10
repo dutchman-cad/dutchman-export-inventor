@@ -57,7 +57,7 @@
       "properties": {
         "id": { "type": "string", "description": "Unique within the model; features refer to sketches by it." },
         "name": { "type": "string" },
-        "kind": { "enum": ["sketch", "extrude", "revolve", "fillet", "hole", "construction_plane", "mirror", "split", "move", "remove", "empty_base", "sheet_face", "chamfer", "rectangular_pattern", "circular_pattern", "unsupported"] },
+        "kind": { "enum": ["sketch", "extrude", "revolve", "fillet", "hole", "construction_plane", "mirror", "split", "move", "remove", "empty_base", "sheet_face", "shell", "chamfer", "rectangular_pattern", "circular_pattern", "unsupported"] },
         "suppressed": { "type": "boolean" }
       },
       "oneOf": [
@@ -68,7 +68,7 @@
         { "$ref": "#/$defs/sheet_face" },
         { "$ref": "#/$defs/chamfer" },
         { "$ref": "#/$defs/hole" },
-        { "properties": {"kind": {"enum": ["mirror", "split", "move", "remove", "empty_base", "rectangular_pattern", "circular_pattern"]}} },
+        { "properties": {"kind": {"enum": ["shell", "mirror", "split", "move", "remove", "empty_base", "rectangular_pattern", "circular_pattern"]}} },
         { "$ref": "#/$defs/construction_plane" },
         { "$ref": "#/$defs/unsupported" }
       ]
@@ -191,6 +191,7 @@
         "operation": { "$ref": "#/$defs/operation" },
         "extent": {
           "oneOf": [
+            {"type":"object", "required":["type","to","direction"], "properties":{"type":{"const":"to"},"to":{"$ref":"#/$defs/point3"},"direction":{"enum":["positive","negative"]},"extend_to_face":{"type":"boolean"}}},
             {
               "type": "object",
               "required": ["type", "distance_mm", "direction"],
