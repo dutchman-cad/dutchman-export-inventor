@@ -392,3 +392,13 @@ fn rectangular_pattern_matches_golden() {
 fn circular_pattern_matches_golden() {
     check("circular_pattern");
 }
+
+#[test]
+fn coil_matches_golden() {
+    check("coil");
+}
+
+#[test]
+fn sweep_matches_golden() {
+    check("sweep");
+}

@@ -304,6 +304,36 @@ namespace Dutchman.Export
                 .Add("angle_deg", deg).Add("operation", operation);
         }
 
+        public static JObj Coil(string id, string name, bool suppressed, string sketch,
+            IList<Region> regions, string axis, double pitchCm, double turns, bool clockwise,
+            bool reversed, double taperRad, string operation)
+        {
+            if (double.IsNaN(pitchCm) || double.IsInfinity(pitchCm) || pitchCm <= 0 ||
+                double.IsNaN(turns) || double.IsInfinity(turns) || turns <= 0)
+                throw new InvalidOperationException("coil pitch and revolutions must be finite and positive");
+            if (double.IsNaN(taperRad) || Math.Abs(taperRad) > 1e-12)
+                throw new InvalidOperationException("coil taper has no exact SolidCraft command");
+            if (regions.Count != 1 || regions[0].Loops.Count != 1)
+                throw new InvalidOperationException("coil requires one profile without holes");
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "coil").Add("suppressed", suppressed)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("axis", axis)
+                .Add("pitch_mm", Units.CmToMm(pitchCm)).Add("revolutions", turns)
+                .Add("clockwise", clockwise).Add("reversed", reversed).Add("operation", operation);
+        }
+
+        public static JObj Sweep(string id, string name, bool suppressed, string sketch,
+            IList<Region> regions, string pathSketch, IList<string> path, string orientation, string operation)
+        {
+            if (orientation != "perpendicular" && orientation != "parallel")
+                throw new InvalidOperationException("sweep orientation has no exact translation");
+            if (path.Count == 0) throw new InvalidOperationException("sweep path is empty");
+            JArr curves = new JArr();
+            foreach (string curve in path) curves.Add(curve);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "sweep").Add("suppressed", suppressed)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("path_sketch", pathSketch)
+                .Add("path", curves).Add("orientation", orientation).Add("operation", operation);
+        }
+
         /// <summary>A fillet: each set is a radius (cm) and points (cm, model space), one on each edge.</summary>
         public static JObj Fillet(string id, string name, bool suppressed, IList<KeyValuePair<double, List<double[]>>> sets)
         {
