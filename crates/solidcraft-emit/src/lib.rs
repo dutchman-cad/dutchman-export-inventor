@@ -432,7 +432,8 @@ fn emit_path_feature(
                     .ok_or_else(|| format!("{name}: missing {key}"))?),
             );
         }
-        p.insert("end_cut".into(), json!("axial"));
+        // With a sketch section its plane defines the ends. SolidCraft refuses
+        // end_cut (and built-in section parameters) in this form.
     } else {
         let path_id = need_str(item, "path_sketch", name)?;
         let path_sketch = sketches

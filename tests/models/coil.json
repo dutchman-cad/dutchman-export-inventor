@@ -3,7 +3,7 @@
   "source": {
     "app": "fusion",
     "app_version": "2.0.0",
-    "document": "revolve"
+    "document": "coil"
   },
   "units": "mm",
   "parameters": [],
@@ -132,12 +132,12 @@
   "bodies": [
     {
       "name": "Body1",
-      "volume_mm3": 12566.370614359177,
-      "area_mm2": 3769.911184307752,
+      "volume_mm3": 21991.148575128555,
+      "area_mm2": 5759.227038639955,
       "center_of_mass_mm": [
-        0.0,
-        10.0,
-        0.0
+        0,
+        20,
+        0
       ]
     }
   ],

@@ -67,3 +67,53 @@ All evaluation comparisons remain pending.
 
 Acceptance still blocked on fresh Inventor extraction and the two CLI evaluations.
 Do not claim the 15 parts export exactly from this implementation alone.
+
+## Round 2: evaluated script corrections
+
+The shared emitter change is minimal: omit `end_cut` for sketch-profile coils.
+SolidCraft 0.60.1's complete `solid.coil` schema explicitly refuses `end_cut`,
+`diameter`, `section`, `section_position`, `section_size`, `start_angle` and
+`height_measure` with `sketch`; none is emitted. The sketch supplies the section,
+radius, start phase and section/end planes. Inventor's sketch-line axis maps to
+`axis`, pitch and revolutions to `pitch` and `revolutions`, handedness to
+`clockwise`, axis direction to `reversed`, and operation to `operation`. Height
+is checked against pitch times revolutions by the reader. Nonzero taper and
+flat/transition ends remain refused by name rather than approximated. There is
+no built-in section emission branch needing an `end_cut` parameter.
+
+The synthetic sweep previously put its profile in its path plane and generated
+no volume. Its profile is now a centered 10 × 20 mm rectangle on XZ and its
+separate XY sketch contains a 20 mm path through the profile center at the start.
+The resulting prism has volume 4000 mm³ and area 1600 mm², matching the corrected
+model summary. The coil's copied revolve summary was also corrected to the
+measured synthetic coil (volume 21991.148575128555 mm³, area
+5759.227038639955 mm²). These synthetic measurements are not private-part
+re-export evidence; the per-part Inventor limitations above still apply.
+
+Every checked-in golden was evaluated directly with the specified SolidCraft
+0.60.1 binary, from `tests/golden`, using `solidcraft-cli eval <file>`. All 14
+returned exit 0 with no timeline errors. Logs and the repeatable evaluation
+driver are in `.lane/`.
+
+| Golden | Bodies | Total volume (mm³) |
+| --- | ---: | ---: |
+| box | 1 | 12000 |
+| box_counterbore | 1 | 11516.1947313472 |
+| box_fillet | 1 | 11785.3981633974 |
+| box_hole | 1 | 11717.2566611769 |
+| chamfer | 1 | 11980 |
+| coil | 1 | 21991.1485751286 |
+| construction_plane | 1 | 12000 |
+| crossed_rectangle | 1 | 12000 |
+| move | 1 | 12000 |
+| remove | 0 | -0 |
+| revolve | 1 | 12566.3706143592 |
+| revolve_two_sides | 1 | 4712.38898038469 |
+| sheet_face | 1 | 2400 |
+| sweep | 1 | 4000 |
+
+`cargo fmt --all -- --check` and `git diff --check` passed. Rust golden
+emission tests remain for GitHub CI; no cargo build/test was run on fleet.
+The updated coil and sweep golden comparisons cover the corrected emission and
+fixture placement. No C# changes were needed in this round; existing synthetic
+C# tests still require Windows CI.

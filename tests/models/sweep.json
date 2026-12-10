@@ -3,7 +3,7 @@
   "source": {
     "app": "fusion",
     "app_version": "2.0.0",
-    "document": "revolve"
+    "document": "sweep"
   },
   "units": "mm",
   "parameters": [],
@@ -11,6 +11,86 @@
     {
       "id": "t1",
       "name": "Sketch1",
+      "kind": "sketch",
+      "suppressed": false,
+      "plane": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "x_dir": [
+          1,
+          0,
+          0
+        ],
+        "y_dir": [
+          0,
+          0,
+          1
+        ],
+        "standard": "XZ",
+        "offset_mm": 0
+      },
+      "lines": [
+        {
+          "id": "l1",
+          "start": [
+            -5,
+            -10
+          ],
+          "end": [
+            5,
+            -10
+          ],
+          "construction": false
+        },
+        {
+          "id": "l2",
+          "start": [
+            5,
+            -10
+          ],
+          "end": [
+            5,
+            10
+          ],
+          "construction": false
+        },
+        {
+          "id": "l3",
+          "start": [
+            5,
+            10
+          ],
+          "end": [
+            -5,
+            10
+          ],
+          "construction": false
+        },
+        {
+          "id": "l4",
+          "start": [
+            -5,
+            10
+          ],
+          "end": [
+            -5,
+            -10
+          ],
+          "construction": false
+        }
+      ],
+      "arcs": [],
+      "circles": [],
+      "points": [],
+      "constraints": [],
+      "dimensions": []
+    },
+    {
+      "id": "path",
+      "name": "PathSketch",
       "kind": "sketch",
       "suppressed": false,
       "plane": {
@@ -44,54 +124,6 @@
             20
           ],
           "construction": true
-        },
-        {
-          "id": "l1",
-          "start": [
-            5,
-            0
-          ],
-          "end": [
-            15,
-            0
-          ],
-          "construction": false
-        },
-        {
-          "id": "l2",
-          "start": [
-            15,
-            0
-          ],
-          "end": [
-            15,
-            20
-          ],
-          "construction": false
-        },
-        {
-          "id": "l3",
-          "start": [
-            15,
-            20
-          ],
-          "end": [
-            5,
-            20
-          ],
-          "construction": false
-        },
-        {
-          "id": "l4",
-          "start": [
-            5,
-            20
-          ],
-          "end": [
-            5,
-            0
-          ],
-          "construction": false
         }
       ],
       "arcs": [],
@@ -122,7 +154,7 @@
         }
       ],
       "operation": "new",
-      "path_sketch": "t1",
+      "path_sketch": "path",
       "path": [
         "l5"
       ],
@@ -132,12 +164,12 @@
   "bodies": [
     {
       "name": "Body1",
-      "volume_mm3": 12566.370614359177,
-      "area_mm2": 3769.911184307752,
+      "volume_mm3": 4000,
+      "area_mm2": 1600,
       "center_of_mass_mm": [
-        0.0,
-        10.0,
-        0.0
+        0,
+        10,
+        0
       ]
     }
   ],

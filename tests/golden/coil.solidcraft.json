@@ -122,7 +122,6 @@
         "revolutions": 4,
         "clockwise": false,
         "reversed": false,
-        "end_cut": "axial",
         "operation": "new"
       }
     }
