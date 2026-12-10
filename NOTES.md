@@ -20,8 +20,8 @@ included in these tests.
 
 | Part | Before | After / evaluation evidence |
 |---|---|---|
-| P07a | RectangularPatternFeature refused | New extraction path; handwritten 3 by 2 hole script queued; expected 1 body, volume 11623.008881569 mm3, area 6026.194671058 mm2 |
-| P07b | RectangularPatternFeature refused | New extraction path; handwritten 4 by 2 hole script queued; expected 1 body, volume 11497.345175426 mm3, area 6101.592894745 mm2 |
+| P07a | RectangularPatternFeature refused | Handwritten stand-in: CLI run/eval exit 0; 1 body, volume 11623.008881569222 mm3, area 6026.194671058467 mm2; agrees with saved model within 1e-9 |
+| P07b | RectangularPatternFeature refused | Handwritten stand-in: CLI run/eval exit 0; 1 body, volume 11497.345175425631 mm3, area 6101.592894744623 mm2; agrees with saved model within 1e-9 |
 | S13b | RectangularPatternFeature refused | New extraction path; live extraction and geometry comparison pending |
 | S13c | RectangularPatternFeature refused | New extraction path; live extraction and geometry comparison pending |
 | S13d | RectangularPatternFeature refused | New extraction path; live extraction and geometry comparison pending |
@@ -42,7 +42,18 @@ they do not establish the original pattern settings.
 - cargo fmt --all and git diff --check passed.
 - C# synthetic tests added; not run (no compiler available).
 - Rust golden tests added; execution pending CI/buildq.
-- Two handwritten private scripts are in ignored .lane/. Their SolidCraft runs
-  were submitted as one buildq light work job, 1796930245.049067-ff4bcb9f,
-  and were still queued at handoff. Body count, volume and area comparisons
-  remain pending. No successful geometry evaluation is claimed.
+- Round 2: all 14 `tests/golden/*.solidcraft.json` evaluated directly from
+  `tests/golden` with SolidCraft 0.60.1; every process exited 0.
+- Both pattern models now start with a sketch and new-body extrude named Seed,
+  with body_name Seed. Goldens were reconstructed from the box seed commands
+  following emit_sketch/emit_extrude and the unchanged pattern pass-through.
+  No shared emitter change was needed. Rust emit(model) equality tests remain
+  for CI; cargo was not run on this machine.
+- P07a/P07b handwritten scripts and run/eval output are private under `.lane/`.
+  Both `run <script> --results` and `eval <script>` ran directly and exited 0.
+  The scripts use the saved 60 x 40 x 5 plate and diameter-4 seed hole at
+  (5,5,5), then assumed 10 mm X/Y spacing with counts 3 x 2 and 4 x 2.
+  Logs/warnings contain no original pattern parameters; these are permitted
+  synthetic stand-ins, not recovered Inventor definitions. Their measured body
+  counts, volumes and areas match the saved models (absolute errors < 1e-9).
+  Live Inventor extraction and original placement verification remain pending.
