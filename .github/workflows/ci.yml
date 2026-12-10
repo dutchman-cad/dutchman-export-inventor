@@ -95,9 +95,12 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-      - name: Compare with the Fusion exporter's main
+      - name: Compare with the Fusion exporter
+        env:
+          # Fusion's first version is still on its skeleton branch. Change this to main once that has merged.
+          FUSION_REF: skeleton
         run: |
-          base=https://raw.githubusercontent.com/dutchman-cad/dutchman-export-fusion/main
+          base=https://raw.githubusercontent.com/dutchman-cad/dutchman-export-fusion/$FUSION_REF
           curl -fsSL "$base/model-schema/model.schema.json" -o /tmp/model.schema.json
           curl -fsSL "$base/crates/solidcraft-emit/src/lib.rs" -o /tmp/emit-lib.rs
           diff -u /tmp/model.schema.json model-schema/model.schema.json
