@@ -252,6 +252,62 @@ fn emit_sheet_face(
     Ok(())
 }
 
+// Inventor flange parameters are already converted to mm/degrees by ModelBuilder.
+fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+    let p = item.get("parameters").ok_or("flange: missing parameters")?;
+    if str_of(p, "type") != Some("edge") {
+        return Err("flange: contour attachment and material side are not mapped".into());
+    }
+    let height = need_num(p, "height", "flange")?;
+    let angle = need_num(p, "angle", "flange")?;
+    let radius = need_num(p, "radius", "flange")?;
+    if height <= 0.0 || angle <= 0.0 || angle > 180.0 || radius < 0.0 {
+        return Err("flange: invalid height, angle or radius".into());
+    }
+    let edges = arr_of(p, "edges");
+    if edges.is_empty()
+        || edges.iter().any(|v| {
+            v.as_array().map_or(true, |a| {
+                a.len() != 3 || a.iter().any(|n| n.as_f64().is_none())
+            })
+        })
+    {
+        return Err("flange: complete edge points required".into());
+    }
+    if !matches!(
+        str_of(p, "position"),
+        Some("inside" | "outside" | "material_outside")
+    ) || !matches!(
+        str_of(p, "height_from"),
+        Some("outer" | "inner" | "tangent")
+    ) || str_of(p, "bend_relief_shape") != Some("tear")
+        || p.get("flip").and_then(Value::as_bool).is_none()
+    {
+        return Err("flange: unrecognized position, height datum, direction or relief".into());
+    }
+    let allowed = [
+        "type",
+        "height",
+        "angle",
+        "radius",
+        "edges",
+        "position",
+        "height_from",
+        "bend_relief_shape",
+        "flip",
+        "name",
+    ];
+    if p.as_object()
+        .ok_or("flange: parameters must be an object")?
+        .keys()
+        .any(|k| !allowed.contains(&k.as_str()))
+    {
+        return Err("flange: unrecognized parameter override".into());
+    }
+    out.push(cmd("sheet.flange", p.clone()));
+    Ok(())
+}
+
 fn emit_chamfer(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let distance = need_num(item, "distance_mm", "chamfer")?;
     let edges = arr_of(item, "edges");
@@ -547,6 +603,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     }
                 }
                 "sheet_face" => emit_sheet_face(item, &sketches, &mut commands)?,
+                "sheet_flange" => emit_sheet_flange(item, &mut commands)?,
                 "chamfer" => emit_chamfer(item, &mut commands)?,
                 "extrude" => emit_extrude(item, &sketches, &mut commands, &mut warnings)?,
                 "mirror" => {
@@ -621,7 +678,9 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 }
                 "empty_base" => {}
                 "unsupported" => {
-                    let ty = str_of(item, "fusion_type").unwrap_or("unknown");
+                    let ty = str_of(item, "source_type")
+                        .or_else(|| str_of(item, "fusion_type"))
+                        .unwrap_or("unknown");
                     let reason = str_of(item, "reason").unwrap_or(
                         "Fusion feature has no evaluated geometry translation in this model",
                     );

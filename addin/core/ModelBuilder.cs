@@ -34,6 +34,34 @@ namespace Dutchman.Export
     {
         public const string Schema = "dutchman-export.model/1";
 
+        // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
+        public static string FlangeOption(string option, string value)
+        {
+            switch (option + ":" + value)
+            {
+                case "bend position:kBendFromAdjacentFace": return "outside";
+                case "bend position:kBendInsideFace": return "inside";
+                case "bend position:kBendOutsideFace": return "material_outside";
+                case "height datum:kOuterVirtualSharp": return "outer";
+                case "height datum:kInnerVirtualSharp": return "inner";
+                case "height datum:kTangent": return "tangent";
+                case "relief:kRectangularReliefShape": return "rectangular";
+                case "relief:kRoundReliefShape": return "obround";
+                case "relief:kTearReliefShape": return "tear";
+                default: throw new InvalidOperationException("flange " + option + " has no exact mapping: " + value);
+            }
+        }
+
+        public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
+        {
+            double angle = Units.RadToDeg(angleRad);
+            if (!(heightCm > 0) || double.IsInfinity(heightCm) || !(angle > 0 && angle <= 180)
+                || !(radiusCm >= 0) || double.IsInfinity(radiusCm))
+                throw new InvalidOperationException("flange distance, angle or bend radius is invalid");
+            return new JObj().Add("height", Units.CmToMm(heightCm)).Add("angle", angle)
+                .Add("radius", Units.CmToMm(radiusCm));
+        }
+
         public static JObj Plane(double[] originCm, double[] xDir, double[] yDir)
         {
             double[] originMm = new double[] { Units.CmToMm(originCm[0]), Units.CmToMm(originCm[1]), Units.CmToMm(originCm[2]) };
@@ -323,7 +351,8 @@ namespace Dutchman.Export
             switch (type)
             {
                 case "FaceFeature": return "sheet-metal face thickness, side, bend radius and unfold rule are not translated";
-                case "ContourFlangeFeature": return "contour flange profile, side, bends and unfold rule are not translated";
+                case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction and relief are not translated exactly";
+                case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief and unfold rule are not translated exactly";
                 case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
                 case "CoilFeature": return "coil axis, pitch, turns, taper and end conditions are not translated";
                 case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count and suppressed instances are not translated";
