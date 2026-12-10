@@ -113,6 +113,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
+            if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -326,6 +328,72 @@ namespace Dutchman.Export.Inv
         }
 
         // ---- features ----
+
+        // Late-bound properties keep the 2016 interop build independent of later API additions.
+        // A missing property fails the whole feature; never substitute a style default.
+        private static object Property(object source, string name)
+        {
+            return source.GetType().InvokeMember(name,
+                System.Reflection.BindingFlags.GetProperty, null, source, null);
+        }
+
+        private static string EnumName(object value, string typeName)
+        {
+            Type type = typeof(PartFeature).Assembly.GetType("Inventor." + typeName, true);
+            return Enum.ToObject(type, value).ToString();
+        }
+
+        private static double ParameterValue(object source)
+        {
+            return Convert.ToDouble(Property(source, "Value"), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)
+        {
+            if (_hasBody) throw new UnsupportedException("sheet-metal face joining an existing body requires bend and junction translation");
+            object definition = Property(f, "Definition");
+            Profile profile = (Profile)Property(definition, "Profile");
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            string direction = Direction((PartFeatureExtentDirectionEnum)Property(definition, "Direction"));
+            if (direction == "symmetric") throw new UnsupportedException("symmetric sheet-metal face thickness is not translated");
+            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)sk.Parent;
+            double thickness = ParameterValue(Property(sheet, "Thickness"));
+            double radius = ParameterValue(Property(sheet, "BendRadius"));
+            object unfold = Property(sheet, "UnfoldMethod");
+            // Table and custom equations cannot be represented by one constant K-factor.
+            string method = EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum");
+            if (method != "kLinearUnfoldMethod") throw new UnsupportedException("sheet-metal unfold rule is not a linear K-factor: " + method);
+            double k = Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture);
+            if (!(thickness > 0) || radius < 0 || !(k >= 0 && k <= 1))
+                throw new UnsupportedException("invalid sheet-metal thickness, bend radius or K-factor");
+            bool flip = (direction == "negative") != InventorNormalFlipped(sk);
+            JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_face")
+                .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
+                .Add("thickness_mm", Units.CmToMm(thickness)).Add("bend_radius_mm", Units.CmToMm(radius))
+                .Add("k_factor", k).Add("flip", flip);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
+        {
+            object definition = Property(f, "Definition");
+            string type = EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum");
+            if (type != "kEqualDistanceChamfer") throw new UnsupportedException("distance-angle or two-distance chamfer reference face is not mapped exactly");
+            double distance = ParameterValue(Property(definition, "Distance"));
+            if (!(distance > 0)) throw new UnsupportedException("chamfer distance must be positive");
+            EdgeCollection edges = (EdgeCollection)Property(definition, "Edges");
+            if (edges.Count == 0) throw new UnsupportedException("chamfer has no readable edges");
+            JArr points = new JArr();
+            for (int i = 1; i <= edges.Count; i++)
+            {
+                double[] point = PointOn((Edge)edges[i]);
+                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
+            }
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "chamfer")
+                .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distance)).Add("edges", points);
+        }
 
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
