@@ -390,6 +390,70 @@ fn emit_revolve(
     Ok(())
 }
 
+// Inventor's guarded coil and planar sweep readers only produce these exact forms.
+fn emit_path_feature(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "path feature")?;
+    let kind = need_str(item, "kind", name)?;
+    let sketch_id = need_str(item, "sketch", name)?;
+    let sketch = sketches
+        .get(sketch_id)
+        .ok_or_else(|| format!("{name}: unknown sketch {sketch_id}"))?;
+    let mut p = Map::new();
+    p.insert("name".into(), json!(name));
+    p.insert("sketch".into(), json!(sketch));
+    p.insert("operation".into(), json!(operation_of(item)));
+    let profiles =
+        profiles_param(item).ok_or_else(|| format!("{name}: missing selected profiles"))?;
+    p.insert("profiles".into(), profiles);
+    if uses_points(item) {
+        return Err(format!(
+            "{name}: point-selected path profiles are not supported exactly"
+        ));
+    }
+    if kind == "coil" {
+        p.insert("axis".into(), json!(need_str(item, "axis", name)?));
+        for (src, dst) in [("pitch_mm", "pitch"), ("revolutions", "revolutions")] {
+            let value = need_num(item, src, name)?;
+            if value <= 0.0 {
+                return Err(format!("{name}: {src} must be positive"));
+            }
+            p.insert(dst.into(), json!(value));
+        }
+        for key in ["clockwise", "reversed"] {
+            p.insert(
+                key.into(),
+                json!(item
+                    .get(key)
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| format!("{name}: missing {key}"))?),
+            );
+        }
+        p.insert("end_cut".into(), json!("axial"));
+    } else {
+        let path_id = need_str(item, "path_sketch", name)?;
+        let path_sketch = sketches
+            .get(path_id)
+            .ok_or_else(|| format!("{name}: unknown path sketch {path_id}"))?;
+        let path = arr_of(item, "path");
+        if path.is_empty() || path.iter().any(|c| c.as_str().is_none()) {
+            return Err(format!("{name}: invalid path"));
+        }
+        let orientation = need_str(item, "orientation", name)?;
+        if !["perpendicular", "parallel"].contains(&orientation) {
+            return Err(format!("{name}: unsupported orientation {orientation}"));
+        }
+        p.insert("path_sketch".into(), json!(path_sketch));
+        p.insert("path".into(), json!(path));
+        p.insert("orientation".into(), json!(orientation));
+    }
+    out.push(cmd(&format!("solid.{kind}"), Value::Object(p)));
+    Ok(())
+}
+
 fn emit_fillet(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let name = need_str(item, "name", "fillet")?;
     let what = format!("fillet {name}");
@@ -575,6 +639,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     named_bodies.remove(body);
                 }
                 "revolve" => emit_revolve(item, &sketches, &mut commands)?,
+                "coil" | "sweep" => emit_path_feature(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
                 "hole" => emit_hole(item, &mut commands)?,
                 // Sketches carry evaluated frames; no standalone plane command is needed.

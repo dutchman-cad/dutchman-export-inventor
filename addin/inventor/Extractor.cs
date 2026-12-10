@@ -12,6 +12,8 @@ namespace Dutchman.Export.Inv
         private readonly ExportContext _ctx = new ExportContext();
         private readonly JArr _timeline = new JArr();
         private bool _hasBody;
+        private bool _profileOnly;
+        private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app)
         {
@@ -115,6 +117,8 @@ namespace Dutchman.Export.Inv
         {
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
+            if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
+            if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -134,7 +138,12 @@ namespace Dutchman.Export.Inv
         private SketchBuilder SketchFor(PlanarSketch sk)
         {
             SketchBuilder sb;
-            if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb)) return sb;
+            if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb))
+            {
+                if (!_profileOnly && _partialSketches.Contains(sk.Name))
+                    throw new UnsupportedException(sk.Name + ": partial sketch requires selected-profile validation");
+                return sb;
+            }
             sb = new SketchBuilder(_ctx.NextId(), sk.Name, false);
             sb.Plane = ReadPlane(sk);
             int bad = 0;
@@ -175,9 +184,10 @@ namespace Dutchman.Export.Inv
                 }
                 catch (Exception) { bad++; }
             }
-            if (bad > 0) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
+            if (bad > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
             int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
-            if (other > 0) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            if (other > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
             try { ReadDimensions(sk, sb); }
@@ -539,11 +549,83 @@ namespace Dutchman.Export.Inv
             return item;
         }
 
+        private JObj ReadCoil(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            Profile profile = (Profile)Property(d, "Profile");
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            SketchLine axis = Property(d, "AxisEntity") as SketchLine;
+            if (axis == null || axis.Parent != sk)
+                throw new UnsupportedException("coil axis must be a line in the profile sketch");
+            Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
+            string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
+            if (axisId == null) throw new UnsupportedException("coil axis was not read exactly");
+            // Coil end transitions change the helix: never discard them.
+            if (Convert.ToBoolean(Property(d, "FlatStart")) || Convert.ToBoolean(Property(d, "FlatEnd")))
+                throw new UnsupportedException("coil flat/transition ends have no exact SolidCraft command");
+            double pitch = ParameterValue(Property(d, "Pitch"));
+            double turns = ParameterValue(Property(d, "Revolutions"));
+            double height = ParameterValue(Property(d, "Height"));
+            if (Math.Abs(height - pitch * turns) > 1e-8 * Math.Max(1, Math.Abs(height)))
+                throw new UnsupportedException("coil height, pitch and revolutions are inconsistent");
+            double taper = ParameterValue(Property(d, "TaperAngle"));
+            bool clockwise = Convert.ToBoolean(Property(d, "ClockwiseRotation"));
+            bool reversed = !Convert.ToBoolean(Property(d, "AxisDirection"));
+            if (InventorNormalFlipped(sk)) throw new UnsupportedException("coil profile normal is flipped");
+            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId,
+                pitch, turns, clockwise, reversed, taper,
+                Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadSweep(PartFeature f, string name, bool suppressed)
+        {
+            object d = Property(f, "Definition");
+            string type = EnumName(Property(d, "SweepType"), "SweepTypeEnum");
+            if (type != "kPathSweepType") throw new UnsupportedException("sweep guide rails or surface are not translated exactly");
+            string orientation = EnumName(Property(d, "Orientation"), "SweepProfileOrientationEnum");
+            string mapped = orientation == "kNormalToPath" ? "perpendicular" :
+                orientation == "kParallelToOriginalProfile" ? "parallel" : null;
+            if (mapped == null) throw new UnsupportedException("sweep orientation " + orientation);
+            if (Math.Abs(ParameterValue(Property(d, "TwistAngle"))) > 1e-12 ||
+                Math.Abs(ParameterValue(Property(d, "TaperAngle"))) > 1e-12)
+                throw new UnsupportedException("sweep twist or taper is not translated exactly");
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile((Profile)Property(d, "Profile"), out sb, out sk);
+            Path path = (Path)Property(d, "Path");
+            List<string> curves = new List<string>();
+            SketchBuilder pathBuilder = null;
+            for (int i = 1; i <= path.Count; i++)
+            {
+                SketchEntity entity = path[i].SketchEntity as SketchEntity;
+                PlanarSketch plane = entity == null ? null : entity.Parent as PlanarSketch;
+                if (plane == null) throw new UnsupportedException("non-planar sweep path: fitted 3D splines are inexact");
+                SketchBuilder current = SketchFor(plane);
+                if (pathBuilder != null && current != pathBuilder)
+                    throw new UnsupportedException("sweep path spans multiple sketches");
+                pathBuilder = current;
+                string key = KeyOf(entity);
+                string curve = key == null ? null : current.Find(key);
+                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc or circle");
+                curves.Add(curve);
+            }
+            if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
+            JObj item = ModelBuilder.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
+                pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
         private JObj ReadRevolve(RevolveFeature f, string name, bool suppressed)
         {
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            IList<Region> regions;
+            _profileOnly = true;
+            try { regions = ReadProfile(profile, out sb, out sk); }
+            finally { _profileOnly = false; }
             string op = Operation(f.Operation);
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");

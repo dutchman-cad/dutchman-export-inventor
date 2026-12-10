@@ -37,9 +37,25 @@ namespace Dutchman.Export.Tests
             GeometryTests();
             SketchTests();
             FeatureTests();
+            PathFeatureTests();
             ParameterTests();
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void PathFeatureTests()
+        {
+            var regions = new List<Region> { Rectangle(1, 0, 1, 1, "p") };
+            string coil = W(ModelBuilder.Coil("c", "Coil", false, "s", regions, "axis", 0.5, 4, true, false, 0, "new"));
+            Check(coil.Contains("\"pitch_mm\":5"), "coil pitch converts cm to mm");
+            Check(coil.Contains("\"clockwise\":true"), "coil handedness preserved");
+            bool refused = false;
+            try { ModelBuilder.Coil("c", "Taper", false, "s", regions, "a", 1, 2, false, false, 0.1, "new"); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "coil taper refused");
+            string sweep = W(ModelBuilder.Sweep("w", "Sweep", false, "s", regions, "p",
+                new List<string> { "l2", "a1" }, "parallel", "new"));
+            Check(sweep.Contains("\"path\":[\"l2\",\"a1\"]"), "ordered sweep path preserved");
         }
 
         private static Region Rectangle(double x, double y, double width, double height, string prefix)
