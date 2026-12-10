@@ -129,7 +129,7 @@ namespace Dutchman.Export
                 foreach (double[] p in s.Value) edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
                 edgeSets.Add(new JObj().Add("radius_mm", Units.CmToMm(s.Key)).Add("edges", edges));
             }
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets).Add("tangent_chain", false);
         }
 
         public static JObj Hole(string id, string name, bool suppressed, string holeType, IList<double[]> positionsCm, double[] direction,
@@ -159,6 +159,25 @@ namespace Dutchman.Export
         /// A feature the neutral model has no kind for. The schema's own name for the field is fusion_type; it holds the
         /// source application's type name, here Inventor's. source_type repeats it under a neutral name.
         /// </summary>
+        public static string UnsupportedReason(string type)
+        {
+            switch (type)
+            {
+                case "FaceFeature": return "sheet-metal face thickness, side, bend radius and unfold rule are not translated";
+                case "ContourFlangeFeature": return "contour flange profile, side, bends and unfold rule are not translated";
+                case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
+                case "CoilFeature": return "coil axis, pitch, turns, taper and end conditions are not translated";
+                case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count and suppressed instances are not translated";
+                case "CircularPatternFeature": return "circular pattern axis, angular spacing and suppressed instances are not translated";
+                case "SweepFeature": return "sweep path, orientation and twist are not translated";
+                case "SplitFeature": return "split tool and retained sides are not translated";
+                case "ShellFeature": return "shell removed faces, thickness and direction are not translated";
+                case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
+                case "LoftFeature": return "loft sections, rails and end conditions are not translated";
+                default: return "no exact geometry translation for " + type;
+            }
+        }
+
         public static JObj Unsupported(string id, string name, bool suppressed, string inventorType, string why)
         {
             JObj o = new JObj().Add("id", id).Add("name", name).Add("kind", "unsupported").Add("suppressed", suppressed)

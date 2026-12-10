@@ -89,6 +89,10 @@ namespace Dutchman.Export.Tests
             Check(sb.Find(SketchBuilder.CircleKey(1, 1, 0.5)) == "c1", "circle key");
             Check(sb.Find(SketchBuilder.ArcKey(0, 0, 1, 1, 0, 0, 1)) == "a1", "arc key either way round");
             Check(sb.Find("L:none") == null, "unknown key");
+            Check(SketchBuilder.LineKey(-0.5, 0, 1, 0) != SketchBuilder.LineKey(0.5, 0, 1, 0), "negative fractional coordinates keep their sign");
+            Check(SketchBuilder.LineKey(0.000001, 0, 1, 0) != SketchBuilder.LineKey(0.000002, 0, 1, 0), "nearby curves do not share a rounded key");
+            Check(SketchBuilder.CircleKey(-0.5, 0, 1) != SketchBuilder.CircleKey(0.5, 0, 1), "circle centers keep their sign");
+            Check(SketchBuilder.CircleKey(-0.0, 0, 1) == SketchBuilder.CircleKey(0.0, 0, 1), "signed zero has one key");
             string json = W(sb.Build());
             Check(json.Contains("\"start\":[10,0]"), "swapped arc starts at the old end: " + json);
             Check(json.Contains("\"sweep_deg\":90"), "arc sweep");
@@ -133,6 +137,8 @@ namespace Dutchman.Export.Tests
             string hj = W(hole);
             Check(hj.Contains("\"direction\":[0,0,-1]") && hj.Contains("\"counterbore_diameter_mm\":10") && hj.Contains("\"counterbore_depth_mm\":3"), "hole: " + hj);
 
+            Check(ModelBuilder.UnsupportedReason("FaceFeature").Contains("unfold rule"), "sheet-metal failure identifies missing rule");
+            Check(ModelBuilder.UnsupportedReason("ChamferFeature").Contains("distance-angle"), "chamfer failure identifies missing definition");
             string uj = W(ModelBuilder.Unsupported("t6", "Shell1", false, "ShellFeature", "not supported yet"));
             Check(uj.Contains("\"kind\":\"unsupported\"") && uj.Contains("\"fusion_type\":\"ShellFeature\""), "unsupported: " + uj);
 

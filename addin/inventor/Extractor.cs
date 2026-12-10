@@ -64,7 +64,7 @@ namespace Dutchman.Export.Inv
                     name = f.Name;
                     typeName = TypeName(f.Type);
                     suppressed = f.Suppressed;
-                    if (f.IsOwnedByFeature) continue; // an element of a pattern or mirror: the owner carries it
+                    if (f.IsOwnedByFeature) continue; // the owner is exported or explicitly reported as unsupported
                 }
                 catch (Exception ex)
                 {
@@ -120,8 +120,9 @@ namespace Dutchman.Export.Inv
                 case ObjectTypeEnum.kFilletFeatureObject: return ReadFillet((FilletFeature)f, name, suppressed);
                 case ObjectTypeEnum.kHoleFeatureObject: return ReadHole((HoleFeature)f, name, suppressed);
                 default:
-                    _ctx.Warn(name + ": " + typeName + " is not supported yet");
-                    return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "not supported yet");
+                    string reason = ModelBuilder.UnsupportedReason(typeName);
+                    _ctx.Warn(name + ": " + typeName + ": " + reason);
+                    return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, reason);
             }
         }
 
@@ -172,10 +173,9 @@ namespace Dutchman.Export.Inv
                 }
                 catch (Exception) { bad++; }
             }
-            if (bad > 0) _ctx.Warn(sk.Name + ": " + bad + " sketch entities could not be read");
-            int other = 0;
-            try { other = sk.SketchEllipses.Count + sk.SketchSplines.Count; } catch (Exception) { }
-            if (other > 0) _ctx.Warn(sk.Name + ": " + other + " ellipse or spline curve(s) are not exported");
+            if (bad > 0) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
+            int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
+            if (other > 0) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
             try { ReadDimensions(sk, sb); }
@@ -215,7 +215,7 @@ namespace Dutchman.Export.Inv
                 UnitVector n = sk.PlanarEntityGeometry.Normal;
                 return Geo.Dot(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk)) < 0;
             }
-            catch (Exception) { return false; }
+            catch (Exception ex) { throw new UnsupportedException("the sketch normal could not be read: " + ex.Message); }
         }
 
         private static string KeyOf(SketchEntity e)
@@ -320,7 +320,8 @@ namespace Dutchman.Export.Inv
             {
                 case PartFeatureExtentDirectionEnum.kPositiveExtentDirection: return "positive";
                 case PartFeatureExtentDirectionEnum.kNegativeExtentDirection: return "negative";
-                default: return "symmetric";
+                case PartFeatureExtentDirectionEnum.kSymmetricExtentDirection: return "symmetric";
+                default: throw new UnsupportedException("unknown extent direction " + d);
             }
         }
 
@@ -328,6 +329,7 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
+            if (f.IsTwoDirectional) throw new UnsupportedException("two-directional extrusion requires both taper angles and start conditions, which are not translated");
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile(profile, out sb, out sk);
@@ -344,7 +346,11 @@ namespace Dutchman.Export.Inv
                 {
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
-                    extent = ModelBuilder.TwoSidesExtent(flip ? (double)d2.Distance.Value : d, flip ? d : (double)d2.Distance.Value);
+                    string dir2 = Direction(d2.Direction);
+                    if (dir == "symmetric" || dir2 == "symmetric" || dir == dir2)
+                        throw new UnsupportedException("two-sided extrusion extents must have opposite directions");
+                    bool firstPositive = (dir == "positive") != flip;
+                    extent = ModelBuilder.TwoSidesExtent(firstPositive ? d : (double)d2.Distance.Value, firstPositive ? (double)d2.Distance.Value : d);
                 }
                 else
                 {
@@ -353,6 +359,7 @@ namespace Dutchman.Export.Inv
             }
             else if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
             {
+                if (f.IsTwoDirectional) throw new UnsupportedException("two-directional through-all extrusion");
                 ThroughAllExtent ta = (ThroughAllExtent)f.Extent;
                 string dir = Direction(ta.Direction);
                 extent = ModelBuilder.ThroughAllExtent(flip ? ModelBuilder.FlipDirection(dir) : dir);
@@ -363,7 +370,8 @@ namespace Dutchman.Export.Inv
             }
 
             double taper = 0.0;
-            try { taper = Units.RadToDeg((double)f.TaperAngle.Value); } catch (Exception) { taper = 0.0; }
+            try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
+            catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
             if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
@@ -437,8 +445,7 @@ namespace Dutchman.Export.Inv
                 return pt;
             }
             catch (Exception) { }
-            Point v = e.StartVertex.Point;
-            return new double[] { v.X, v.Y, v.Z };
+            throw new UnsupportedException("an interior edge pick point could not be read; a vertex is ambiguous");
         }
 
         private JObj ReadHole(HoleFeature f, string name, bool suppressed)
@@ -453,7 +460,9 @@ namespace Dutchman.Export.Inv
                 case HoleTypeEnum.kCounterSinkHole: holeType = "countersink"; break;
                 default: throw new UnsupportedException("a spot-face hole");
             }
-            if (f.Tapped) _ctx.Warn(name + ": a tapped hole is exported at its hole diameter, without the thread");
+            if (f.Tapped) throw new UnsupportedException("a tapped hole requires thread geometry that is not translated");
+            if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+                throw new UnsupportedException("a blind hole requires its drill-point geometry, which is not translated");
             List<double[]> positions = new List<double[]>();
             foreach (object o in f.HoleCenterPoints)
             {
