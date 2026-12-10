@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Inventor-facing add-in. It builds only where Inventor 2016 is installed (it references the interop from the
+    Inventor folder); GitHub CI does not build it. On such a machine you can use build.ps1 (no SDK needed) or this file.
+    The pure logic in ..\core is compiled into the same DLL, so Inventor loads one file.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net45</TargetFramework>
+    <LangVersion>5</LangVersion>
+    <RootNamespace>Dutchman.Export.Inv</RootNamespace>
+    <AssemblyName>dutchman-export-inventor</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InventorInterop Condition="'$(InventorInterop)' == ''">C:\Program Files\Autodesk\Inventor 2016\Bin\Public Assemblies\Autodesk.Inventor.Interop.dll</InventorInterop>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\core\*.cs" />
+    <Reference Include="Autodesk.Inventor.Interop">
+      <HintPath>$(InventorInterop)</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="stdole" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

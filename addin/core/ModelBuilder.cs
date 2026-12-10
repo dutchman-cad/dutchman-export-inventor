@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+
+namespace Dutchman.Export
+{
+    /// <summary>One loop of a profile: the sketch entity ids around it.</summary>
+    public sealed class Loop
+    {
+        public bool Outer;
+        public List<string> Curves = new List<string>();
+
+        public Loop(bool outer) { Outer = outer; }
+    }
+
+    /// <summary>One region of a sketch: an outer loop and the loops inside it.</summary>
+    public sealed class Region
+    {
+        public List<Loop> Loops = new List<Loop>();
+    }
+
+    /// <summary>Builds the neutral model (dutchman-export.model/1) from plain numbers in Inventor's units (cm, radians).</summary>
+    public static class ModelBuilder
+    {
+        public const string Schema = "dutchman-export.model/1";
+
+        public static JObj Plane(double[] originCm, double[] xDir, double[] yDir)
+        {
+            double[] originMm = new double[] { Units.CmToMm(originCm[0]), Units.CmToMm(originCm[1]), Units.CmToMm(originCm[2]) };
+            double[] x = Geo.Normalize(xDir);
+            double[] y = Geo.Normalize(yDir);
+            JObj plane = new JObj()
+                .Add("origin", new JArr(originMm[0], originMm[1], originMm[2]))
+                .Add("x_dir", Units.Vector3(x[0], x[1], x[2]))
+                .Add("y_dir", Units.Vector3(y[0], y[1], y[2]));
+            double offset;
+            string standard = Geo.ClassifyPlane(originMm, x, y, out offset);
+            if (standard != null)
+            {
+                plane.Add("standard", standard);
+                plane.Add("offset_mm", offset);
+            }
+            return plane;
+        }
+
+        public static JArr Profiles(IList<Region> regions)
+        {
+            JArr result = new JArr();
+            foreach (Region region in regions)
+            {
+                JArr loops = new JArr();
+                foreach (Loop l in region.Loops)
+                {
+                    JArr curves = new JArr();
+                    foreach (string c in l.Curves) curves.Add(c);
+                    loops.Add(new JObj().Add("outer", l.Outer).Add("curves", curves));
+                }
+                result.Add(new JObj().Add("loops", loops));
+            }
+            return result;
+        }
+
+        /// <summary>The operation name for the neutral model, or null for an operation it has no word for.</summary>
+        public static string Operation(string inventorOperation)
+        {
+            switch (inventorOperation)
+            {
+                case "join": return "join";
+                case "cut": return "cut";
+                case "intersect": return "intersect";
+                case "newbody": return "new";
+                default: return null;
+            }
+        }
+
+        /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>
+        public static JObj DistanceExtent(double distanceCm, string direction)
+        {
+            double mm = Units.CmToMm(Math.Abs(distanceCm));
+            if (mm <= 0) throw new InvalidOperationException("the distance is zero");
+            return new JObj().Add("type", "distance").Add("distance_mm", mm).Add("direction", direction);
+        }
+
+        public static JObj TwoSidesExtent(double distanceCm, double distance2Cm)
+        {
+            double a = Units.CmToMm(Math.Abs(distanceCm)), b = Units.CmToMm(Math.Abs(distance2Cm));
+            if (a <= 0 || b <= 0) throw new InvalidOperationException("a distance is zero");
+            return new JObj().Add("type", "two_sides").Add("distance_mm", a).Add("distance2_mm", b);
+        }
+
+        public static JObj ThroughAllExtent(string direction)
+        {
+            return new JObj().Add("type", "through_all").Add("direction", direction);
+        }
+
+        /// <summary>Flip positive and negative; symmetric stays.</summary>
+        public static string FlipDirection(string direction)
+        {
+            if (direction == "positive") return "negative";
+            if (direction == "negative") return "positive";
+            return direction;
+        }
+
+        public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg)
+        {
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("operation", operation)
+                .Add("extent", extent).Add("taper_deg", Units.Clean(taperDeg));
+        }
+
+        public static JObj Revolve(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string axisEntityId, double angleRad, string operation)
+        {
+            double deg = Units.RadToDeg(angleRad);
+            if (deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "revolve").Add("suppressed", suppressed)
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions))
+                .Add("axis", new JObj().Add("type", "sketch_line").Add("entity", axisEntityId))
+                .Add("angle_deg", deg).Add("operation", operation);
+        }
+
+        /// <summary>A fillet: each set is a radius (cm) and points (cm, model space), one on each edge.</summary>
+        public static JObj Fillet(string id, string name, bool suppressed, IList<KeyValuePair<double, List<double[]>>> sets)
+        {
+            if (sets.Count == 0) throw new InvalidOperationException("a fillet with no edge sets");
+            JArr edgeSets = new JArr();
+            foreach (KeyValuePair<double, List<double[]>> s in sets)
+            {
+                if (s.Value.Count == 0) throw new InvalidOperationException("a fillet with no readable edges");
+                JArr edges = new JArr();
+                foreach (double[] p in s.Value) edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
+                edgeSets.Add(new JObj().Add("radius_mm", Units.CmToMm(s.Key)).Add("edges", edges));
+            }
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets);
+        }
+
+        public static JObj Hole(string id, string name, bool suppressed, string holeType, IList<double[]> positionsCm, double[] direction,
+            double diameterCm, JObj extent, double cboreDiameterCm, double cboreDepthCm, double csinkDiameterCm, double csinkAngleRad)
+        {
+            if (positionsCm.Count == 0) throw new InvalidOperationException("a hole with no position");
+            JArr positions = new JArr();
+            foreach (double[] p in positionsCm) positions.Add(Units.Point3Mm(p[0], p[1], p[2]));
+            double[] d = Geo.Normalize(direction);
+            JObj o = new JObj().Add("id", id).Add("name", name).Add("kind", "hole").Add("suppressed", suppressed)
+                .Add("hole_type", holeType).Add("positions", positions).Add("direction", Units.Vector3(d[0], d[1], d[2]))
+                .Add("diameter_mm", Units.CmToMm(diameterCm)).Add("extent", extent);
+            if (holeType == "counterbore")
+            {
+                o.Add("counterbore_diameter_mm", Units.CmToMm(cboreDiameterCm));
+                o.Add("counterbore_depth_mm", Units.CmToMm(cboreDepthCm));
+            }
+            else if (holeType == "countersink")
+            {
+                o.Add("countersink_diameter_mm", Units.CmToMm(csinkDiameterCm));
+                o.Add("countersink_angle_deg", Units.RadToDeg(csinkAngleRad));
+            }
+            return o;
+        }
+
+        /// <summary>
+        /// A feature the neutral model has no kind for. The schema's own name for the field is fusion_type; it holds the
+        /// source application's type name, here Inventor's. source_type repeats it under a neutral name.
+        /// </summary>
+        public static JObj Unsupported(string id, string name, bool suppressed, string inventorType, string why)
+        {
+            JObj o = new JObj().Add("id", id).Add("name", name).Add("kind", "unsupported").Add("suppressed", suppressed)
+                .Add("fusion_type", inventorType).Add("source_type", inventorType);
+            if (!string.IsNullOrEmpty(why)) o.Add("reason", why);
+            return o;
+        }
+
+        /// <summary>"length", "angle" or "unitless" for an Inventor unit string.</summary>
+        public static string Quantity(string unit)
+        {
+            switch ((unit ?? "").Trim().ToLowerInvariant())
+            {
+                case "mm": case "cm": case "m": case "in": case "ft": case "yd": case "km": case "mil": case "um": case "micron": case "nm":
+                    return "length";
+                case "deg": case "rad": case "grad": case "arcmin": case "arcsec":
+                    return "angle";
+                default:
+                    return "unitless";
+            }
+        }
+
+        /// <summary>Drop a trailing "ul" (Inventor's unitless marker); SolidCraft reads a plain number.</summary>
+        public static string NormalizeExpression(string expression)
+        {
+            string e = (expression ?? "").Trim();
+            if (e.EndsWith(" ul", StringComparison.Ordinal)) e = e.Substring(0, e.Length - 3).TrimEnd();
+            return e;
+        }
+
+        /// <summary>A parameter. rawValue is Inventor's internal value: cm for a length, radians for an angle.</summary>
+        public static JObj Parameter(string name, string kind, string expression, string unit, double rawValue, string comment)
+        {
+            string quantity = Quantity(unit);
+            double value = rawValue;
+            if (quantity == "length") value = Units.CmToMm(rawValue);
+            else if (quantity == "angle") value = Units.RadToDeg(rawValue);
+            else value = Units.Clean(rawValue);
+            JObj o = new JObj().Add("name", name).Add("kind", kind).Add("expression", NormalizeExpression(expression))
+                .Add("unit", quantity == "unitless" ? "" : unit).Add("quantity", quantity).Add("value", value);
+            if (!string.IsNullOrEmpty(comment)) o.Add("comment", comment);
+            return o;
+        }
+
+        public static JObj Body(string name, double volumeCm3, double areaCm2, double[] centerCm)
+        {
+            return new JObj().Add("name", name).Add("volume_mm3", Units.Cm3ToMm3(volumeCm3)).Add("area_mm2", Units.Cm2ToMm2(areaCm2))
+                .Add("center_of_mass_mm", Units.Point3Mm(centerCm[0], centerCm[1], centerCm[2]));
+        }
+
+        public static JObj Root(string appVersion, string document, JArr parameters, JArr timeline, JArr bodies, IList<string> warnings, JArr workGeometry)
+        {
+            JArr w = new JArr();
+            foreach (string s in warnings) w.Add(s);
+            JObj root = new JObj().Add("schema", Schema)
+                .Add("source", new JObj().Add("app", "inventor").Add("app_version", appVersion).Add("document", document).Add("up_axis", "Y"))
+                .Add("units", "mm").Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
+            if (workGeometry != null && workGeometry.Count > 0) root.Add("work_geometry", workGeometry);
+            return root;
+        }
+
+        /// <summary>A work plane, axis or point, recorded outside the timeline (the neutral model has no kind for them).</summary>
+        public static JObj WorkGeometry(string kind, string name, bool suppressed, double[] a, double[] b)
+        {
+            JObj o = new JObj().Add("kind", kind).Add("name", name).Add("suppressed", suppressed);
+            if (a != null) o.Add("origin", Units.Point3Mm(a[0], a[1], a[2]));
+            if (b != null) o.Add("direction", Units.Vector3(b[0], b[1], b[2]));
+            return o;
+        }
+    }
+}

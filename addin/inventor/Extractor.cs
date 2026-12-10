@@ -1,0 +1,496 @@
+using System;
+using System.Collections.Generic;
+using Inventor;
+
+namespace Dutchman.Export.Inv
+{
+    /// <summary>Reads a part's feature history through Inventor's typed API into the neutral model.</summary>
+    public sealed class Extractor
+    {
+        private readonly Inventor.Application _app;
+        private readonly TransientGeometry _tg;
+        private readonly ExportContext _ctx = new ExportContext();
+        private readonly JArr _timeline = new JArr();
+        private bool _hasBody;
+
+        public Extractor(Inventor.Application app)
+        {
+            _app = app;
+            _tg = app.TransientGeometry;
+        }
+
+        public ExportContext Context { get { return _ctx; } }
+
+        /// <summary>Build the neutral model of a part. Never throws for one bad feature.</summary>
+        public JObj Extract(PartDocument doc)
+        {
+            PartComponentDefinition def = doc.ComponentDefinition;
+            JArr parameters = new JArr();
+            try { ReadParameters(def, parameters); }
+            catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
+
+            WalkFeatures(def);
+
+            JArr bodies = new JArr();
+            try { ReadBodies(def, bodies); }
+            catch (Exception ex) { _ctx.Warn("body properties could not be read: " + ex.Message); }
+
+            JArr work = new JArr();
+            try { ReadWorkGeometry(def, work); }
+            catch (Exception ex) { _ctx.Warn("work geometry could not be read: " + ex.Message); }
+
+            string version = "";
+            try { version = _app.SoftwareVersion.DisplayVersion; } catch (Exception) { }
+            string document = "";
+            try { document = doc.DisplayName; } catch (Exception) { }
+            return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work);
+        }
+
+        // ---- timeline ----
+
+        private void WalkFeatures(PartComponentDefinition def)
+        {
+            int n = 0;
+            try { n = def.Features.Count; } catch (Exception ex) { _ctx.Warn("the feature list could not be read: " + ex.Message); return; }
+            for (int i = 1; i <= n; i++)
+            {
+                PartFeature f = null;
+                string name = "feature" + i;
+                string typeName = "Unknown";
+                bool suppressed = false;
+                try
+                {
+                    f = def.Features[i];
+                    name = f.Name;
+                    typeName = TypeName(f.Type);
+                    suppressed = f.Suppressed;
+                    if (f.IsOwnedByFeature) continue; // an element of a pattern or mirror: the owner carries it
+                }
+                catch (Exception ex)
+                {
+                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "its entry could not be read"));
+                    _ctx.Warn(name + ": its entry could not be read: " + ex.Message);
+                    continue;
+                }
+                try
+                {
+                    JObj item = ReadFeature(f, name, suppressed, typeName);
+                    _timeline.Add(item);
+                }
+                catch (UnsupportedException why)
+                {
+                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, why.Message));
+                    _ctx.Warn(name + ": " + typeName + " skipped: " + why.Message);
+                }
+                catch (Exception ex)
+                {
+                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "could not be read: " + ex.Message));
+                    _ctx.Warn(name + ": " + typeName + " could not be read: " + ex.Message);
+                }
+            }
+        }
+
+        private static string TypeName(ObjectTypeEnum t)
+        {
+            string s = t.ToString();
+            if (s.StartsWith("k", StringComparison.Ordinal)) s = s.Substring(1);
+            if (s.EndsWith("Object", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 6);
+            return s;
+        }
+
+        private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
+        {
+            switch (f.Type)
+            {
+                case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
+                case ObjectTypeEnum.kRevolveFeatureObject: return ReadRevolve((RevolveFeature)f, name, suppressed);
+                case ObjectTypeEnum.kFilletFeatureObject: return ReadFillet((FilletFeature)f, name, suppressed);
+                case ObjectTypeEnum.kHoleFeatureObject: return ReadHole((HoleFeature)f, name, suppressed);
+                default:
+                    _ctx.Warn(name + ": " + typeName + " is not supported yet");
+                    return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "not supported yet");
+            }
+        }
+
+        // ---- sketches ----
+
+        /// <summary>The builder of a sketch, reading it the first time it is needed so it lands just before its first feature.</summary>
+        private SketchBuilder SketchFor(PlanarSketch sk)
+        {
+            SketchBuilder sb;
+            if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb)) return sb;
+            sb = new SketchBuilder(_ctx.NextId(), sk.Name, false);
+            sb.Plane = ReadPlane(sk);
+            foreach (SketchLine l in sk.SketchLines)
+            {
+                Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
+                sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction);
+            }
+            foreach (SketchArc ar in sk.SketchArcs)
+            {
+                Point2d c = ar.CenterSketchPoint.Geometry, s = ar.StartSketchPoint.Geometry, e = ar.EndSketchPoint.Geometry;
+                sb.AddArc(c.X, c.Y, s.X, s.Y, e.X, e.Y, ar.Radius, ar.SweepAngle, ar.Construction);
+            }
+            foreach (SketchCircle ci in sk.SketchCircles)
+            {
+                Point2d c = ci.CenterSketchPoint.Geometry;
+                sb.AddCircle(c.X, c.Y, ci.Radius, ci.Construction);
+            }
+            foreach (SketchPoint p in sk.SketchPoints)
+            {
+                if (p.Reference) continue;
+                Point2d g = p.Geometry;
+                sb.AddPoint(g.X, g.Y);
+            }
+            int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
+            if (other > 0) _ctx.Warn(sk.Name + ": " + other + " ellipse or spline curve(s) are not exported");
+            try { ReadConstraints(sk, sb); }
+            catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
+            try { ReadDimensions(sk, sb); }
+            catch (Exception ex) { _ctx.Warn(sk.Name + ": dimensions could not be read: " + ex.Message); }
+            _ctx.SketchesByName[sk.Name] = sb;
+            _timeline.Add(sb.Build());
+            return sb;
+        }
+
+        private JObj ReadPlane(PlanarSketch sk)
+        {
+            Point o = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
+            Point px = sk.SketchToModelSpace(_tg.CreatePoint2d(1, 0));
+            Point py = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 1));
+            double[] origin = new double[] { o.X, o.Y, o.Z };
+            double[] x = new double[] { px.X - o.X, px.Y - o.Y, px.Z - o.Z };
+            double[] y = new double[] { py.X - o.X, py.Y - o.Y, py.Z - o.Z };
+            return ModelBuilder.Plane(origin, x, y);
+        }
+
+        /// <summary>The sketch's own normal as the sketch axes give it (x cross y).</summary>
+        private double[] SketchNormal(PlanarSketch sk)
+        {
+            Point o = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
+            Point px = sk.SketchToModelSpace(_tg.CreatePoint2d(1, 0));
+            Point py = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 1));
+            double[] x = new double[] { px.X - o.X, px.Y - o.Y, px.Z - o.Z };
+            double[] y = new double[] { py.X - o.X, py.Y - o.Y, py.Z - o.Z };
+            return Geo.Normalize(Geo.Cross(x, y));
+        }
+
+        /// <summary>The direction Inventor calls positive for a sketch feature, as a sign against the sketch's own x cross y.</summary>
+        private bool InventorNormalFlipped(PlanarSketch sk)
+        {
+            try
+            {
+                UnitVector n = sk.PlanarEntityGeometry.Normal;
+                return Geo.Dot(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk)) < 0;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static string KeyOf(SketchEntity e)
+        {
+            SketchLine l = e as SketchLine;
+            if (l != null)
+            {
+                Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
+                return SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y);
+            }
+            SketchArc ar = e as SketchArc;
+            if (ar != null)
+            {
+                Point2d c = ar.CenterSketchPoint.Geometry, s = ar.StartSketchPoint.Geometry, en = ar.EndSketchPoint.Geometry;
+                return SketchBuilder.ArcKey(c.X, c.Y, ar.Radius, s.X, s.Y, en.X, en.Y);
+            }
+            SketchCircle ci = e as SketchCircle;
+            if (ci != null)
+            {
+                Point2d c = ci.CenterSketchPoint.Geometry;
+                return SketchBuilder.CircleKey(c.X, c.Y, ci.Radius);
+            }
+            return null;
+        }
+
+        private void ReadConstraints(PlanarSketch sk, SketchBuilder sb)
+        {
+            foreach (GeometricConstraint c in sk.GeometricConstraints)
+            {
+                string type = TypeName(c.Type);
+                if (type.EndsWith("Constraint", StringComparison.Ordinal)) type = type.Substring(0, type.Length - 10);
+                sb.AddConstraint(type.ToLowerInvariant(), new string[0]);
+            }
+        }
+
+        private void ReadDimensions(PlanarSketch sk, SketchBuilder sb)
+        {
+            foreach (DimensionConstraint d in sk.DimensionConstraints)
+            {
+                string type = TypeName(d.Type);
+                if (type.EndsWith("Constraint", StringComparison.Ordinal)) type = type.Substring(0, type.Length - 10);
+                Parameter p = d.Parameter;
+                double v = (double)p.Value;
+                string unit = (string)p.get_Units();
+                string q = ModelBuilder.Quantity(unit);
+                double value = q == "angle" ? Units.RadToDeg(v) : (q == "length" ? Units.CmToMm(v) : v);
+                sb.AddDimension(type, new string[0], value, p.Expression);
+            }
+        }
+
+        // ---- profiles ----
+
+        private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar)
+        {
+            planar = profile.Parent as PlanarSketch;
+            if (planar == null) throw new UnsupportedException("the profile is not on a planar sketch");
+            sketch = SketchFor(planar);
+            List<Region> regions = new List<Region>();
+            Region current = null;
+            for (int i = 1; i <= profile.Count; i++)
+            {
+                ProfilePath path = profile[i];
+                if (current == null || path.AddsMaterial)
+                {
+                    current = new Region();
+                    regions.Add(current);
+                }
+                Loop loop = new Loop(path.AddsMaterial);
+                for (int j = 1; j <= path.Count; j++)
+                {
+                    ProfileEntity pe = path[j];
+                    SketchEntity se = pe.SketchEntity;
+                    string key = se == null ? null : KeyOf(se);
+                    string id = key == null ? null : sketch.Find(key);
+                    if (id == null) throw new UnsupportedException("a profile curve is not a line, arc or circle of its sketch");
+                    loop.Curves.Add(id);
+                }
+                current.Loops.Add(loop);
+            }
+            if (regions.Count == 0) throw new UnsupportedException("no profile");
+            return regions;
+        }
+
+        private string Operation(PartFeatureOperationEnum op)
+        {
+            string o = null;
+            switch (op)
+            {
+                case PartFeatureOperationEnum.kJoinOperation: o = "join"; break;
+                case PartFeatureOperationEnum.kCutOperation: o = "cut"; break;
+                case PartFeatureOperationEnum.kIntersectOperation: o = "intersect"; break;
+                case PartFeatureOperationEnum.kNewBodyOperation: o = "new"; break;
+            }
+            if (o == null) throw new UnsupportedException("a surface operation");
+            if (!_hasBody && o == "join") o = "new"; // the first feature has nothing to join to
+            return o;
+        }
+
+        private static string Direction(PartFeatureExtentDirectionEnum d)
+        {
+            switch (d)
+            {
+                case PartFeatureExtentDirectionEnum.kPositiveExtentDirection: return "positive";
+                case PartFeatureExtentDirectionEnum.kNegativeExtentDirection: return "negative";
+                default: return "symmetric";
+            }
+        }
+
+        // ---- features ----
+
+        private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
+        {
+            Profile profile = f.Profile;
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            string op = Operation(f.Operation);
+            bool flip = InventorNormalFlipped(sk);
+
+            JObj extent;
+            if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+            {
+                DistanceExtent de = (DistanceExtent)f.Extent;
+                double d = (double)de.Distance.Value;
+                string dir = Direction(de.Direction);
+                if (f.IsTwoDirectional)
+                {
+                    if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
+                    DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
+                    extent = ModelBuilder.TwoSidesExtent(flip ? (double)d2.Distance.Value : d, flip ? d : (double)d2.Distance.Value);
+                }
+                else
+                {
+                    extent = ModelBuilder.DistanceExtent(d, flip ? ModelBuilder.FlipDirection(dir) : dir);
+                }
+            }
+            else if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
+            {
+                ThroughAllExtent ta = (ThroughAllExtent)f.Extent;
+                string dir = Direction(ta.Direction);
+                extent = ModelBuilder.ThroughAllExtent(flip ? ModelBuilder.FlipDirection(dir) : dir);
+            }
+            else
+            {
+                throw new UnsupportedException("the extent type " + f.ExtentType + " is not supported");
+            }
+
+            double taper = 0.0;
+            try { taper = Units.RadToDeg((double)f.TaperAngle.Value); } catch (Exception) { taper = 0.0; }
+            if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
+
+            JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadRevolve(RevolveFeature f, string name, bool suppressed)
+        {
+            Profile profile = f.Profile;
+            SketchBuilder sb; PlanarSketch sk;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            string op = Operation(f.Operation);
+            SketchLine axis = f.AxisEntity as SketchLine;
+            if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");
+            Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
+            string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
+            if (axisId == null) throw new UnsupportedException("the revolve axis is not a line of the profile's sketch");
+            double angle;
+            if (f.ExtentType == PartFeatureExtentEnum.kFullSweepExtent) angle = 2 * Math.PI;
+            else if (f.ExtentType == PartFeatureExtentEnum.kAngleExtent)
+            {
+                AngleExtent ae = (AngleExtent)f.Extent;
+                if (ae.Direction != PartFeatureExtentDirectionEnum.kPositiveExtentDirection) throw new UnsupportedException("a revolve that is not in the positive direction");
+                angle = (double)ae.Angle.Value;
+            }
+            else throw new UnsupportedException("the revolve extent type " + f.ExtentType + " is not supported");
+            if (InventorNormalFlipped(sk)) throw new UnsupportedException("a revolve on a sketch whose normal is flipped");
+            JObj item = ModelBuilder.Revolve(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId, angle, op);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
+        {
+            FilletDefinition fd = f.FilletDefinition;
+            if (fd.FilletType != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
+            List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
+            for (int i = 1; i <= fd.EdgeSetCount; i++)
+            {
+                FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
+                if (es == null) throw new UnsupportedException("only constant-radius fillets are supported");
+                List<double[]> pts = new List<double[]>();
+                foreach (Edge e in es.Edges)
+                {
+                    Point p = e.PointOnEdge;
+                    pts.Add(new double[] { p.X, p.Y, p.Z });
+                }
+                sets.Add(new KeyValuePair<double, List<double[]>>((double)es.Radius.Value, pts));
+            }
+            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+        }
+
+        private JObj ReadHole(HoleFeature f, string name, bool suppressed)
+        {
+            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("only holes placed on sketch points are supported");
+            PlanarSketch sk = f.Sketch;
+            string holeType;
+            switch (f.HoleType)
+            {
+                case HoleTypeEnum.kDrilledHole: holeType = "simple"; break;
+                case HoleTypeEnum.kCounterBoreHole: holeType = "counterbore"; break;
+                case HoleTypeEnum.kCounterSinkHole: holeType = "countersink"; break;
+                default: throw new UnsupportedException("a spot-face hole");
+            }
+            if (f.Tapped) _ctx.Warn(name + ": a tapped hole is exported at its hole diameter, without the thread");
+            List<double[]> positions = new List<double[]>();
+            foreach (object o in f.HoleCenterPoints)
+            {
+                SketchPoint sp = o as SketchPoint;
+                if (sp == null) throw new UnsupportedException("a hole center that is not a sketch point");
+                Point p = sp.Geometry3d;
+                positions.Add(new double[] { p.X, p.Y, p.Z });
+            }
+            double[] normal = SketchNormal(sk);
+            if (InventorNormalFlipped(sk)) normal = Geo.Negate(normal);
+            string dir;
+            JObj extent;
+            if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
+            {
+                dir = Direction(((ThroughAllExtent)f.Extent).Direction);
+                extent = new JObj().Add("type", "through_all");
+            }
+            else if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+            {
+                DistanceExtent de = (DistanceExtent)f.Extent;
+                dir = Direction(de.Direction);
+                extent = new JObj().Add("type", "distance").Add("distance_mm", Units.CmToMm(Math.Abs((double)de.Distance.Value)));
+            }
+            else throw new UnsupportedException("the hole extent type " + f.ExtentType + " is not supported");
+            if (dir == "symmetric") throw new UnsupportedException("a symmetric hole");
+            double[] direction = dir == "positive" ? normal : Geo.Negate(normal);
+
+            double cbd = 0, cbh = 0, csd = 0, csa = 0;
+            if (holeType == "counterbore") { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
+            if (holeType == "countersink") { csd = (double)f.CSinkDiameter.Value; csa = (double)f.CSinkAngle.Value; }
+            return ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
+        }
+
+        // ---- parameters, bodies, work geometry ----
+
+        private void ReadParameters(PartComponentDefinition def, JArr outList)
+        {
+            foreach (UserParameter p in def.Parameters.UserParameters)
+            {
+                outList.Add(ModelBuilder.Parameter(p.Name, "user", p.Expression, (string)p.get_Units(), (double)p.Value, p.Comment));
+            }
+            foreach (ModelParameter p in def.Parameters.ModelParameters)
+            {
+                outList.Add(ModelBuilder.Parameter(p.Name, "model", p.Expression, (string)p.get_Units(), (double)p.Value, p.Comment));
+            }
+        }
+
+        private void ReadBodies(PartComponentDefinition def, JArr outList)
+        {
+            MassProperties mp = def.MassProperties;
+            int solids = 0;
+            string bodyName = "Body1";
+            foreach (SurfaceBody b in def.SurfaceBodies)
+            {
+                if (!b.IsSolid) continue;
+                solids++;
+                bodyName = b.Name;
+            }
+            if (solids == 0) return;
+            try { mp.Accuracy = MassPropertiesAccuracyEnum.k_VeryHigh; } catch (Exception) { }
+            if (solids > 1)
+            {
+                _ctx.Warn("the part has " + solids + " solid bodies; the mass properties are the whole part");
+                bodyName = "Part";
+            }
+            Point c = mp.CenterOfMass;
+            outList.Add(ModelBuilder.Body(bodyName, mp.Volume, mp.Area, new double[] { c.X, c.Y, c.Z }));
+        }
+
+        private void ReadWorkGeometry(PartComponentDefinition def, JArr outList)
+        {
+            foreach (WorkPlane w in def.WorkPlanes)
+            {
+                Plane p = w.Plane;
+                outList.Add(ModelBuilder.WorkGeometry("work_plane", w.Name, false,
+                    new double[] { p.RootPoint.X, p.RootPoint.Y, p.RootPoint.Z }, new double[] { p.Normal.X, p.Normal.Y, p.Normal.Z }));
+            }
+            foreach (WorkAxis w in def.WorkAxes)
+            {
+                Line l = w.Line;
+                outList.Add(ModelBuilder.WorkGeometry("work_axis", w.Name, false,
+                    new double[] { l.RootPoint.X, l.RootPoint.Y, l.RootPoint.Z }, new double[] { l.Direction.X, l.Direction.Y, l.Direction.Z }));
+            }
+            foreach (WorkPoint w in def.WorkPoints)
+            {
+                Point p = w.Point;
+                outList.Add(ModelBuilder.WorkGeometry("work_point", w.Name, false, new double[] { p.X, p.Y, p.Z }, null));
+            }
+        }
+    }
+
+    public sealed class UnsupportedException : Exception
+    {
+        public UnsupportedException(string message) : base(message) { }
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "dutchman-export-inventor"
+description = "Dutchman cad-exporter module: exports an Inventor part history to a SolidCraft command script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "dutchman-export-inventor"
+path = "src/main.rs"
+
+[dependencies]
+solidcraft-emit = { path = "../solidcraft-emit" }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
