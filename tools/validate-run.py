@@ -63,7 +63,7 @@ def validate(folder, exporter, cli, run):
                     raise ValueError('replay error: ' + (p.stderr.strip() or p.stdout.strip())[:500])
                 result = 'match' if report.get('ok') is True else 'mismatch'
                 reason = '' if result == 'match' else 'mass properties differ'
-                if result == 'mismatch' and not report.get('problems', [''])[0].startswith('solidcraft-cli eval failed'):
+                if result == 'mismatch' and not (report.get('problems') or [''])[0].startswith('solidcraft-cli eval failed'):
                     # Second look, per body sorted by volume (or totals against an older whole-part entry).
                     evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
                     if bodies_match(json.loads(model.read_text()), evaluated):
