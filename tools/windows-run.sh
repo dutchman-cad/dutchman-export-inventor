@@ -1,12 +1,16 @@
 #!/bin/bash
-# windows-run.sh [--dry] [--resume] <tag> <id-list> <input-dir>: export a set of parts with the batch tool on the Windows
+# windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] <tag> <id-list> <input-dir>: export a set of parts with the batch tool on the Windows
 # test machine (described by tools/windows/env.sh). See tools/WINDOWS-RUN.md.
 set -euo pipefail
 dry=0; resume=0
 if [[ ${1:-} == --dry ]]; then dry=1; shift; fi
 # --resume: continue an upload that stopped part-way (the folder exists but no part has been exported yet).
 if [[ ${1:-} == --resume ]]; then resume=1; shift; fi
-[[ $# == 3 ]] || { echo 'usage: windows-run.sh [--dry] [--resume] <tag> <id-list> <input-dir>'; exit 2; }
+# --inputs-from <earlier tag>: copy the parts on the machine from that run's folder (only files whose size matches the local
+# input), then upload only what is missing or different. Saves the upload when a new exporter head re-runs the same set.
+from=''
+if [[ ${1:-} == --inputs-from ]]; then from=${2:-}; shift 2 || true; [[ $from =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'bad --inputs-from tag'; exit 2; }; fi
+[[ $# == 3 ]] || { echo 'usage: windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] <tag> <id-list> <input-dir>'; exit 2; }
 tag=$1
 [[ $tag =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,6 +53,10 @@ else
   [[ $chk == *'inventor=0 marker=False'* ]] || { echo 'REFUSED: active instance, marker or existing output'; exit 3; }
   wr "New-Item -ItemType Directory '$base' | Out-Null; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
   have=''
+  if [[ -n $from ]]; then
+    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base' }" >/dev/null
+    have=$(wr "Get-ChildItem '$base' -File | ForEach-Object { \$_.Name + ' ' + \$_.Length }" | tr -d '\r')
+  fi
 fi
 put "$root/tools/windows/run-parts.ps1"
 cp "$manifest" "$work/ids.txt"
