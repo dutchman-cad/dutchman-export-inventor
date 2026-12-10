@@ -272,6 +272,13 @@ namespace Dutchman.Export.Inv
 
         private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar)
         {
+            IList<Region> sourceRegions;
+            return ReadProfile(profile, out sketch, out planar, out sourceRegions);
+        }
+
+        private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar,
+            out IList<Region> sourceRegions)
+        {
             planar = profile.Parent as PlanarSketch;
             if (planar == null) throw new UnsupportedException("the profile is not on a planar sketch");
             sketch = SketchFor(planar);
@@ -333,10 +340,34 @@ namespace Dutchman.Export.Inv
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
+                    // Retain topology from each actual profile occurrence, not the whole sketch.
+                    LineSegment2d segment = pe.Curve as LineSegment2d;
+                    Arc2d arcPiece = pe.Curve as Arc2d;
+                    if (segment != null)
+                    {
+                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        bool useX = Math.Abs(b.X-a.X) >= Math.Abs(b.Y-a.Y);
+                        double u = useX ? a.X : a.Y, v = useX ? b.X : b.Y;
+                        loop.Pieces.Add(new BoundaryPiece { Parent = key, Min = Math.Min(u,v), Max = Math.Max(u,v),
+                            Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
+                    }
+                    else if (arcPiece != null)
+                    {
+                        Point2d a = arcPiece.StartPoint, b = arcPiece.EndPoint;
+                        double start = Math.Atan2(a.Y-arcPiece.Center.Y, a.X-arcPiece.Center.X);
+                        double end = start + arcPiece.SweepAngle;
+                        double lo = Math.Min(start,end), hi = Math.Max(start,end);
+                        // Shift copies handle intervals crossing the angular seam.
+                        for (int shift = -1; shift <= 1; shift++)
+                            loop.Pieces.Add(new BoundaryPiece { Parent = key,
+                                Min = lo + shift*2*Math.PI, Max = hi + shift*2*Math.PI,
+                                Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
+                    }
                     loop.Curves.Add(id);
                 }
                 current.Loops.Add(loop);
             }
+            sourceRegions = regions;
             if (regions.Count == 0) throw new UnsupportedException("no profile");
             if (straight && needsPoints)
             {
@@ -451,13 +482,14 @@ namespace Dutchman.Export.Inv
         {
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            IList<Region> sourceRegions;
+            IList<Region> regions = ReadProfile(profile, out sb, out sk, out sourceRegions);
             // Read the definition's operation, not the feature wrapper's cached value.
             object definition = Property(f, "Definition");
             PartFeatureOperationEnum sourceOperation = (PartFeatureOperationEnum)Convert.ToInt32(
                 Property(definition, "Operation"), System.Globalization.CultureInfo.InvariantCulture);
             string op;
-            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), regions); }
+            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), sourceRegions); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 

@@ -9,8 +9,17 @@ namespace Dutchman.Export
     {
         public bool Outer;
         public List<string> Curves = new List<string>();
+        public List<BoundaryPiece> Pieces = new List<BoundaryPiece>();
 
         public Loop(bool outer) { Outer = outer; }
+    }
+
+    // Internal topology only; never serialized into the neutral model.
+    public sealed class BoundaryPiece
+    {
+        public string Parent;
+        public double Min, Max;
+        public double[] Start, End;
     }
 
     /// <summary>One region of a sketch: an outer loop and the loops inside it.</summary>
@@ -170,10 +179,45 @@ namespace Dutchman.Export
             }
         }
 
-        // Disconnected regions create separate solid bodies in both applications.
+        // Use the source loops, before profile selection is converted to interior points.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
+            if (operation != "new" || regions.Count < 2) return operation;
+            bool[] reached = new bool[regions.Count];
+            reached[0] = true;
+            Queue<int> pending = new Queue<int>();
+            pending.Enqueue(0);
+            while (pending.Count > 0)
+            {
+                int i = pending.Dequeue();
+                for (int j = 0; j < regions.Count; j++)
+                    if (!reached[j] && RegionsTouch(regions[i], regions[j]))
+                    { reached[j] = true; pending.Enqueue(j); }
+            }
+            if (reached.Any(value => !value))
+                throw new InvalidOperationException("extrude_disconnected_regions_one_body: Inventor keeps separate regions of one new-body extrude as one body with several lumps; SolidCraft would build one body per region");
             return operation;
+        }
+
+        private static bool SamePoint(double[] a, double[] b)
+        {
+            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
+        }
+
+        private static bool RegionsTouch(Region a, Region b)
+        {
+            foreach (Loop x in a.Loops) foreach (Loop y in b.Loops)
+            {
+                if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
+                foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
+                {
+                    if (p.Parent != null && p.Parent == q.Parent &&
+                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
+                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
+                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>

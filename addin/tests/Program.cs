@@ -28,11 +28,9 @@ namespace Dutchman.Export.Tests
         {
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
-            var cells = new List<Region> { new Region { Point = new[] { 1.0, 1.0 } }, new Region { Point = new[] { 3.0, 1.0 } } };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
-            Check(ModelBuilder.CheckedExtrudeOperation("new", cells) == "new", "point-picked cells of one outline");
-            Check(ModelBuilder.CheckedExtrudeOperation("new", two) == "new", "separate regions create separate bodies");
+            ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             UnitTests();
             JsonTests();
@@ -42,6 +40,71 @@ namespace Dutchman.Export.Tests
             ParameterTests();
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static Region Rectangle(double x, double y, double width, double height, string prefix)
+        {
+            Region r = new Region();
+            Loop loop = new Loop(true);
+            double[][] points = { new[] {x,y}, new[] {x+width,y},
+                new[] {x+width,y+height}, new[] {x,y+height} };
+            for (int i=0; i<4; i++)
+            {
+                string id = prefix+i;
+                loop.Curves.Add(id);
+                loop.Pieces.Add(new BoundaryPiece { Parent = id, Min = 0, Max = 1,
+                    Start = points[i], End = points[(i+1)%4] });
+            }
+            r.Loops.Add(loop);
+            return r;
+        }
+
+        private static void ConnectivityTests()
+        {
+            Region a = Rectangle(0,0,1,1,"a");
+            Region b = Rectangle(3,0,1,1,"b");
+            bool refused = false;
+            try { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}); }
+            catch (InvalidOperationException ex)
+            { refused = ex.Message.StartsWith("extrude_disconnected_regions_one_body:"); }
+            Check(refused, "two disjoint rectangles refused by name");
+            Region edge = Rectangle(1,0,1,1,"edge");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge}) == "new", "rectangles sharing edge");
+            Region corner = Rectangle(1,1,1,1,"corner");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,corner}) == "new", "shared point");
+            // Opposite cells of a rectangle crossed by its diagonals share the center.
+            Region lower = new Region(), upper = new Region();
+            Loop l = new Loop(true), u = new Loop(true);
+            l.Curves.AddRange(new[] {"bottom","diag1-low","diag2-low"});
+            u.Curves.AddRange(new[] {"top","diag1-high","diag2-high"});
+            l.Pieces.Add(new BoundaryPiece { Parent="diag1", Min=0, Max=0.5,
+                Start=new[] {0.0,0.0}, End=new[] {1.0,1.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="diag1", Min=0.5, Max=1,
+                Start=new[] {1.0,1.0}, End=new[] {2.0,2.0} });
+            l.Pieces.Add(new BoundaryPiece { Parent="diag2", Min=0, Max=0.5,
+                Start=new[] {2.0,0.0}, End=new[] {1.0,1.0} });
+            l.Pieces.Add(new BoundaryPiece { Parent="bottom", Min=0, Max=2,
+                Start=new[] {0.0,0.0}, End=new[] {2.0,0.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="diag2", Min=0.5, Max=1,
+                Start=new[] {1.0,1.0}, End=new[] {0.0,2.0} });
+            u.Pieces.Add(new BoundaryPiece { Parent="top", Min=0, Max=2,
+                Start=new[] {0.0,2.0}, End=new[] {2.0,2.0} });
+            lower.Loops.Add(l); upper.Loops.Add(u);
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}) == "new", "crossed rectangle cells");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge,Rectangle(2,0,1,1,"third")}) == "new", "transitive graph connectivity");
+            // Overlap of trimmed ranges connects even without common endpoints.
+            u.Pieces[0].Min = 0.25;
+            u.Pieces[0].Start = new[] {0.5,0.5};
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}) == "new", "overlapping parent ranges");
+            // Isolate the interval test from the triangles' other shared center.
+            l.Pieces.RemoveRange(1,2);
+            u.Pieces.RemoveRange(1,2);
+            u.Pieces[0].Min = 0.75;
+            u.Pieces[0].Start = new[] {1.5,1.5};
+            refused = false;
+            try { ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "disjoint trims of same parent refused");
         }
 
         private static void UnitTests()
