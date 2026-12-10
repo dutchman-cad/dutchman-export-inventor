@@ -1,5 +1,4 @@
 import importlib.util
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,38 +6,56 @@ ROOT = Path(__file__).resolve().parents[2]
 s = importlib.util.spec_from_file_location('v', ROOT/'tools/validate-run.py')
 v = importlib.util.module_from_spec(s)
 s.loader.exec_module(v)
-# A fake exporter: `validate MODEL SCRIPT --solidcraft-cli CLI` prints the script's text as the report ("error" exits 2 with no JSON).
+# A fake exporter. The model's text says what happens:
+#   emit MODEL -o SCRIPT: "emitfail" exits 1; "warn" prints two warnings; else copies the model to the script.
+#   validate MODEL SCRIPT --solidcraft-cli CLI: "replayfail" exits 2 without JSON; "match" prints ok true; else ok false.
 FAKE = '''#!/usr/bin/env python3
 import sys
 from pathlib import Path
-assert sys.argv[1] == "validate" and sys.argv[4] == "--solidcraft-cli", sys.argv
-x = Path(sys.argv[3]).read_text()
-if x == "error":
+cmd = sys.argv[1]
+x = Path(sys.argv[2]).read_text()
+if cmd == "emit":
+    assert sys.argv[3] == "-o"
+    if "emitfail" in x:
+        sys.stderr.write("error: cannot emit")
+        sys.exit(1)
+    if "warn" in x:
+        sys.stderr.write("warning: first\\nwarning: second\\n")
+    Path(sys.argv[4]).write_text(x)
+    sys.exit(0)
+assert cmd == "validate" and sys.argv[4] == "--solidcraft-cli", sys.argv
+assert Path(sys.argv[3]).read_text() == x
+if "replayfail" in x:
     sys.stderr.write("solidcraft-cli eval failed")
     sys.exit(2)
-print(x)
-sys.exit(0 if '"ok": true' in x else 1)
+print('{"ok": %s}' % ("true" if "match" in x else "false"))
+sys.exit(0 if "match" in x else 1)
 '''
+MODELS = dict(M='match', W='warn', S='silent', E='replayfail', F='emitfail', X='match')
 class ValidationTests(unittest.TestCase):
     def test_set(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)
-            exe=p/'exporter'; exe.write_text(FAKE); exe.chmod(0o755)
-            cli=p/'cli'; cli.write_text('')
-            (p/'ids.txt').write_text('M.ipt\nW.ipt\nS.ipt\nE.ipt\nX.ipt\nA.iam\n')
-            for n in 'MWSEX':
-                (p/(n+'.model.json')).write_text('{}')
-                (p/(n+'.script')).write_text('error' if n=='E' else json.dumps(dict(ok=(n=='M'))))
-                (p/(n+'.status.json')).write_text('{"exit_code":%d}' % (3 if n=='X' else 0))
-            (p/'W.log').write_text('warning: first\nwarning: second')
-            r=v.validate(p,exe,cli,'test')
-            self.assertEqual(set(r),set('program exporter run date source tolerance results'.split()))
-            rows=r['results']
-            self.assertEqual([x['result'] for x in rows],['match','mismatch','mismatch','error','error','error'])
-            for x in rows: self.assertEqual(set(x),set('id result first_failing_feature reason'.split()))
-            self.assertIn('silent=false',rows[1]['reason'])
-            self.assertIn('first',rows[1]['reason']); self.assertNotIn('second',rows[1]['reason'])
-            self.assertIn('silent=true',rows[2]['reason'])
-            self.assertIn('replay error: solidcraft-cli eval failed',rows[3]['reason'])
-            self.assertIn('export failed: 3',rows[4]['reason'])
-            self.assertIn('assembly: not run',rows[5]['reason'])
+            p = Path(d)
+            exe = p/'exporter'; exe.write_text(FAKE); exe.chmod(0o755)
+            cli = p/'cli'; cli.write_text('')
+            (p/'ids.txt').write_text('M.ipt\nW.ipt\nS.ipt\nE.ipt\nF.ipt\nX.ipt\nA.iam\n')
+            for n, text in MODELS.items():
+                (p/(n+'.model.json')).write_text(text)
+                (p/(n+'.status.json')).write_text('{"exit_code":%d}' % (3 if n == 'X' else 0))
+            r = v.validate(p, exe, cli, 'test')
+            self.assertEqual(set(r), set('program exporter run date source tolerance results'.split()))
+            rows = r['results']
+            self.assertEqual([x['id'] for x in rows], list('MWSEFXA'))
+            self.assertEqual([x['result'] for x in rows],
+                             ['match', 'mismatch', 'mismatch', 'error', 'error', 'error', 'error'])
+            for x in rows:
+                self.assertEqual(set(x), set('id result first_failing_feature reason'.split()))
+            self.assertIn('silent=false', rows[0]['reason'])
+            self.assertIn('export_warning="first"', rows[1]['reason'])
+            self.assertNotIn('second', rows[1]['reason'])
+            self.assertIn('silent=false', rows[1]['reason'])
+            self.assertIn('silent=true', rows[2]['reason'])
+            self.assertIn('replay error: solidcraft-cli eval failed', rows[3]['reason'])
+            self.assertIn('emit failed: error: cannot emit', rows[4]['reason'])
+            self.assertIn('export failed: 3', rows[5]['reason'])
+            self.assertIn('assembly: not run', rows[6]['reason'])
