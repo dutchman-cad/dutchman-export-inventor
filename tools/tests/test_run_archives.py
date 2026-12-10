@@ -14,7 +14,7 @@ spec.loader.exec_module(archives)
 
 class ArchiveTests(unittest.TestCase):
     def test_selection(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / '.lane') as directory:
+        with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
             for name in ('a.ipt', 'b.ipt', 'c.ipt', 'assembly.iam', 'runner'):
                 (p / name).write_bytes(b'part')
@@ -31,7 +31,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertIn(('a.ipt', 4), expected)
 
     def test_split(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / '.lane') as directory:
+        with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
             ids = ['a.ipt', 'b.ipt', 'c.ipt']
             for name in ids:
@@ -49,7 +49,7 @@ class ArchiveTests(unittest.TestCase):
                 archives.build(ids, p, {}, p / 'runner', p, limit=100)
 
     def test_dry(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / '.lane') as directory:
+        with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
             (p / 'ids').write_text('a')
             (p / 'a.ipt').write_text('part')
