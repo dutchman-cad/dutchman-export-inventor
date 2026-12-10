@@ -320,7 +320,7 @@ namespace Dutchman.Export.Inv
                     SketchEntity se = pe.SketchEntity;
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
-                    if (id == null) throw new UnsupportedException("a profile curve is not a line, arc or circle of its sketch");
+                    if (id == null) throw new UnsupportedException("a profile curve is not a line, arc, or circle of its sketch");
                     if (straight)
                     {
                         try
@@ -651,7 +651,7 @@ namespace Dutchman.Export.Inv
             if (method != "kLinearUnfoldMethod") throw new UnsupportedException("sheet-metal unfold rule is not a linear K-factor: " + method);
             double k = Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture);
             if (!(thickness > 0) || radius < 0 || !(k >= 0 && k <= 1))
-                throw new UnsupportedException("invalid sheet-metal thickness, bend radius or K-factor");
+                throw new UnsupportedException("invalid sheet-metal thickness, bend radius, or K-factor");
             bool flip = (direction == "negative") != InventorNormalFlipped(sk);
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_face")
                 .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
@@ -828,7 +828,7 @@ namespace Dutchman.Export.Inv
             double turns = ParameterValue(Property(d, "Revolutions"));
             double height = ParameterValue(Property(d, "Height"));
             if (Math.Abs(height - pitch * turns) > 1e-8 * Math.Max(1, Math.Abs(height)))
-                throw new UnsupportedException("coil height, pitch and revolutions are inconsistent");
+                throw new UnsupportedException("coil height, pitch, and revolutions are inconsistent");
             double taper = ParameterValue(Property(d, "TaperAngle"));
             bool clockwise = Convert.ToBoolean(Property(d, "ClockwiseRotation"));
             bool reversed = !Convert.ToBoolean(Property(d, "AxisDirection"));
@@ -868,7 +868,7 @@ namespace Dutchman.Export.Inv
                 pathBuilder = current;
                 string key = KeyOf(entity);
                 string curve = key == null ? null : current.Find(key);
-                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc or circle");
+                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc, or circle");
                 curves.Add(curve);
             }
             if (pathBuilder == null) throw new UnsupportedException("empty sweep path");

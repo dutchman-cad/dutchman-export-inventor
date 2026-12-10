@@ -86,7 +86,7 @@ namespace Dutchman.Export
             double angle = Units.RadToDeg(angleRad);
             if (!(heightCm > 0) || double.IsInfinity(heightCm) || !(angle > 0 && angle <= 180)
                 || !(radiusCm >= 0) || double.IsInfinity(radiusCm))
-                throw new InvalidOperationException("flange distance, angle or bend radius is invalid");
+                throw new InvalidOperationException("flange distance, angle, or bend radius is invalid");
             return new JObj().Add("height", Units.CmToMm(heightCm)).Add("angle", angle)
                 .Add("radius", Units.CmToMm(radiusCm));
         }
@@ -432,18 +432,18 @@ namespace Dutchman.Export
         {
             switch (type)
             {
-                case "FaceFeature": return "sheet-metal face thickness, side, bend radius and unfold rule are not translated";
-                case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction and relief are not translated exactly";
-                case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief and unfold rule are not translated exactly";
+                case "FaceFeature": return "sheet-metal face thickness, side, bend radius, and unfold rule are not translated";
+                case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction, and relief are not translated exactly";
+                case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief, and unfold rule are not translated exactly";
                 case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
-                case "CoilFeature": return "coil axis, pitch, turns, taper and end conditions are not translated";
-                case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count and suppressed instances are not translated";
-                case "CircularPatternFeature": return "circular pattern axis, angular spacing and suppressed instances are not translated";
-                case "SweepFeature": return "sweep path, orientation and twist are not translated";
+                case "CoilFeature": return "coil axis, pitch, turns, taper, and end conditions are not translated";
+                case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count, and suppressed instances are not translated";
+                case "CircularPatternFeature": return "circular pattern axis, angular spacing, and suppressed instances are not translated";
+                case "SweepFeature": return "sweep path, orientation, and twist are not translated";
                 case "SplitFeature": return "split tool and retained sides are not translated";
-                case "ShellFeature": return "shell removed faces, thickness and direction are not translated";
+                case "ShellFeature": return "shell removed faces, thickness, and direction are not translated";
                 case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
-                case "LoftFeature": return "loft sections, rails and end conditions are not translated";
+                case "LoftFeature": return "loft sections, rails, and end conditions are not translated";
                 default: return "no exact geometry translation for " + type;
             }
         }
