@@ -29,6 +29,8 @@ PY
 base="C:\\FixtureOut\\invexp-$tag"
 deploy='C:\Users\Ray\FixtureBuilder\dutchman-inv'
 wr=~/builds/fixtures-lead/winbox/wr.sh
+# win-put over WinRM times out now and then on this box: try each file up to four times.
+put() { local t; for t in 1 2 3 4; do win-put --box xps --to "$base" "$1" >/dev/null 2>&1 && return 0; sleep 5; done; echo "upload failed: $(basename "$1")"; exit 4; }
 if ((dry)); then
   echo "Would refuse active Inventor/marker or existing output; copy built batch dependencies from $deploy\\src\\addin\\out; upload parts; start hidden interactive task InvExport-$tag."
   exit
@@ -36,12 +38,11 @@ fi
 chk=$("$wr" "\$i=@(Get-Process Inventor -EA SilentlyContinue).Count; \$m=(Test-Path C:\\FixtureOut\\.active-run.json) -or (Test-Path '$base'); \"inventor=\$i marker=\$m\"")
 [[ $chk == *'inventor=0 marker=False'* ]] || { echo 'REFUSED: active instance, marker or existing output'; exit 3; }
 "$wr" "New-Item -ItemType Directory '$base' | Out-Null; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
-win-put --box xps --to "$base" "$root/tools/xps/run-parts.ps1"
-# Upload the normalized manifest under its canonical name.
-"$wr" "[IO.File]::WriteAllText('$base\\ids.txt', '')"
+put "$root/tools/xps/run-parts.ps1"
+cp "$manifest" "$root/.lane/ids.txt"
+put "$root/.lane/ids.txt"
 while IFS= read -r name; do
-  "$wr" "Add-Content '$base\\ids.txt' '$name'"
-  [[ ${name,,} == *.iam ]] || win-put --box xps --to "$base" "$3/$name"
+  [[ ${name,,} == *.iam ]] || put "$3/$name"
 done < "$manifest"
 "$wr" "\$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $base\\run-parts.ps1 -Tag $tag -IdFile $base\\ids.txt'; \$p=New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive -RunLevel Limited; Register-ScheduledTask -TaskName InvExport-$tag -Action \$a -Principal \$p | Out-Null; Start-ScheduledTask InvExport-$tag"
 echo "Watch: win-run xps 'Get-Content C:\\FixtureOut\\run-invexp-$tag.progress'"
