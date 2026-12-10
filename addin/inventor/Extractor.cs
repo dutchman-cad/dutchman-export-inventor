@@ -375,8 +375,19 @@ namespace Dutchman.Export.Inv
         // A missing property fails the whole feature; never substitute a style default.
         private static object Property(object source, string name)
         {
-            return source.GetType().InvokeMember(name,
-                System.Reflection.BindingFlags.GetProperty, null, source, null);
+            try
+            {
+                return source.GetType().InvokeMember(name,
+                    System.Reflection.BindingFlags.GetProperty, null, source, null);
+            }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                throw new InvalidOperationException("reading " + name + ": " + ex.InnerException.Message, ex.InnerException);
+            }
+            catch (System.Runtime.InteropServices.COMException ex)
+            {
+                throw new InvalidOperationException("reading " + name + ": " + ex.Message, ex);
+            }
         }
 
         private static string EnumName(object value, string typeName)
