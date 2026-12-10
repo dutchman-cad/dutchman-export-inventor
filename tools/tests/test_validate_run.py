@@ -59,3 +59,29 @@ class ValidationTests(unittest.TestCase):
             self.assertIn('emit failed: error: cannot emit', rows[4]['reason'])
             self.assertIn('export failed: 3', rows[5]['reason'])
             self.assertIn('assembly: not run', rows[6]['reason'])
+
+
+class BodiesMatchTests(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('validate_run', Path(__file__).resolve().parents[1] / 'validate-run.py')
+        self.v = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.v)
+
+    def body(self, volume, area, name='Body'):
+        return {'name': name, 'volume_mm3': volume, 'area_mm2': area}
+
+    def test_bodies_in_another_order_match(self):
+        model = {'bodies': [self.body(4000, 1600), self.body(2000, 1200)]}
+        self.assertTrue(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}))
+
+    def test_a_whole_part_entry_is_compared_with_the_totals(self):
+        model = {'bodies': [self.body(6000, 2800, 'Part')]}
+        self.assertTrue(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}))
+        self.assertFalse(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(3000, 1600)]}))
+
+    def test_a_different_body_count_or_size_does_not_match(self):
+        model = {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}
+        self.assertFalse(self.v.bodies_match(model, {'bodies': [self.body(6000, 2800)]}))
+        self.assertFalse(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(4001, 1600)]}))
+        self.assertFalse(self.v.bodies_match(model, {}))
