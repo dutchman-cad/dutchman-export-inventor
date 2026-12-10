@@ -38,16 +38,25 @@ fn bbox_diagonal(body: &Value) -> f64 {
 
 /// Compare the model's bodies with the bodies in `solidcraft-cli eval` output.
 pub fn compare(model: &Value, eval: &Value) -> Report {
-    let expected: Vec<Value> = model
+    let mut expected: Vec<Value> = model
         .get("bodies")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let actual: Vec<Value> = eval
+    let mut actual: Vec<Value> = eval
         .get("bodies")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // Body order is not stable across kernels.
+    let by_volume = |a: &Value, b: &Value| {
+        a["volume_mm3"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&b["volume_mm3"].as_f64().unwrap_or(0.0))
+    };
+    expected.sort_by(by_volume);
+    actual.sort_by(by_volume);
     let mut problems: Vec<String> = Vec::new();
     if expected.len() != actual.len() {
         problems.push(format!(
@@ -90,7 +99,7 @@ pub fn compare(model: &Value, eval: &Value) -> Report {
                 .fold(0.0, f64::max);
             body_ok &= err <= TOLERANCE;
             entry["center_of_mass_mm"] = json!({"expected": ec, "actual": ac, "rel_error": err});
-        } else {
+        } else if ec.is_some() {
             body_ok = false;
             problems.push(format!("body {name}: center of mass missing"));
         }
@@ -179,5 +188,17 @@ mod tests {
     fn a_missing_body_fails() {
         let report = compare(&model(), &json!({"bodies": []}));
         assert!(!report.ok);
+    }
+    #[test]
+    fn body_order_and_optional_centers() {
+        let a = json!({"volume_mm3": 1.0, "area_mm2": 2.0});
+        let b = json!({"volume_mm3": 3.0, "area_mm2": 4.0});
+        assert!(
+            compare(
+                &json!({"bodies": [a.clone(), b.clone()]}),
+                &json!({"bodies": [b, a]})
+            )
+            .ok
+        );
     }
 }

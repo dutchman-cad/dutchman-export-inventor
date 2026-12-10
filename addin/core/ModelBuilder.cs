@@ -170,13 +170,9 @@ namespace Dutchman.Export
             }
         }
 
-        /// <summary>Inventor keeps every region of one NewBody extrude in a single body (separate regions become
-        /// lumps of it); SolidCraft makes one body per separate region. Point-picked cells of one crossed outline
-        /// are adjacent and fuse, so only curve-listed multi-region NewBody extrudes are refused.</summary>
+        // Disconnected regions create separate solid bodies in both applications.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
-            if (operation == "new" && regions.Count > 1 && !regions.All(r => r.Point != null))
-                throw new InvalidOperationException("extrude_single_body_multiple_regions: Inventor keeps separate regions of one new-body extrude as one body; SolidCraft would build one body per region");
             return operation;
         }
 
@@ -343,8 +339,9 @@ namespace Dutchman.Export
 
         public static JObj Body(string name, double volumeCm3, double areaCm2, double[] centerCm)
         {
-            return new JObj().Add("name", name).Add("volume_mm3", Units.Cm3ToMm3(volumeCm3)).Add("area_mm2", Units.Cm2ToMm2(areaCm2))
-                .Add("center_of_mass_mm", Units.Point3Mm(centerCm[0], centerCm[1], centerCm[2]));
+            JObj body = new JObj().Add("name", name).Add("volume_mm3", Units.Cm3ToMm3(volumeCm3)).Add("area_mm2", Units.Cm2ToMm2(areaCm2));
+            if (centerCm != null) body.Add("center_of_mass_mm", Units.Point3Mm(centerCm[0], centerCm[1], centerCm[2]));
+            return body;
         }
 
         public static JObj Root(string appVersion, string document, JArr parameters, JArr timeline, JArr bodies, IList<string> warnings, JArr workGeometry)

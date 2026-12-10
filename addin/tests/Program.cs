@@ -32,10 +32,8 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
             Check(ModelBuilder.CheckedExtrudeOperation("new", cells) == "new", "point-picked cells of one outline");
-            bool refused = false;
-            try { ModelBuilder.CheckedExtrudeOperation("new", two); }
-            catch (InvalidOperationException e) { refused = e.Message.Contains("extrude_single_body_multiple_regions"); }
-            Check(refused, "separate regions of one new-body extrude are refused");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", two) == "new", "separate regions create separate bodies");
+            Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             UnitTests();
             JsonTests();
             GeometryTests();

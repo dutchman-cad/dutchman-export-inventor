@@ -278,6 +278,7 @@ namespace Dutchman.Export.Inv
             List<Region> regions = new List<Region>();
             Region current = null;
             Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
+            bool needsPoints = false;
             bool straight = planar.SketchArcs.Count == 0 && planar.SketchCircles.Count == 0;
             for (int i = 1; i <= profile.Count; i++)
             {
@@ -304,8 +305,11 @@ namespace Dutchman.Export.Inv
                             if (piece == null) throw new InvalidOperationException("not an exact line segment");
                             Point2d a = piece.StartPoint, b = piece.EndPoint;
                             // Each occurrence can be a different trimmed piece of one parent.
-                            id = id + "_profile_" + i + "_" + j;
-                            boundary.Add(id, new double[] { a.X, a.Y, b.X, b.Y });
+                            if (SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key) needsPoints = true;
+                            // Keep the original curve id for ordinary loops.
+                            if (needsPoints || SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key)
+                                id = id + "_profile_" + i + "_" + j;
+                            boundary[id] = new double[] { a.X, a.Y, b.X, b.Y };
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
@@ -319,7 +323,13 @@ namespace Dutchman.Export.Inv
                             if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
                             else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
                             else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
-                            if (trimmed != key) throw new InvalidOperationException("trimmed curved-sketch regions are unsupported");
+                            if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
+                            if (trimmed != key)
+                            {
+                                if (line != null) id = sketch.AddLine(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y, false);
+                                else id = sketch.AddArc(arc.Center.X, arc.Center.Y, arc.StartPoint.X, arc.StartPoint.Y,
+                                    arc.EndPoint.X, arc.EndPoint.Y, arc.Radius, arc.SweepAngle, false);
+                            }
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
@@ -328,7 +338,7 @@ namespace Dutchman.Export.Inv
                 current.Loops.Add(loop);
             }
             if (regions.Count == 0) throw new UnsupportedException("no profile");
-            if (straight)
+            if (straight && needsPoints)
             {
                 List<double[]> lines = new List<double[]>(boundary.Values);
                 foreach (SketchLine line in planar.SketchLines)
@@ -631,24 +641,14 @@ namespace Dutchman.Export.Inv
 
         private void ReadBodies(PartComponentDefinition def, JArr outList)
         {
-            MassProperties mp = def.MassProperties;
-            int solids = 0;
-            string bodyName = "Body1";
-            foreach (SurfaceBody b in def.SurfaceBodies)
+            foreach (SurfaceBody body in def.SurfaceBodies)
             {
-                if (!b.IsSolid) continue;
-                solids++;
-                bodyName = b.Name;
+                if (!body.IsSolid) continue;
+                double area = 0;
+                foreach (Face face in body.Faces) area += face.Evaluator.Area;
+                // SurfaceBody has no per-body center-of-mass API. Never use the part center.
+                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null));
             }
-            if (solids == 0) return;
-            try { mp.Accuracy = MassPropertiesAccuracyEnum.k_VeryHigh; } catch (Exception) { }
-            if (solids > 1)
-            {
-                _ctx.Warn("the part has " + solids + " solid bodies; the mass properties are the whole part");
-                bodyName = "Part";
-            }
-            Point c = mp.CenterOfMass;
-            outList.Add(ModelBuilder.Body(bodyName, mp.Volume, mp.Area, new double[] { c.X, c.Y, c.Z }));
         }
 
         private void ReadWorkGeometry(PartComponentDefinition def, JArr outList)
