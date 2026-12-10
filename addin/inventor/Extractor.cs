@@ -84,10 +84,23 @@ namespace Dutchman.Export.Inv
                 }
                 catch (Exception ex)
                 {
-                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "could not be read: " + ex.Message));
-                    _ctx.Warn(name + ": " + typeName + " could not be read: " + ex.Message);
+                    string where = FirstFrame(ex);
+                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "could not be read: " + ex.Message + where));
+                    _ctx.Warn(name + ": " + typeName + " could not be read: " + ex.Message + where);
                 }
             }
+        }
+
+        /// <summary>" (at Method line N)" for the first frame of an unexpected exception, so a report says where it came from.</summary>
+        private static string FirstFrame(Exception ex)
+        {
+            try
+            {
+                System.Diagnostics.StackFrame f = new System.Diagnostics.StackTrace(ex, true).GetFrame(0);
+                if (f == null) return "";
+                return " (at " + f.GetMethod().Name + " line " + f.GetFileLineNumber() + ")";
+            }
+            catch (Exception) { return ""; }
         }
 
         private static string TypeName(ObjectTypeEnum t)
@@ -121,28 +134,47 @@ namespace Dutchman.Export.Inv
             if (_ctx.SketchesByName.TryGetValue(sk.Name, out sb)) return sb;
             sb = new SketchBuilder(_ctx.NextId(), sk.Name, false);
             sb.Plane = ReadPlane(sk);
+            int bad = 0;
             foreach (SketchLine l in sk.SketchLines)
             {
-                Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
-                sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction);
+                try
+                {
+                    Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
+                    sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction);
+                }
+                catch (Exception) { bad++; }
             }
             foreach (SketchArc ar in sk.SketchArcs)
             {
-                Point2d c = ar.CenterSketchPoint.Geometry, s = ar.StartSketchPoint.Geometry, e = ar.EndSketchPoint.Geometry;
-                sb.AddArc(c.X, c.Y, s.X, s.Y, e.X, e.Y, ar.Radius, ar.SweepAngle, ar.Construction);
+                try
+                {
+                    Point2d c = ar.CenterSketchPoint.Geometry, s = ar.StartSketchPoint.Geometry, e = ar.EndSketchPoint.Geometry;
+                    sb.AddArc(c.X, c.Y, s.X, s.Y, e.X, e.Y, ar.Radius, ar.SweepAngle, ar.Construction);
+                }
+                catch (Exception) { bad++; }
             }
             foreach (SketchCircle ci in sk.SketchCircles)
             {
-                Point2d c = ci.CenterSketchPoint.Geometry;
-                sb.AddCircle(c.X, c.Y, ci.Radius, ci.Construction);
+                try
+                {
+                    Point2d c = ci.CenterSketchPoint.Geometry;
+                    sb.AddCircle(c.X, c.Y, ci.Radius, ci.Construction);
+                }
+                catch (Exception) { bad++; }
             }
             foreach (SketchPoint p in sk.SketchPoints)
             {
-                if (p.Reference) continue;
-                Point2d g = p.Geometry;
-                sb.AddPoint(g.X, g.Y);
+                try
+                {
+                    if (p.Reference) continue;
+                    Point2d g = p.Geometry;
+                    sb.AddPoint(g.X, g.Y);
+                }
+                catch (Exception) { bad++; }
             }
-            int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
+            if (bad > 0) _ctx.Warn(sk.Name + ": " + bad + " sketch entities could not be read");
+            int other = 0;
+            try { other = sk.SketchEllipses.Count + sk.SketchSplines.Count; } catch (Exception) { }
             if (other > 0) _ctx.Warn(sk.Name + ": " + other + " ellipse or spline curve(s) are not exported");
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
@@ -375,14 +407,38 @@ namespace Dutchman.Export.Inv
                 FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
                 if (es == null) throw new UnsupportedException("only constant-radius fillets are supported");
                 List<double[]> pts = new List<double[]>();
-                foreach (Edge e in es.Edges)
+                EdgeCollection edges = es.Edges;
+                for (int k = 1; k <= edges.Count; k++)
                 {
-                    Point p = e.PointOnEdge;
-                    pts.Add(new double[] { p.X, p.Y, p.Z });
+                    pts.Add(PointOn((Edge)edges[k]));
                 }
                 sets.Add(new KeyValuePair<double, List<double[]>>((double)es.Radius.Value, pts));
             }
             return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+        }
+
+        /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>
+        private static double[] PointOn(Edge e)
+        {
+            try
+            {
+                Point p = e.PointOnEdge;
+                return new double[] { p.X, p.Y, p.Z };
+            }
+            catch (Exception) { }
+            try
+            {
+                CurveEvaluator ev = e.Evaluator;
+                double lo, hi;
+                ev.GetParamExtents(out lo, out hi);
+                double[] param = new double[] { (lo + hi) / 2 };
+                double[] pt = new double[3];
+                ev.GetPointAtParam(ref param, ref pt);
+                return pt;
+            }
+            catch (Exception) { }
+            Point v = e.StartVertex.Point;
+            return new double[] { v.X, v.Y, v.Z };
         }
 
         private JObj ReadHole(HoleFeature f, string name, bool suppressed)
@@ -423,7 +479,8 @@ namespace Dutchman.Export.Inv
             }
             else throw new UnsupportedException("the hole extent type " + f.ExtentType + " is not supported");
             if (dir == "symmetric") throw new UnsupportedException("a symmetric hole");
-            double[] direction = dir == "positive" ? normal : Geo.Negate(normal);
+            // For a hole, Inventor's positive direction runs into the material, against the sketch normal that points out of the face.
+            double[] direction = dir == "positive" ? Geo.Negate(normal) : normal;
 
             double cbd = 0, cbh = 0, csd = 0, csa = 0;
             if (holeType == "counterbore") { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
