@@ -314,6 +314,29 @@ namespace Dutchman.Export
             return o;
         }
 
+        public static JObj PatternDirection(double[] vector, double count, double distanceCm,
+            bool extent, bool natural)
+        {
+            if (count < 1 || count != Math.Truncate(count) || count > 10000)
+                throw new InvalidOperationException("pattern_count: expected an integer from 1 to 10000");
+            if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
+                throw new InvalidOperationException("pattern_distance: expected a positive distance");
+            double[] d = Geo.Normalize(vector);
+            double sign = natural ? 1 : -1;
+            return new JObj().Add("dir", Units.Vector3(sign*d[0], sign*d[1], sign*d[2]))
+                .Add("count", (int)count).Add("distance", extent ? "count_extent" : "count_spacing")
+                .Add(extent ? "extent" : "spacing", Units.CmToMm(distanceCm));
+        }
+
+        public static JObj Pattern(string id, string name, bool suppressed, bool circular,
+            bool bodies, JArr parents, JObj parameters)
+        {
+            if (parents.Count == 0) throw new InvalidOperationException("pattern_parents: no readable parents");
+            parameters.Add(bodies ? "bodies" : "features", parents).Add("name", name);
+            return new JObj().Add("id", id).Add("name", name).Add("suppressed", suppressed)
+                .Add("kind", circular ? "circular_pattern" : "rectangular_pattern").Add("parameters", parameters);
+        }
+
         /// <summary>
         /// A feature the neutral model has no kind for. The schema's own name for the field is fusion_type; it holds the
         /// source application's type name, here Inventor's. source_type repeats it under a neutral name.

@@ -362,3 +362,13 @@ fn disconnected_new_body_regions_are_emitted() {
         .any(|c| c["command"] == "solid.extrude"
             && c["params"]["profiles"].as_array().unwrap().len() == 2));
 }
+
+#[test]
+fn rectangular_pattern_matches_golden() {
+    check("rectangular_pattern");
+}
+
+#[test]
+fn circular_pattern_matches_golden() {
+    check("circular_pattern");
+}

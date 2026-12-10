@@ -1,0 +1,33 @@
+{
+  "schema": "dutchman-export.model/1",
+  "timeline": [
+    {
+      "id": "p",
+      "name": "Copies",
+      "kind": "circular_pattern",
+      "parameters": {
+        "bodies": [
+          "Seed"
+        ],
+        "axis": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "dir": [
+            0,
+            0,
+            1
+          ]
+        },
+        "count": 4,
+        "angle": 360,
+        "reversed": true,
+        "join": false,
+        "name": "Copies"
+      },
+      "suppressed": false
+    }
+  ]
+}

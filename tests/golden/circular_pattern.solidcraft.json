@@ -1,0 +1,29 @@
+{
+  "commands": [
+    {
+      "command": "solid.pattern.circular",
+      "params": {
+        "bodies": [
+          "Seed"
+        ],
+        "axis": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "dir": [
+            0,
+            0,
+            1
+          ]
+        },
+        "count": 4,
+        "angle": 360,
+        "reversed": true,
+        "join": false,
+        "name": "Copies"
+      }
+    }
+  ]
+}
