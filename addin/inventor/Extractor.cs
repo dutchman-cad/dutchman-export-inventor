@@ -277,6 +277,8 @@ namespace Dutchman.Export.Inv
             sketch = SketchFor(planar);
             List<Region> regions = new List<Region>();
             Region current = null;
+            Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
+            bool straight = planar.SketchArcs.Count == 0 && planar.SketchCircles.Count == 0;
             for (int i = 1; i <= profile.Count; i++)
             {
                 ProfilePath path = profile[i];
@@ -285,6 +287,7 @@ namespace Dutchman.Export.Inv
                     current = new Region();
                     regions.Add(current);
                 }
+                if (!path.Closed) throw new UnsupportedException(planar.Name + ": open profile path");
                 Loop loop = new Loop(path.AddsMaterial);
                 for (int j = 1; j <= path.Count; j++)
                 {
@@ -293,11 +296,50 @@ namespace Dutchman.Export.Inv
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
                     if (id == null) throw new UnsupportedException("a profile curve is not a line, arc or circle of its sketch");
+                    if (straight)
+                    {
+                        try
+                        {
+                            LineSegment2d piece = pe.Curve as LineSegment2d;
+                            if (piece == null) throw new InvalidOperationException("not an exact line segment");
+                            Point2d a = piece.StartPoint, b = piece.EndPoint;
+                            // Each occurrence can be a different trimmed piece of one parent.
+                            id = id + "_profile_" + i + "_" + j;
+                            boundary.Add(id, new double[] { a.X, a.Y, b.X, b.Y });
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
+                    }
+                    if (!straight)
+                    {
+                        try
+                        {
+                            LineSegment2d line = pe.Curve as LineSegment2d;
+                            Arc2d arc = pe.Curve as Arc2d;
+                            string trimmed = null;
+                            if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
+                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                            else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
+                            if (trimmed != key) throw new InvalidOperationException("trimmed curved-sketch regions are unsupported");
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
+                    }
                     loop.Curves.Add(id);
                 }
                 current.Loops.Add(loop);
             }
             if (regions.Count == 0) throw new UnsupportedException("no profile");
+            if (straight)
+            {
+                List<double[]> lines = new List<double[]>(boundary.Values);
+                foreach (SketchLine line in planar.SketchLines)
+                {
+                    if (line.Construction) continue;
+                    Point2d a = line.StartSketchPoint.Geometry, b = line.EndSketchPoint.Geometry;
+                    lines.Add(new double[] { a.X, a.Y, b.X, b.Y });
+                }
+                try { return ModelBuilder.ExactLineRegions(regions, lines, boundary); }
+                catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
+            }
             return regions;
         }
 
@@ -404,7 +446,9 @@ namespace Dutchman.Export.Inv
             object definition = Property(f, "Definition");
             PartFeatureOperationEnum sourceOperation = (PartFeatureOperationEnum)Convert.ToInt32(
                 Property(definition, "Operation"), System.Globalization.CultureInfo.InvariantCulture);
-            string op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), _hasBody);
+            string op;
+            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), regions); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 
             JObj extent;

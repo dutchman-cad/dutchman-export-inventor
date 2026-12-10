@@ -26,12 +26,16 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
-            Check(ModelBuilder.CheckedExtrudeOperation("new", false) == "new", "first new body");
-            Check(ModelBuilder.CheckedExtrudeOperation("join", true) == "join", "source join");
+            var one = new List<Region> { new Region() };
+            var two = new List<Region> { new Region(), new Region() };
+            var cells = new List<Region> { new Region { Point = new[] { 1.0, 1.0 } }, new Region { Point = new[] { 3.0, 1.0 } } };
+            Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
+            Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", cells) == "new", "point-picked cells of one outline");
             bool refused = false;
-            try { ModelBuilder.CheckedExtrudeOperation("new", true); }
-            catch (InvalidOperationException e) { refused = e.Message.Contains("extrude_new_body_result_unverified"); }
-            Check(refused, "ambiguous subsequent new body is refused");
+            try { ModelBuilder.CheckedExtrudeOperation("new", two); }
+            catch (InvalidOperationException e) { refused = e.Message.Contains("extrude_single_body_multiple_regions"); }
+            Check(refused, "separate regions of one new-body extrude are refused");
             UnitTests();
             JsonTests();
             GeometryTests();
@@ -107,6 +111,24 @@ namespace Dutchman.Export.Tests
             Check(SketchBuilder.LineKey(0.000001, 0, 1, 0) != SketchBuilder.LineKey(0.000002, 0, 1, 0), "nearby curves do not share a rounded key");
             Check(SketchBuilder.CircleKey(-0.5, 0, 1) != SketchBuilder.CircleKey(0.5, 0, 1), "circle centers keep their sign");
             Check(SketchBuilder.CircleKey(-0.0, 0, 1) == SketchBuilder.CircleKey(0.0, 0, 1), "signed zero has one key");
+            // Rectangle crossed by a line: pick both cells, strictly away from edges.
+            Dictionary<string, double[]> edges = new Dictionary<string, double[]>();
+            edges.Add("b", new double[] {0,0,4,0});
+            edges.Add("r", new double[] {4,0,4,4});
+            edges.Add("t", new double[] {4,4,0,4});
+            edges.Add("l", new double[] {0,4,0,0});
+            List<double[]> arrangement = new List<double[]>(edges.Values);
+            arrangement.Add(new double[] {0,2,4,2});
+            Region rectangle = new Region();
+            Loop border = new Loop(true);
+            border.Curves.AddRange(new string[] {"b","r","t","l"});
+            rectangle.Loops.Add(border);
+            IList<Region> cells = ModelBuilder.ExactLineRegions(new Region[] {rectangle}, arrangement, edges);
+            Check(cells.Count == 2, "crossed rectangle has two exact cells");
+            Near(cells[0].Point[0], 2, "cell interior x");
+            Near(cells[0].Point[1], 1, "lower cell interior y");
+            Near(cells[1].Point[1], 3, "upper cell interior y");
+            Check(W(ModelBuilder.Profiles(cells)).Contains("\"point\":[20,10]"), "exact points serialized in mm");
             string json = W(sb.Build());
             Check(json.Contains("\"start\":[10,0]"), "swapped arc starts at the old end: " + json);
             Check(json.Contains("\"sweep_deg\":90"), "arc sweep");

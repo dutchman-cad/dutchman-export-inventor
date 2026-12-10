@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 
@@ -16,6 +17,7 @@ namespace Dutchman.Export
     public sealed class Region
     {
         public List<Loop> Loops = new List<Loop>();
+        public double[] Point;
     }
 
     /// <summary>Builds the neutral model (dutchman-export.model/1) from plain numbers in Inventor's units (cm, radians).</summary>
@@ -47,6 +49,7 @@ namespace Dutchman.Export
             JArr result = new JArr();
             foreach (Region region in regions)
             {
+                if (region.Point != null) { result.Add(new JObj().Add("point", Units.Point2Mm(region.Point[0], region.Point[1]))); continue; }
                 JArr loops = new JArr();
                 foreach (Loop l in region.Loops)
                 {
@@ -57,6 +60,101 @@ namespace Dutchman.Export
                 result.Add(new JObj().Add("loops", loops));
             }
             return result;
+        }
+
+        // Vertical slabs through the complete line arrangement. Between consecutive
+        // vertex/intersection x coordinates, line ordering cannot change. Each open
+        // y interval is strictly inside one cell; parity tests use the actual loops.
+        public static IList<Region> ExactLineRegions(IList<Region> regions,
+            IList<double[]> lines, IDictionary<string, double[]> boundary)
+        {
+            List<double> xs = new List<double>();
+            foreach (double[] a in lines) { xs.Add(a[0]); xs.Add(a[2]); }
+            foreach (double[] a in lines) foreach (double[] b in lines)
+            {
+                double dx = a[2]-a[0], dy = a[3]-a[1], ex = b[2]-b[0], ey = b[3]-b[1];
+                double den = dx*ey-dy*ex;
+                if (den == 0) continue;
+                double t = ((b[0]-a[0])*ey-(b[1]-a[1])*ex)/den;
+                double u = ((b[0]-a[0])*dy-(b[1]-a[1])*dx)/den;
+                if (t >= 0 && t <= 1 && u >= 0 && u <= 1) xs.Add(a[0]+t*dx);
+            }
+            xs.Sort();
+            List<Region> result = new List<Region>();
+            List<double[]> cells = new List<double[]>();
+            List<int> roots = new List<int>();
+            for (int i=1; i<xs.Count; i++)
+            {
+                if (xs[i] <= xs[i-1]) continue;
+                double x = xs[i-1]+(xs[i]-xs[i-1])/2;
+                if (!(x > xs[i-1] && x < xs[i])) throw new InvalidOperationException("profile slab cannot be resolved exactly");
+                List<double> ys = new List<double>();
+                foreach (double[] a in lines)
+                    if (x > Math.Min(a[0],a[2]) && x < Math.Max(a[0],a[2]))
+                        ys.Add(a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]));
+                ys.Sort();
+                for (int j=1; j<ys.Count; j++)
+                {
+                    if (ys[j] <= ys[j-1]) continue;
+                    double y = ys[j-1]+(ys[j]-ys[j-1])/2;
+                    if (!(y > ys[j-1] && y < ys[j])) throw new InvalidOperationException("profile interval cannot be resolved exactly");
+                    bool selected = false;
+                    foreach (Region region in regions)
+                    {
+                        bool inside = false;
+                        foreach (Loop loop in region.Loops) foreach (string id in loop.Curves)
+                        {
+                            double[] a = boundary[id];
+                            if ((a[0] > x) != (a[2] > x))
+                            {
+                                double hit = a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]);
+                                if (hit > y) inside = !inside;
+                            }
+                        }
+                        if (inside) selected = true;
+                    }
+                    if (selected)
+                    {
+                        double[] low = null, high = null;
+                        foreach (double[] a in lines)
+                        {
+                            if (!(x > Math.Min(a[0],a[2]) && x < Math.Max(a[0],a[2]))) continue;
+                            double hit = a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]);
+                            if (hit == ys[j-1]) low = a;
+                            if (hit == ys[j]) high = a;
+                        }
+                        double xl=xs[i-1], xr=xs[i];
+                        double bl=LineY(low,xl), tl=LineY(high,xl), br=LineY(low,xr), tr=LineY(high,xr);
+                        int index = result.Count;
+                        roots.Add(index);
+                        for (int k=0; k<cells.Count; k++)
+                        {
+                            double[] prev=cells[k];
+                            if (prev[1] != xl) continue;
+                            double lo=Math.Max(prev[4],bl), hi=Math.Min(prev[5],tl);
+                            if (!(hi>lo)) continue;
+                            bool blocked=false;
+                            foreach (double[] a in lines)
+                                if (a[0]==xl && a[2]==xl && Math.Min(a[1],a[3])<hi && Math.Max(a[1],a[3])>lo) blocked=true;
+                            if (blocked) continue;
+                            int root=k;
+                            while (roots[root]!=root) root=roots[root];
+                            roots[root]=index;
+                        }
+                        cells.Add(new double[] {xl,xr,bl,tl,br,tr});
+                        result.Add(new Region { Point = new double[] { x,y } });
+                    }
+                }
+            }
+            if (result.Count == 0) throw new InvalidOperationException("profile has no strictly interior line cell");
+            List<Region> unique = new List<Region>();
+            for (int i=0; i<result.Count; i++) if (roots[i]==i) unique.Add(result[i]);
+            return unique;
+        }
+
+        private static double LineY(double[] line, double x)
+        {
+            return line[1]+(x-line[0])*(line[3]-line[1])/(line[2]-line[0]);
         }
 
         /// <summary>The operation name for the neutral model, or null for an operation it has no word for.</summary>
@@ -72,11 +170,13 @@ namespace Dutchman.Export
             }
         }
 
-        /// <summary>Do not guess whether a later NewBody actually merged with an existing body.</summary>
-        public static string CheckedExtrudeOperation(string operation, bool hasBody)
+        /// <summary>Inventor keeps every region of one NewBody extrude in a single body (separate regions become
+        /// lumps of it); SolidCraft makes one body per separate region. Point-picked cells of one crossed outline
+        /// are adjacent and fuse, so only curve-listed multi-region NewBody extrudes are refused.</summary>
+        public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
-            if (operation == "new" && hasBody)
-                throw new InvalidOperationException("extrude_new_body_result_unverified: source NewBody result ownership is unavailable");
+            if (operation == "new" && regions.Count > 1 && !regions.All(r => r.Point != null))
+                throw new InvalidOperationException("extrude_single_body_multiple_regions: Inventor keeps separate regions of one new-body extrude as one body; SolidCraft would build one body per region");
             return operation;
         }
 
