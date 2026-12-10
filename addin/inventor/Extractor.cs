@@ -663,21 +663,29 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
-            object definition = Property(f, "Definition");
-            string type = EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum");
-            if (type != "kEqualDistanceChamfer") throw new UnsupportedException("distance-angle or two-distance chamfer reference face is not mapped exactly");
-            double distance = ParameterValue(Property(definition, "Distance"));
-            if (!(distance > 0)) throw new UnsupportedException("chamfer distance must be positive");
-            EdgeCollection edges = (EdgeCollection)Property(definition, "Edges");
-            if (edges.Count == 0) throw new UnsupportedException("chamfer has no readable edges");
-            JArr points = new JArr();
-            for (int i = 1; i <= edges.Count; i++)
-            {
-                double[] point = PointOn((Edge)edges[i]);
-                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
-            }
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "chamfer")
-                .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distance)).Add("edges", points);
+            object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
+            string type = EdgeRead("Chamfer", "Definition.ChamferType", delegate {
+                return EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum"); });
+            // Do not read equal-distance-only properties on other definitions.
+            if (type != "kEqualDistanceChamfer")
+                throw new UnsupportedException("Chamfer_definition: " + type + ": reference face is not mapped exactly");
+            double distance = EdgeRead("Chamfer", "Definition.Distance.Value", delegate {
+                return ParameterValue(Property(definition, "Distance")); });
+            EdgeCollection edges = EdgeRead("Chamfer", "Definition.Edges", delegate {
+                return (EdgeCollection)Property(definition, "Edges"); });
+            var points = new List<double[]>();
+            int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return edges.Count; });
+            for (int i = 1; i <= count; i++)
+                points.Add(EdgeRead("Chamfer", "Definition.Edges[" + i + "].PointOnEdge", delegate {
+                    return PointOn((Edge)edges[i]); }));
+            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static T EdgeRead<T>(string feature, string path, Func<T> read)
+        {
+            try { return ModelBuilder.RequiredEdgeValue(feature, path, read); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
         private static JArr FacePoints(object collection)
@@ -909,20 +917,21 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
-            FilletDefinition fd = f.FilletDefinition;
-            if (fd.FilletType != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
+            FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition", delegate { return f.FilletDefinition; });
+            if (EdgeRead("Fillet", "FilletDefinition.FilletType", delegate { return fd.FilletType; }) != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
             List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
-            for (int i = 1; i <= fd.EdgeSetCount; i++)
+            for (int i = 1; i <= EdgeRead("Fillet", "FilletDefinition.EdgeSetCount", delegate { return fd.EdgeSetCount; }); i++)
             {
-                FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
+                FilletConstantRadiusEdgeSet es = EdgeRead("Fillet", "FilletDefinition.EdgeSetItem[" + i + "]", delegate { return fd.EdgeSetItem[i]; }) as FilletConstantRadiusEdgeSet;
                 if (es == null) throw new UnsupportedException("Variable-radius fillet: Inventor radius interpolation and edge orientation are not mapped exactly to SolidCraft variable/spline laws");
                 List<double[]> pts = new List<double[]>();
-                EdgeCollection edges = es.Edges;
-                for (int k = 1; k <= edges.Count; k++)
+                EdgeCollection edges = EdgeRead("Fillet", "EdgeSet.Edges", delegate { return es.Edges; });
+                int count = EdgeRead("Fillet", "EdgeSet.Edges.Count", delegate { return edges.Count; });
+                for (int k = 1; k <= count; k++)
                 {
-                    pts.Add(PointOn((Edge)edges[k]));
+                    pts.Add(EdgeRead("Fillet", "EdgeSet.Edges[" + k + "].PointOnEdge", delegate { return PointOn((Edge)edges[k]); }));
                 }
-                sets.Add(new KeyValuePair<double, List<double[]>>((double)es.Radius.Value, pts));
+                sets.Add(new KeyValuePair<double, List<double[]>>(EdgeRead("Fillet", "EdgeSet.Radius.Value", delegate { return (double)es.Radius.Value; }), pts));
             }
             return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
         }

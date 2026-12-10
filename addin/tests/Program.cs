@@ -32,6 +32,7 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
+            EdgeReaderTests();
             PatternTests();
             UnitTests();
             JsonTests();
@@ -51,6 +52,45 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { Check(true, "invalid flange refused"); }
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void EdgeReaderTests()
+        {
+            foreach (string feature in new[] { "Chamfer", "Fillet" })
+            {
+                Check(ModelBuilder.RequiredEdgeValue(feature, "Count", delegate { return 2; }) == 2,
+                    feature + " readable value retained");
+                try
+                {
+                    ModelBuilder.RequiredEdgeValue<object>(feature, "Definition", delegate {
+                        throw new InvalidOperationException("COM read failed"); });
+                    Check(false, "read failure refused");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    Check(ex.Message.Contains(feature + "_read: Definition"), "named property refusal");
+                    Check(ex.InnerException != null, "read cause retained");
+                }
+                try
+                {
+                    ModelBuilder.RequiredEdgeValue<object>(feature, "Edges", delegate { return null; });
+                    Check(false, "null refused");
+                }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Edges"), "null property named"); }
+            }
+            var points = new List<double[]> { new double[] { 1, 2, 3 } };
+            string chamfer = W(ModelBuilder.Chamfer("c", "Chamfer1", false, "kEqualDistanceChamfer", 0.2, points));
+            Check(chamfer.Contains("\"distance_mm\":2"), "chamfer distance converted to mm");
+            Check(chamfer.Contains("[10,20,30]"), "chamfer points converted to mm");
+            foreach (double bad in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+            {
+                try { ModelBuilder.Chamfer("c", "C", false, "kEqualDistanceChamfer", bad, points); Check(false, "bad distance refused"); }
+                catch (InvalidOperationException) { Check(true, "bad distance refused"); }
+                try { ModelBuilder.Fillet("f", "F", false, new[] { new KeyValuePair<double, List<double[]>>(bad, points) }); Check(false, "bad radius refused"); }
+                catch (InvalidOperationException) { Check(true, "bad radius refused"); }
+            }
+            try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
         }
 
         private static void FlangeRefusalTests()
