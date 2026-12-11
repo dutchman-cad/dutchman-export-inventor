@@ -1220,14 +1220,26 @@ namespace Dutchman.Export.Inv
                 object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
                 WorkPlane work = tool as WorkPlane;
                 if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
-                SurfaceBody body = SplitCompatibility.Body(f) as SurfaceBody;
-                if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
+                // The replay names its bodies Body1, Body2...; Inventor's own body
+                // names (Solid2) are not replay identifiers. Count the solids before
+                // and after the feature so the split's own effect is checked, not assumed.
+                int before = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
+                    delegate { return CountSolidBodies(); });
+                SolidFeatureCompatibility.CheckSplitBodies(before, CountSolidBodies());
                 Plane plane = WorkPlaneGeometry(work);
-                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, body.Name,
+                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, "Body1",
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private int CountSolidBodies()
+        {
+            int solids = 0;
+            foreach (SurfaceBody body in _partDefinition.SurfaceBodies) if (body.IsSolid) solids++;
+            return solids;
         }
 
         private static object SourceAlias(object source, string feature, params string[] paths)
@@ -1435,6 +1447,7 @@ namespace Dutchman.Export.Inv
                         : CoilCompatibility.Read(extent, member);
                     return ParameterValue(value);
                 });
+            CoilCompatibility.CheckSectionVolume(frame[6], dimensions[0]);
             JObj item = CoilCompatibility.Native(_ctx.NextId(), name, suppressed,
                 frame[6], circle.Radius, new[] { frame[0], frame[1], frame[2] },
                 dimensions[0], dimensions[1], Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),

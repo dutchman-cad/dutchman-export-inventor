@@ -134,9 +134,21 @@ namespace Dutchman.Export
         }
 
         // Split mode from whatever the release exposes: a bool (SplitBody), an enum name or an int.
+        // Inventor 2016 SplitTypeEnum: kTrimSolid and kSplitPart are the SAME value
+        // (32769), so an enum name cannot tell a trim (one side kept) from a split
+        // part. Decide on the number first, and treat the shared value as a trim:
+        // only kSplitBody (32771) is known to keep both sides.
         public static string SplitMode(object value, Func<object, string> enumName)
         {
             if (value is bool) return (bool)value ? "body" : "other";
+            if (value is Enum || value is int || value is long || value is short || value is uint)
+            {
+                long number = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+                if (number == 32769) return "trim";
+                if (number == 32770) return "face";
+                if (number == 32771) return "body";
+                return "other:" + number;
+            }
             string text = null;
             try { text = enumName == null ? null : enumName(value); } catch (Exception) { }
             if (text == null) text = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
@@ -145,6 +157,17 @@ namespace Dutchman.Export
             if (text.IndexOf("Body", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 text.IndexOf("Part", StringComparison.OrdinalIgnoreCase) >= 0) return "body";
             return "other:" + text;
+        }
+
+        // The split's own contribution: a split-body feature turns one solid into
+        // exactly two. A trim (one side removed) leaves the count unchanged, and any
+        // other change means the replay would not reproduce the source bodies.
+        public static void CheckSplitBodies(int solidsBefore, int solidsAfter)
+        {
+            if (solidsBefore != 1)
+                throw new InvalidOperationException("Split: " + solidsBefore + " solid bodies precede the split; the replay body identity is not established");
+            if (solidsAfter != 2)
+                throw new InvalidOperationException("Split: the feature turned " + solidsBefore + " solid into " + solidsAfter + " (split-body keeps both sides: expected 2); skipped as an unverified trim");
         }
 
         public static JObj SplitBody(string id, string name, bool suppressed, string mode, string replayBody,
