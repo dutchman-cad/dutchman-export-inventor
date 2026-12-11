@@ -57,11 +57,10 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing reference refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("Face1")
                 && ex.Message.Contains("Face:") && ex.Message.Contains("ReferenceFace"), "all reference probes named"); }
-            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "10-32 UNF", false,
-                "Body1", new[] { 1.952158007, -1.418325814, 10.0 });
-                Check(false, "P17e cosmetic replay refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1")
-                && ex.Message.Contains("CosmeticReplay"), "P17e warning named"); }
+            Check(ThreadChamferCompatibility.Thread("t", "Thread1", false, "10-32 UNF", false,
+                "Body1", new[] { 1.952158007, -1.418325814, 10.0 }) == null, "cosmetic thread has no timeline item");
+            string loss = ThreadChamferCompatibility.CosmeticLoss("Thread1", "10-32 UNF");
+            Check(loss.Contains("Thread1") && loss.Contains("10-32 UNF") && loss.Contains("cosmetic"), "cosmetic loss named");
             try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", true, "Body1", new[] { 1.0, 0.0, 0.5 });
                 Check(false, "modeled thread refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1") && ex.Message.Contains("Modeled"), "modeled refusal named"); }
@@ -499,7 +498,15 @@ namespace Dutchman.Export.Tests
             string split = W(SolidFeatureCompatibility.SplitBody("t4", "Split1", false, "body", "Body1", o, n));
             Check(split.Contains("\"kind\":\"split\"") && split.Contains("\"body\":\"Body1\"") && split.Contains("\"normal\":[1,0,0]"), "split body: " + split);
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "trim", "Body1", o, n); }) != null, "trim refused");
-            Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "face", "Body1", o, n); }) != null, "face split refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "face", "Body1", o, n); }) != null, "face mode is not a body split");
+            JArr pts = new JArr(); pts.Add(new JArr(1.0, 2.0, 3.0));
+            string sf = W(SolidFeatureCompatibility.SplitFace("t5", "Split1", false, "Body1", pts, o, n, null));
+            Check(sf.Contains("\"kind\":\"split_face\"") && sf.Contains("\"faces\":[[1,2,3]]") && sf.Contains("\"plane\""), "face split by plane");
+            string sfs = W(SolidFeatureCompatibility.SplitFace("t5", "Split1", false, "Body1", pts, null, null, "t2"));
+            Check(sfs.Contains("\"sketch\":\"t2\"") && !sfs.Contains("\"plane\""), "face split by sketch");
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", new JArr(), o, n, null); }) != null, "face split without faces refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", pts, o, n, "t2"); }) != null, "face split with two tools refused");
+            Check(SolidFeatureCompatibility.SplitFaceToolRefusal("SurfaceBody").Contains("SurfaceBody"), "unsupported face-split tool named");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
         }
 
@@ -1263,6 +1270,7 @@ namespace Dutchman.Export.Tests
                 new[] { 0.0, 0.0, 0.0 }, null, null, 0); }) != null, "degenerate spatial line refused");
             var regions = new List<Region> { Rectangle(1, 0, 1, 1, "p") };
             string coil = W(ModelBuilder.Coil("c", "Coil", false, "s", regions, "axis", 0.5, 4, true, false, 0, "new"));
+            Check(coil.Contains("\"sketch\":\"s\""), "coil references its sketch by the given id");
             Check(coil.Contains("\"pitch_mm\":5"), "coil pitch converts cm to mm");
             Check(coil.Contains("\"clockwise\":true"), "coil handedness preserved");
             bool refused = false;
