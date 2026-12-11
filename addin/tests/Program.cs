@@ -106,12 +106,39 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { Check(!edges.RolledBack, "failed marker move restores"); }
         }
 
+        public sealed class Shell2016
+        {
+            public int FaceSetCount { get; set; }
+            public object InputFaces { get; set; }
+        }
+
+        private static void SolidFeatureTests()
+        {
+            var faces = new object();
+            var shell = new Shell2016 { FaceSetCount = 0, InputFaces = faces };
+            Check(SolidFeatureCompatibility.ShellFaceSetCount(shell) == 0, "2016 shell default thickness");
+            Check(object.ReferenceEquals(SolidFeatureCompatibility.ShellInputFaces(shell), faces), "2016 shell input faces preserved");
+            shell.FaceSetCount = 2;
+            Check(SolidFeatureCompatibility.ShellFaceSetCount(shell) == 2, "shell overrides cannot be lost");
+            shell.InputFaces = null;
+            try { SolidFeatureCompatibility.ShellInputFaces(shell); Check(false, "null shell faces refused"); }
+            catch (InvalidOperationException) { Check(true, "null shell faces refused"); }
+            foreach (string kind in new[] { "CoilFeature", "SweepFeature" })
+            {
+                int reads = 0;
+                string reason = ModelBuilder.FeatureReadRefusal(kind, delegate(string path) {
+                    reads++; throw new InvalidOperationException("unavailable"); });
+                Check(reads >= 7 && reason.Contains("Operation=unavailable"), "all solid feature options audited despite dispatch failures");
+            }
+        }
+
         public static int Main()
         {
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
+            SolidFeatureTests();
             CurvedRegionTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
