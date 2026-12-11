@@ -1268,6 +1268,11 @@ namespace Dutchman.Export.Tests
                 "path reader accepts definition members");
             Check(W(PathCompatibility.RevolveAngles(new JObj(), Math.PI, 0, true)).Contains("\"symmetric\":true"), "symmetric revolve direction retained");
 
+            Check(W(ModelBuilder.Revolve("negative", "Negative", false, "s", regions, "axis", -Math.PI / 2, "new")).Contains("\"angle_deg\":-90"), "signed revolve model");
+            Near(PathCompatibility.RevolveAngle(Math.PI / 2, "kNegativeExtentDirection"), -Math.PI / 2, "negative revolve direction");
+            Check(W(PathCompatibility.RevolveAngles(new JObj(), -Math.PI / 2, -Math.PI / 4, false)).Contains("\"angle2_deg\":-45"), "negative primary preserves opposite second side");
+            try { PathCompatibility.RevolveAngles(new JObj(), -Math.PI, Math.PI / 4, false); Check(false, "same-side negative revolve refused"); }
+            catch (InvalidOperationException) { }
             JObj rev = ModelBuilder.Revolve("r", "Rev", false, "s", regions, "axis", Math.PI / 2, "new");
             Check(W(PathCompatibility.RevolveAngles(rev, Math.PI / 2, Math.PI / 4, false)).Contains("\"angle2_deg\":45"), "second revolve angle retained");
             foreach (double bad in new[] { Double.NaN, Double.PositiveInfinity, -1, 2 * Math.PI })

@@ -35,14 +35,26 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("SweepFeature: TaperAngle has no verified exact mapping");
         }
 
+        public static double RevolveAngle(double angle, string direction)
+        {
+            if (!(angle > 0) || Double.IsInfinity(angle))
+                throw new InvalidOperationException("RevolveFeature: invalid angle");
+            if (direction == "kNegativeExtentDirection") return -angle;
+            if (direction == "kPositiveExtentDirection" || direction == "kSymmetricExtentDirection") return angle;
+            throw new InvalidOperationException("RevolveFeature: unknown direction " + direction);
+        }
+
         public static JObj RevolveAngles(JObj item, double first, double second, bool symmetric)
         {
+            bool negative = first < 0;
+            double span = Math.Abs(first) + Math.Abs(second);
+            if (first < 0 && !symmetric) { first = -first; second = -second; }
             if (!(first > 0) || !(second >= 0) || Double.IsInfinity(first) ||
-                Double.IsInfinity(second) || (symmetric ? first : first + second) > 2 * Math.PI + 1e-9)
+                Double.IsInfinity(second) || (symmetric ? first : span) > 2 * Math.PI + 1e-9)
                 throw new InvalidOperationException("RevolveFeature: Angle/AngleTwo must be finite and span at most 360 degrees");
             if (symmetric && second != 0)
                 throw new InvalidOperationException("RevolveFeature: symmetric Direction with ExtentTwo is not mapped");
-            if (second > 0) item.Add("angle2_deg", Units.RadToDeg(second));
+            if (second > 0) item.Add("angle2_deg", Units.RadToDeg(negative ? -second : second));
             if (symmetric) item.Add("symmetric", true);
             return item;
         }
