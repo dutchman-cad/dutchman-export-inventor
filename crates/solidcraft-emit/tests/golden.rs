@@ -1070,3 +1070,46 @@ fn trim_split_removes_only_the_opposite_side() {
         );
     }
 }
+
+#[test]
+fn loft_topology_options_are_not_silently_discarded() {
+    for (key, value, reason) in [
+        ("merge_tangent_faces", json!(false), "MergeTangentFaces"),
+        ("closed", json!(true), "Closed"),
+    ] {
+        let mut model = read(repo_root().join("tests/models/loft.json"));
+        model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()[key] = value;
+        let result = emit(&model).unwrap();
+        assert!(result.warnings.iter().any(|w| w.contains(reason)));
+        assert!(!result.script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["command"] == "solid.loft"));
+    }
+}
+
+#[test]
+fn spatial_sweep_reuses_cross_sketch_path_model() {
+    let mut model = read(repo_root().join("tests/models/sweep_inventor.json"));
+    let sweep = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    let sid = sweep["path_sketch"].as_str().unwrap().to_owned();
+    sweep.as_object_mut().unwrap().remove("path_sketch");
+    sweep["path"] = json!([{"sketch": sid, "curve": "l1"}, {"sketch": "t1", "curve": "l1"}]);
+    let result = emit(&model).unwrap();
+    let commands = result.script["commands"].as_array().unwrap();
+    let params = &commands
+        .iter()
+        .find(|c| c["command"] == "solid.sweep")
+        .unwrap()["params"];
+    assert_eq!(params["path"][0]["curve"], "l1");
+    assert_eq!(params["path"][1]["sketch"], "Sketch1");
+}
