@@ -895,3 +895,11 @@ fn inventor_disconnected_extrude_matches_golden() {
 fn inventor_to_body_face_matches_golden() {
     check("extrude_to_body_face");
 }
+
+#[test]
+fn inventor_expanded_occurrences_match_goldens() {
+    check("assembly_rectangular_occurrences");
+    check("assembly_circular_occurrences");
+    check("assembly_feature_based_occurrences");
+    check("assembly_mirrored_occurrences");
+}

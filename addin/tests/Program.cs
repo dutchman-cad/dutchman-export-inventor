@@ -24,6 +24,29 @@ namespace Dutchman.Export.Tests
             }
         }
 
+        private static void OccurrencePatternTests()
+        {
+            foreach (string type in new[] { "Rectangular", "Circular", "FeatureBased" })
+                Check(OccurrencePatternCompatibility.Supported("k" + type + "OccurrencePatternObject"), type + " supported");
+            Check(!OccurrencePatternCompatibility.Supported("kUnknownOccurrencePatternObject"), "unknown pattern refused");
+            var unique = OccurrencePatternCompatibility.Unique(new[] { "seed:1", "copy:1", "seed:1", "COPY:1", "mirror:1" }, x => x);
+            Check(unique.Count == 3, "seed and expanded duplicates emitted once; mirror retained");
+            var fallback = OccurrencePatternCompatibility.Collection("Rectangular:1", alias => {
+                if (alias == "OccurrencePatternElements") throw new InvalidOperationException("missing");
+                return new object[0];
+            }, "OccurrencePatternElements", "PatternElements");
+            Check(fallback != null, "legacy collection fallback");
+            try {
+                OccurrencePatternCompatibility.Collection("Circular:1", alias => null, "Occurrences", "ComponentOccurrences");
+                Check(false, "missing collection refused");
+            } catch (InvalidOperationException ex) {
+                Check(ex.Message.Contains("Circular:1") && ex.Message.Contains("Occurrences") && ex.Message.Contains("ComponentOccurrences"), "refusal names pattern and every probe");
+            }
+            double[,] mirror = { {-1,0,0,4}, {0,1,0,0}, {0,0,1,0} };
+            try { AssemblyPlacement.Rows((r,c) => mirror[r-1,c-1]); Check(false, "reflection refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("mirrored"), "reflection refusal explains body mapping"); }
+        }
+
         private static void AssemblyPlacementTests()
         {
             double[,] m = { {0,-1,0,4}, {1,0,0,2}, {0,0,1,3}, {0,0,0,1} };
@@ -584,6 +607,7 @@ namespace Dutchman.Export.Tests
             SplitNameTests();
             FilletVariantTests();
             SharedKindTests();
+            OccurrencePatternTests();
             AssemblyPlacementTests();
             ConstraintMapperTests();
             StoredShapeTests();
