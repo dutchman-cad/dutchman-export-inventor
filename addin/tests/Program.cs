@@ -54,6 +54,13 @@ namespace Dutchman.Export.Tests
             public double Distance2 { get { return 2; } }
         }
         public sealed class AngleChamfer { public double Angle { get { return 0.5; } } }
+        public sealed class DistanceChamferDefinition { }
+        public sealed class TwoDistancesChamferDefinition { }
+        public sealed class DistanceAndAngleChamferDefinition { }
+        public sealed class DirectEdges { public object Edges { get { return this; } } }
+        public sealed class OldEdges { public object ChamferedEdgesValue = new object();
+            public object ChamferedEdges { get { return ChamferedEdgesValue; } } }
+        public sealed class CollectionEdges { public object EdgeCollection { get { return this; } } }
         public sealed class RollbackEdgeSet
         {
             public bool RolledBack;
@@ -72,6 +79,19 @@ namespace Dutchman.Export.Tests
             Check(EdgeCompatibility.ChamferKind(new object(), new AngleChamfer(), name, failures) == "kDistanceAndAngleChamfer", "angle signature");
             try { EdgeCompatibility.ChamferKind(new object(), new object(), name, failures); Check(false, "missing kind refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.Distance"), "missing kind names probes"); }
+            object[] definitions = { new DistanceChamferDefinition(), new TwoDistancesChamferDefinition(), new DistanceAndAngleChamferDefinition() };
+            string[] kinds = { "kEqualDistanceChamfer", "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" };
+            for (int i = 0; i < definitions.Length; i++)
+                Check(EdgeCompatibility.ChamferKind(new object(), definitions[i], name, failures) == kinds[i], "runtime subtype " + kinds[i]);
+            foreach (object source in new object[] { new DirectEdges(), new OldEdges(), new CollectionEdges() })
+            {
+                Check(EdgeCompatibility.SelectedEdges(new object(), source, failures) != null, "definition edge property " + source.GetType().Name);
+                Check(EdgeCompatibility.SelectedEdges(source, new object(), failures) != null, "feature edge property " + source.GetType().Name);
+            }
+            var preferred = new DirectEdges();
+            Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(new CollectionEdges(), preferred, failures), preferred), "definition edges take priority");
+            try { EdgeCompatibility.SelectedEdges(new object(), new object(), failures); Check(false, "missing edges refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.Edges") && ex.Message.Contains("Feature.EdgeCollection"), "all edge probes named"); }
             var edges = new RollbackEdgeSet();
             try { int unused = edges.Edges; Check(unused < 0, "final edges should fail"); }
             catch (InvalidOperationException) { Check(true, "consumed edges fail before rollback"); }
@@ -281,6 +301,9 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex)
             { refused = ex.Message.StartsWith("extrude_disconnected_regions_one_body:"); }
             Check(refused, "two disjoint rectangles refused by name");
+            var picked = new[] { new Region { Point = new[] { 0.5, 0.25 } }, new Region { Point = new[] { 0.5, 0.75 } } };
+            Check(ModelBuilder.CheckedExtrudeOperation("new", picked) == "new", "point-picked crossed cells are not falsely disconnected");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { a, picked[0] }) == "new", "mixed loop and point selection defers disconnection");
             Region edge = Rectangle(1,0,1,1,"edge");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge}) == "new", "rectangles sharing edge");
             Region corner = Rectangle(1,1,1,1,"corner");

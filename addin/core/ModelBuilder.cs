@@ -339,6 +339,9 @@ namespace Dutchman.Export
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
             if (operation != "new" || regions.Count < 2) return operation;
+            // Crossed-curve cells selected by interior points carry no closed loops.
+            // Only reject disconnection when every selected region has loop evidence.
+            if (regions.Any(region => region.Point != null && region.Loops.Count == 0)) return operation;
             bool[] reached = new bool[regions.Count];
             reached[0] = true;
             Queue<int> pending = new Queue<int>();
