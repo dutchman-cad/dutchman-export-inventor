@@ -784,6 +784,24 @@ namespace Dutchman.Export.Tests
 
         private static void PatternTests()
         {
+            foreach (string compute in new[] { "kOptimizedCompute", "kIdenticalCompute" })
+                ModelBuilder.RectangularPatternOptions(compute, false);
+            foreach (string compute in new[] { "kAdjustToModelCompute", "unknown" })
+            {
+                try { ModelBuilder.RectangularPatternOptions(compute, false); Check(false, "compute refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(compute), "compute refusal names value"); }
+            }
+            try { ModelBuilder.RectangularPatternOptions("kOptimizedCompute", true); Check(false, "midplane refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("MidPlanePattern"), "midplane named"); }
+            Check(!ModelBuilder.RectangularPatternExtent("kDefault"), "default is per-copy spacing");
+            Check(ModelBuilder.RectangularPatternExtent("kFitted"), "fitted is total extent");
+            try { ModelBuilder.RectangularPatternExtent("kFitToPathLength"); Check(false, "path length refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kFitToPathLength"), "path mode named"); }
+            foreach (double count in new[] { Double.NaN, Double.PositiveInfinity, 0, 10001 })
+            {
+                try { ModelBuilder.PatternDirection(new[] {1.0,0,0}, count, 1, false, true); Check(false, "invalid count refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("pattern_count"), "count refusal named"); }
+            }
             Check(W(ModelBuilder.PatternSkips(new[] {false, true, false}, 3, 1)) == "[2]", "seed-inclusive skips");
             Check(W(ModelBuilder.PatternSkips(new[] {true, false}, 3, 1)) == "[2]", "copy-only skips");
             Check(W(ModelBuilder.PatternSkips(new[] {false, false}, 3, 2)) == "[]", "unsuppressed grid");

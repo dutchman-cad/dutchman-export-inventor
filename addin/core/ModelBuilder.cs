@@ -703,10 +703,28 @@ namespace Dutchman.Export
             return skip;
         }
 
+        // Optimized copies repeat the seed geometry; adjusted instances recompute
+        // termination against surrounding faces and cannot use rigid transforms.
+        public static void RectangularPatternOptions(string compute, bool midplane)
+        {
+            if (compute != "kOptimizedCompute" && compute != "kIdenticalCompute")
+                throw new InvalidOperationException("RectangularPatternFeature: pattern_compute_type: " + compute);
+            if (midplane)
+                throw new InvalidOperationException("RectangularPatternFeature: MidPlanePattern: centered instance placement is not mapped");
+        }
+
+        public static bool RectangularPatternExtent(string mode)
+        {
+            if (mode == "kDefault") return false;
+            if (mode == "kFitted") return true;
+            throw new InvalidOperationException("RectangularPatternFeature: pattern_spacing_type: " + mode +
+                ": path-length and unknown placement are not mapped");
+        }
+
         public static JObj PatternDirection(double[] vector, double count, double distanceCm,
             bool extent, bool natural)
         {
-            if (count < 1 || count != Math.Truncate(count) || count > 10000)
+            if (double.IsNaN(count) || double.IsInfinity(count) || count < 1 || count != Math.Truncate(count) || count > 10000)
                 throw new InvalidOperationException("pattern_count: expected an integer from 1 to 10000");
             if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
                 throw new InvalidOperationException("pattern_distance: expected a positive distance");
