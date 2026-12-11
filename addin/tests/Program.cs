@@ -231,8 +231,51 @@ namespace Dutchman.Export.Tests
             public bool FlatStartType { get { return false; } }
         }
         public sealed class CoilAlternate { public bool FlatStart { get { return true; } } }
+        public sealed class CoilTaper { public double Taper { get { return 0.125; } } }
+        public sealed class CoilOldTaper { public double TaperAngle { get { return 0; } } }
+        public sealed class CompatibilityDefinition
+        {
+            public object Definition { get; set; }
+        }
+        public sealed class SplitAlternate
+        {
+            public object SplitToolEntity { get { return "plane"; } }
+            public object InputBody { get { return "solid"; } }
+            public bool IsSplitBody { get { return false; } }
+        }
+        public sealed class SplitMode { public object SplitType { get; set; } }
+        private static void SplitNameTests()
+        {
+            object feature = new CompatibilityDefinition { Definition = new SplitAlternate() };
+            Check((string)SplitCompatibility.Tool(feature) == "plane", "split definition tool alias");
+            Check((string)SplitCompatibility.Body(feature) == "solid", "split definition input alias");
+            Check(!SplitCompatibility.IsBodySplit(feature), "split false is preserved");
+            Check(SplitCompatibility.IsBodySplit(new SplitMode { SplitType = "kSplitBodyType" }), "split symbolic mode");
+            foreach (object mode in new object[] { 1, "kTrimSolidType" })
+            {
+                try { SplitCompatibility.IsBodySplit(new SplitMode { SplitType = mode }); Check(false, "unknown/trim split refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("no verified exact mapping"), "split mode refusal named"); }
+            }
+            try { SplitCompatibility.Tool(new object()); Check(false, "split missing tool refused"); }
+            catch (InvalidOperationException ex)
+            {
+                foreach (string path in new[] { "SplitTool", "Definition.SplitTool", "SplitToolEntity",
+                    "Definition.SplitToolEntity", "SplittingTool", "Definition.SplittingTool" })
+                    Check(ex.Message.Contains(path), "split attempted name " + path);
+            }
+        }
         private static void CoilNativeTests()
         {
+            Check((double)CoilCompatibility.Taper(new CoilTaper()) == 0.125, "coil Taper parameter spelling");
+            Check((double)CoilCompatibility.Taper(new CompatibilityDefinition { Definition = new CoilOldTaper() }) == 0,
+                "coil definition TaperAngle fallback");
+            try { CoilCompatibility.Taper(new object()); Check(false, "coil missing taper refused"); }
+            catch (InvalidOperationException ex)
+            {
+                foreach (string path in new[] { "Taper", "Definition.Taper", "TaperAngle", "Definition.TaperAngle",
+                    "Extent.Taper", "Definition.Extent.Taper", "Extent.TaperAngle", "Definition.Extent.TaperAngle" })
+                    Check(ex.Message.Contains(path), "coil taper attempted name " + path);
+            }
             Check((int)CoilCompatibility.Read(new Coil2016(), "ExtentType") == 20744, "coil feature-level 2016 input");
             Check((bool)CoilCompatibility.Read(new CoilAlternate(), "FlatStartType", "FlatStart"), "coil end fallback");
             try { CoilCompatibility.Read(new object(), "FlatStartType", "FlatStart"); Check(false, "coil missing end refused"); }
@@ -422,6 +465,7 @@ namespace Dutchman.Export.Tests
         {
             WorkGeometryTests();
             CoilNativeTests();
+            SplitNameTests();
             FilletVariantTests();
             SharedKindTests();
             AssemblyPlacementTests();
