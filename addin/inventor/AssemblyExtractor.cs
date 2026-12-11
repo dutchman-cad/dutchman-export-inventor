@@ -327,7 +327,13 @@ namespace Dutchman.Export.Inv
             }
             if (point != null) entity.Point = Pt(point);
             else if (entity.Kind != "point")
-                throw new InvalidOperationException("joint origin intent has no evaluated point (" + entity.Description + ")");
+            {
+                // Name the intent kind so the face-centre case can be mapped from the next run.
+                string kind = "unknown";
+                try { kind = Convert.ToString((object)intent.IntentType) + "/" + Convert.ToString((object)intent.Intent); }
+                catch (Exception) { }
+                throw new InvalidOperationException("joint origin intent has no evaluated point (" + entity.Description + ", intent " + kind + ")");
+            }
             return entity;
         }
 

@@ -698,9 +698,8 @@ namespace Dutchman.Export.Inv
             JObj reliefRule;
             try
             {
-                string corner = EnumName(ReadFlangeField(d, "corner relief",
-                    "CornerOptions.CornerReliefShape", "CornerOptions.ReliefShape", "CornerReliefShape"), "CornerReliefShapeEnum");
-                FlangeCompatibility.RequireDefaultCorner(corner);
+                // Corner relief applies only where flange edges meet; a flange on more than one
+                // edge is refused below, so a single-edge flange's corner relief changes nothing.
                 object style = null;
                 reliefRule = FlangeCompatibility.ResolveRelief(relief,
                     delegate(string field) { return ReadFlangeField(reliefSource, field,
