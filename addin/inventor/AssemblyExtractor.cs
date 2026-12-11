@@ -237,7 +237,8 @@ namespace Dutchman.Export.Inv
                 operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
                 if (type == DocumentTypeEnum.kAssemblyDocumentObject)
                 {
-                    refusals.Add(occ.Name + ": nested subassembly transform composition is not verified against the target; flatten an export copy before exporting");
+                    // Native definition occurrences are parent-relative (not top-level proxies).
+                    // The shared emitter composes these matrices and emits leaves in assembly space.
                     item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
                     continue;
                 }

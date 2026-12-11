@@ -12,10 +12,14 @@ All notable changes to this project are listed here.
 
 ### Assemblies
 
+- Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
+
 - Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.
 - Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
 
 ### Docs
+
+- Describe nested placement composition and private replay requirements in docs/inventor-nested.md.
 
 - Describe Inventor 2016 relief access and remaining runtime verification in docs/inventor-relief.md.
 - Document Inventor joint mappings and validation requirements in docs/inventor-joints.md.

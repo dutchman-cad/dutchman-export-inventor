@@ -1166,6 +1166,77 @@ fn qualify_commands(commands: &[Value], id: u64) -> Vec<Value> {
         .collect()
 }
 
+// Native occurrence matrices are parent-relative, row-major affine 3x4 in mm.
+// Compose before emitting: target moves then have only the root as their parent.
+fn compose_placement(parent: &[f64; 12], child: &[f64; 12]) -> [f64; 12] {
+    let mut out = [0.0; 12];
+    for r in 0..3 {
+        for c in 0..4 {
+            out[r * 4 + c] = (0..3).map(|k| parent[r * 4 + k] * child[k * 4 + c]).sum();
+            if c == 3 {
+                out[r * 4 + c] += parent[r * 4 + 3];
+            }
+        }
+    }
+    out
+}
+
+fn flatten_placements(
+    items: &[Value],
+    parent: &[f64; 12],
+    path: &str,
+    depth: usize,
+) -> Result<Vec<Value>, String> {
+    if depth > 60 {
+        return Err("assembly nesting exceeds 60".into());
+    }
+    let mut leaves = Vec::new();
+    for item in items {
+        if item["suppressed"].as_bool() == Some(true) {
+            continue;
+        }
+        let name = need_str(item, "name", "occurrence")?;
+        let name = if path.is_empty() {
+            name.to_string()
+        } else {
+            format!("{path}/{name}")
+        };
+        if item["visible"].as_bool() != Some(true) {
+            return Err(format!(
+                "{name}: hidden occurrence cannot preserve assembly mass"
+            ));
+        }
+        let values = item["matrix_mm"]
+            .as_array()
+            .ok_or_else(|| format!("{name}: missing matrix_mm"))?;
+        if values.len() != 12 {
+            return Err(format!("{name}: expected finite row-major 3x4 matrix"));
+        }
+        let mut local = [0.0; 12];
+        for (i, value) in values.iter().enumerate() {
+            local[i] = value
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("{name}: non-finite matrix"))?;
+        }
+        let world = compose_placement(parent, &local);
+        if item["document"].as_str().is_some() {
+            let mut leaf = item.clone();
+            leaf["name"] = json!(name);
+            leaf["matrix_mm"] = json!(world);
+            leaves.push(leaf);
+        } else {
+            leaves.extend(flatten_placements(
+                arr_of(item, "children"),
+                &world,
+                &name,
+                depth + 1,
+            )?);
+        }
+    }
+    Ok(leaves)
+}
+
 fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     if !refusals.is_empty() {
@@ -1300,7 +1371,9 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         next: 0,
         occurrences: HashMap::new(),
     };
-    builder.walk(arr_of(assembly, "occurrences"), "root", 0)?;
+    let identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+    let leaves = flatten_placements(arr_of(assembly, "occurrences"), &identity, "", 0)?;
+    builder.walk(&leaves, "root", 0)?;
     builder
         .commands
         .push(cmd("component.activate", json!({"component":"root"})));
@@ -2038,6 +2111,35 @@ mod profile_compatibility_tests {
         assert_eq!(
             profiles_param(&json!({"profiles":[region.clone()]})),
             Some(json!([region]))
+        );
+    }
+}
+
+#[cfg(test)]
+mod nested_placement_tests {
+    use super::*;
+    #[test]
+    fn nested_rotations_and_translations() {
+        // Rz(90), translation (10,20,30); Rx(90), translation (2,3,4).
+        let a = [0., -1., 0., 10., 1., 0., 0., 20., 0., 0., 1., 30.];
+        let b = [1., 0., 0., 2., 0., 0., -1., 3., 0., 1., 0., 4.];
+        let ab = compose_placement(&a, &b);
+        assert_eq!(ab, [0., 0., 1., 7., 1., 0., 0., 22., 0., 1., 0., 34.]);
+        let c = [0., 0., 1., 5., 0., 1., 0., 6., -1., 0., 0., 7.];
+        assert_eq!(
+            compose_placement(&ab, &c),
+            [-1., 0., 0., 14., 0., 0., 1., 27., 0., 1., 0., 40.]
+        );
+        let tree = json!([{"name":"outer", "visible":true, "matrix_mm":a,"children":[
+            {"name":"middle", "visible":true,"matrix_mm":b,"children":[
+                {"name":"leaf", "visible":true,"grounded":false,"matrix_mm":c,"document":"part"}]}]}]);
+        let identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+        let leaves = flatten_placements(tree.as_array().unwrap(), &identity, "", 0).unwrap();
+        assert_eq!(leaves.len(), 1);
+        assert_eq!(leaves[0]["name"], "outer/middle/leaf");
+        assert_eq!(
+            leaves[0]["matrix_mm"],
+            json!([-1., 0., 0., 14., 0., 0., 1., 27., 0., 1., 0., 40.])
         );
     }
 }
