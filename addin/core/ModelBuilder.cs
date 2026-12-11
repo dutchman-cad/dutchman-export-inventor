@@ -405,10 +405,16 @@ namespace Dutchman.Export
             }
         }
 
-        // All selected regions belong to one source feature. Keep them together in
-        // one solid.extrude; body/lump partitioning is the engine's responsibility.
+        // All selected regions belong to one source feature and stay together in
+        // one solid.extrude. A new-body extrude of several regions is the exception:
+        // Inventor keeps one multi-lump solid body (X01a/X01b: one 2000 mm3 body),
+        // while SolidCraft makes one body per region (two 1000 mm3 bodies). The
+        // totals agree and the bodies do not, so it is refused by name.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
+            if (operation == "new" && regions != null && regions.Count > 1)
+                throw new InvalidOperationException("MultiRegionNewBody: a new-body extrude of " + regions.Count +
+                    " profile regions is one multi-lump body in Inventor but one body per region in SolidCraft; skipped");
             return operation;
         }
 

@@ -427,6 +427,15 @@ namespace Dutchman.Export.Tests
             string missing = Refusal(delegate { string u; SolidFeatureCompatibility.FirstInput(feature, "Split tool", new[] { "ToolA", "ToolB" }, out u); });
             Check(missing != null && missing.Contains("ToolA") && missing.Contains("ToolB"), "every name tried is listed: " + missing);
             Check(SolidFeatureCompatibility.SplitMode("kTrimSolidSplit", null) == "trim", "trim mode");
+            // kTrimSolid and kSplitPart are both 32769: the number decides, and it is a trim.
+            Check(SolidFeatureCompatibility.SplitMode(32769, delegate(object v) { return "kSplitPart"; }) == "trim", "E03b/E03c shared 32769 is a trim, not a split part");
+            Check(SolidFeatureCompatibility.SplitMode(32770, null) == "face", "split faces number");
+            Check(SolidFeatureCompatibility.SplitMode(32771, delegate(object v) { return "kSplitPart"; }) == "body", "split body number");
+            Check(SolidFeatureCompatibility.SplitMode(7, null).StartsWith("other"), "unknown split number is not a body split");
+            SolidFeatureCompatibility.CheckSplitBodies(1, 2);
+            foreach (int[] counts in new[] { new[] { 1, 1 }, new[] { 2, 3 }, new[] { 1, 3 }, new[] { 0, 1 } })
+                Check(Refusal(delegate { SolidFeatureCompatibility.CheckSplitBodies(counts[0], counts[1]); }).Contains("Split"),
+                    "split body count " + counts[0] + "->" + counts[1] + " refused");
             Check(SolidFeatureCompatibility.SplitMode("kSplitFacesSplit", null) == "face", "face mode");
             double[] o = { 20, 0, 0 }; double[] n = { 1, 0, 0 };
             string split = W(SolidFeatureCompatibility.SplitBody("t4", "Split1", false, "body", "Body1", o, n));
@@ -650,6 +659,14 @@ namespace Dutchman.Export.Tests
             Near(negative[2], 3, "coil negative axis base");
             Near(negative[5], -1, "coil negative axis direction");
             Near(negative[6], 2, "coil arbitrary phase radius");
+            // P23a/X10a: R=10 mm, pitch 5 mm, 4 turns, section radius 1 mm.
+            Near(Math.PI * 1 * 2 * Math.PI * 10 * 4, 789.5683520871486, "coil axial-section volume is the source 789.57");
+            Check(CoilCompatibility.SectionVolumeRatio(1.0, 0.5) > 1.003, "coil normal-section volume is longer by 0.32 percent");
+            string volumeRefusal = Refusal(delegate { CoilCompatibility.CheckSectionVolume(1.0, 0.5); });
+            Check(volumeRefusal != null && volumeRefusal.Contains("CoilSectionVolume") && volumeRefusal.Contains("0.3"),
+                "P23a coil refused by name with the volume gap");
+            Check(Refusal(delegate { CoilCompatibility.CheckSectionVolume(1.0, 0.0); }) == null, "zero pitch has no gap");
+            Check(Refusal(delegate { CoilCompatibility.CheckSectionVolume(1.0, Double.NaN); }) != null, "non-finite pitch refused");
             string placed = W(CoilCompatibility.Placed(CoilCompatibility.Native("c", "Coil", false,
                 tilted[6], 0.2, new[] { tilted[0], tilted[1], tilted[2] },
                 0.7, 3.5, true, true, 0, false, false, "cut"), tilted, "Section"));
@@ -1246,7 +1263,10 @@ namespace Dutchman.Export.Tests
         {
             Region a = Rectangle(0,0,1,1,"a");
             Region b = Rectangle(3,0,1,1,"b");
-            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}) == "new", "disjoint rectangles stay in one extrude");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a}) == "new", "one region new body passes");
+            Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}); }).Contains("MultiRegionNewBody"),
+                "X01 new-body extrude of two regions refused by name");
+            Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,b}) == "join", "disjoint join regions stay in one extrude");
             Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
             string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
             Check(multi.Contains("a0") && multi.Contains("b0"), "both disconnected loop selections serialized");
