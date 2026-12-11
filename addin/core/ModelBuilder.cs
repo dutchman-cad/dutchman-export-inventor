@@ -761,6 +761,18 @@ namespace Dutchman.Export
             return o;
         }
 
+        // Feature mirror replays each selected feature across the plane with its own operation, so
+        // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
+        // and optimized compute can re-terminate on faces the replay cannot see.
+        public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
+        {
+            if (compute != "kIdenticalCompute")
+                throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
+            foreach (string type in parentTypes)
+                if (type != "ExtrudeFeature" && type != "RevolveFeature")
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path (only extrude and revolve)");
+        }
+
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)
         {
             double[] n = Geo.Normalize(normal);
