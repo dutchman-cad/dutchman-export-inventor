@@ -341,7 +341,11 @@ namespace Dutchman.Export
                     bool selected = false;
                     foreach (Region region in regions)
                     {
-                        bool inside = false;
+                        foreach (double[] e in r.Loops.SelectMany(l => l.Boundary))
+                if (Math.Abs(Cross(x-e[0],y-e[1],e[2]-e[0],e[3]-e[1])) < 1e-12 &&
+                    x >= Math.Min(e[0],e[2])-1e-9 && x <= Math.Max(e[0],e[2])+1e-9 &&
+                    y >= Math.Min(e[1],e[3])-1e-9 && y <= Math.Max(e[1],e[3])+1e-9) return false;
+            bool inside = false;
                         foreach (Loop loop in region.Loops) foreach (string id in loop.Curves)
                         {
                             double[] a = boundary[id];
@@ -414,8 +418,7 @@ namespace Dutchman.Export
         // one solid.extrude. A new-body extrude is refused only when its regions
         // form disconnected groups: Inventor then keeps one multi-lump body
         // (X01a/X01b: one 2000 mm3 body from two separate squares) while SolidCraft
-        // makes one body per group. Regions that touch (shared curve, overlapping
-        // parent range or shared endpoint) form a single lump in both applications.
+        // makes one body per group. Regions that share an edge or filled area form a single lump in both applications.
         // Regions selected by interior point carry no loops and cannot be judged here.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
@@ -438,10 +441,37 @@ namespace Dutchman.Export
             return operation;
         }
 
-        private static bool SamePoint(double[] a, double[] b)
+        // Filled-area containment uses all loops, so an island inside an unselected
+        // hole is still disconnected. Boundary is also available for circles.
+        public static JObj FlangeRelief(string shape, double widthCm, double depthCm)
         {
-            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
+            string mapped = shape == "kStraightBendReliefShape" || shape == "kRectangularReliefShape" ? "rectangular" :
+                shape == "kRoundBendReliefShape" || shape == "kRoundReliefShape" ? "obround" :
+                shape == "kTearReliefShape" || shape == "kTearBendReliefShape" ? "tear" : null;
+            if (mapped == null) throw new InvalidOperationException("flange relief shape " + shape);
+            if (mapped != "tear" && (!(widthCm > 0) || !(depthCm > 0) ||
+                Double.IsInfinity(widthCm) || Double.IsInfinity(depthCm) ||
+                (mapped == "obround" && depthCm < widthCm/2)))
+                throw new InvalidOperationException("flange relief dimensions cannot be expressed exactly");
+            JObj result = new JObj().Add("bend_relief_shape", mapped);
+            if (mapped != "tear") result.Add("relief_width", Units.CmToMm(widthCm)).Add("relief_depth", Units.CmToMm(depthCm));
+            return result;
         }
+
+        private static bool Inside(Region r, double x, double y)
+        {
+            foreach (double[] e in r.Loops.SelectMany(l => l.Boundary))
+                if (Math.Abs(Cross(x-e[0],y-e[1],e[2]-e[0],e[3]-e[1])) < 1e-12 &&
+                    x >= Math.Min(e[0],e[2])-1e-9 && x <= Math.Max(e[0],e[2])+1e-9 &&
+                    y >= Math.Min(e[1],e[3])-1e-9 && y <= Math.Max(e[1],e[3])+1e-9) return false;
+            bool inside = false;
+            foreach (Loop loop in r.Loops) foreach (double[] e in loop.Boundary)
+                if ((e[1] > y) != (e[3] > y) &&
+                    x < e[0] + (y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+            return inside;
+        }
+
+        private static double Cross(double x, double y, double u, double v) { return x*v-y*u; }
 
         private static bool RegionsTouch(Region a, Region b)
         {
@@ -449,14 +479,29 @@ namespace Dutchman.Export
             {
                 if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
                 foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
-                {
                     if (p.Parent != null && p.Parent == q.Parent &&
-                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
-                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
-                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
+                        Math.Max(p.Min, q.Min) < Math.Min(p.Max, q.Max) - 1e-9) return true;
+                foreach (double[] p in x.Boundary) foreach (double[] q in y.Boundary)
+                {
+                    double dx=p[2]-p[0], dy=p[3]-p[1], ex=q[2]-q[0], ey=q[3]-q[1];
+                    double det=Cross(dx,dy,ex,ey), ux=q[0]-p[0], uy=q[1]-p[1];
+                    if (Math.Abs(det) > 1e-12)
+                    {
+                        double t=Cross(ux,uy,ex,ey)/det, u=Cross(ux,uy,dx,dy)/det;
+                        if (t>1e-9 && t<1-1e-9 && u>1e-9 && u<1-1e-9) return true;
+                    }
+                    else if (Math.Abs(Cross(ux,uy,dx,dy)) < 1e-12)
+                    {
+                        double length=dx*dx+dy*dy;
+                        if (length > 1e-18 && Math.Max(0,(ux*dx+uy*dy)/length) <
+                            Math.Min(1,((q[2]-p[0])*dx+(q[3]-p[1])*dy)/length)-1e-9) return true;
+                        if (length > 1e-18 && Math.Max(0,((q[2]-p[0])*dx+(q[3]-p[1])*dy)/length) <
+                            Math.Min(1,(ux*dx+uy*dy)/length)-1e-9) return true;
+                    }
                 }
             }
-            return false;
+            return a.Loops.SelectMany(l => l.Boundary).Any(e => Inside(b,e[0],e[1])) ||
+                b.Loops.SelectMany(l => l.Boundary).Any(e => Inside(a,e[0],e[1]));
         }
 
         public static JObj ToFaceExtent(double[] pointMm, bool extend, string direction)
