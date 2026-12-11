@@ -46,11 +46,10 @@ try {
   $ids = @(Get-Content $IdFile | Where-Object { $_ })
   foreach ($name in $ids) {
     if ($name -notmatch '^[A-Za-z0-9_-]+\.(ipt|iam)$') { throw 'invalid recipe' }
-    if ($name -match '\.iam$') {
-      Set-Content "$out\$([IO.Path]::GetFileNameWithoutExtension($name)).log" 'assembly: not run by the parts-only exporter'
-    }
   }
-  $parts = @($ids | Where-Object { $_ -match '\.ipt$' })
+  # Parts and assemblies both go through the batch exporter; an assembly's
+  # referenced parts must sit beside it in $out.
+  $parts = @($ids | Where-Object { $_ -match '\.(ipt|iam)$' })
   $batches = Split-IntoBatches $parts 10
   foreach ($batch in $batches) {
     $gate = Wait-FreeMemory 1200 10 60 $null $null { param($free,$waited) Progress "memory free-mb=$free waited=$waited" }
@@ -67,7 +66,8 @@ try {
       Progress "recipe=[$id] running"
       $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList "`"$out\$name`" `"$out\$id`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
       $null = $p.Handle # PowerShell 4: without the cached handle ExitCode stays empty
-      $deadline = (Get-Date).AddSeconds(300)
+      $limit = 300; if ($name -match '\.iam$') { $limit = 600 }
+      $deadline = (Get-Date).AddSeconds($limit)
       while (-not $p.WaitForExit(1000) -and (Get-Date) -lt $deadline) { Progress "recipe=[$id] running" }
       $code = 124
       if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } else { $p.WaitForExit(); $p.Refresh(); $code = $p.ExitCode }

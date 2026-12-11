@@ -37,39 +37,36 @@ def validate(folder, exporter, cli, run):
         ident = Path(name).stem
         warning = ''
         result, reason = 'error', ''
-        if name.lower().endswith('.iam'):
-            reason = 'assembly: not run by the parts-only exporter'
-        else:
+        try:
+            status = json.loads((folder / (ident + '.status.json')).read_text())
+            if status['exit_code'] != 0:
+                raise ValueError('export failed: ' + str(status['exit_code']))
+            model = folder / (ident + '.model.json')
+            script = folder / (ident + '.solidcraft.json')
+            # The model was read on the box; the script is emitted here by the same exporter commit.
+            e = subprocess.run([str(exporter), 'emit', str(model), '-o', str(script)],
+                               capture_output=True, text=True, timeout=300)
+            warning = next((s[len('warning:'):].strip() for s in e.stderr.splitlines()
+                            if s.startswith('warning:')), '')
+            if e.returncode:
+                raise ValueError('emit failed: ' + e.stderr.strip()[:500])
+            # The exporter's own check: builds the script in SolidCraft and compares every body with the model.
+            p = subprocess.run([str(exporter), 'validate', str(model),
+                                str(script), '--solidcraft-cli', str(cli)],
+                               capture_output=True, text=True, timeout=900)
             try:
-                status = json.loads((folder / (ident + '.status.json')).read_text())
-                if status['exit_code'] != 0:
-                    raise ValueError('export failed: ' + str(status['exit_code']))
-                model = folder / (ident + '.model.json')
-                script = folder / (ident + '.solidcraft.json')
-                # The model was read on the box; the script is emitted here by the same exporter commit.
-                e = subprocess.run([str(exporter), 'emit', str(model), '-o', str(script)],
-                                   capture_output=True, text=True, timeout=300)
-                warning = next((s[len('warning:'):].strip() for s in e.stderr.splitlines()
-                                if s.startswith('warning:')), '')
-                if e.returncode:
-                    raise ValueError('emit failed: ' + e.stderr.strip()[:500])
-                # The exporter's own check: builds the script in SolidCraft and compares every body with the model.
-                p = subprocess.run([str(exporter), 'validate', str(model),
-                                    str(script), '--solidcraft-cli', str(cli)],
-                                   capture_output=True, text=True, timeout=900)
-                try:
-                    report = json.loads(p.stdout)
-                except ValueError:
-                    raise ValueError('replay error: ' + (p.stderr.strip() or p.stdout.strip())[:500])
-                result = 'match' if report.get('ok') is True else 'mismatch'
-                reason = '' if result == 'match' else 'mass properties differ'
-                if result == 'mismatch' and not (report.get('problems') or [''])[0].startswith('solidcraft-cli eval failed'):
-                    # Second look, per body sorted by volume (or totals against an older whole-part entry).
-                    evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
-                    if bodies_match(json.loads(model.read_text()), evaluated):
-                        result, reason = 'match', 'bodies match per body by volume (validate: ' + '; '.join(report.get('problems', []))[:200] + ')'
-            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-                reason = str(exc)
+                report = json.loads(p.stdout)
+            except ValueError:
+                raise ValueError('replay error: ' + (p.stderr.strip() or p.stdout.strip())[:500])
+            result = 'match' if report.get('ok') is True else 'mismatch'
+            reason = '' if result == 'match' else 'mass properties differ'
+            if result == 'mismatch' and not (report.get('problems') or [''])[0].startswith('solidcraft-cli eval failed'):
+                # Second look, per body sorted by volume (or totals against an older whole-part entry).
+                evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
+                if bodies_match(json.loads(model.read_text()), evaluated):
+                    result, reason = 'match', 'bodies match per body by volume (validate: ' + '; '.join(report.get('problems', []))[:200] + ')'
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+            reason = str(exc)
         silent = result == 'mismatch' and not warning
         reason += ('; ' if reason else '') + 'export_warning=' + json.dumps(warning) + '; silent=' + str(silent).lower()
         rows.append(dict(id=ident, result=result, first_failing_feature='', reason=reason))
