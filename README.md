@@ -75,6 +75,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
 - **Parameters**: user and model parameters with expression, value, and unit.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
+- **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
 Anything else (chamfer, shell, patterns, mirror, sweep, loft, and the variants above that are not listed)
