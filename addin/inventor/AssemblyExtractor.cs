@@ -18,12 +18,12 @@ namespace Dutchman.Export.Inv
         {
             try
             {
-                operation = "AssemblyDocument.ComponentDefinition";
+                operation = "AssemblyDocument.ComponentDefinition"; Progress.Report(operation);
                 var definition = doc.ComponentDefinition;
                 var occurrences = Walk(definition, 0);
-                operation = "AssemblyComponentDefinition.MassProperties";
+                operation = "AssemblyComponentDefinition.MassProperties"; Progress.Report(operation);
                 var mass = definition.MassProperties;
-                operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName";
+                operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
                 var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
                 return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
                     .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
@@ -105,9 +105,9 @@ namespace Dutchman.Export.Inv
         private List<ComponentOccurrence> ExpandedOccurrences(AssemblyComponentDefinition def)
         {
             var all = new List<ComponentOccurrence>();
-            operation = "AssemblyComponentDefinition.Occurrences enumeration";
+            operation = "AssemblyComponentDefinition.Occurrences enumeration"; Progress.Report(operation);
             foreach (ComponentOccurrence occ in def.Occurrences) all.Add(occ);
-            operation = "AssemblyComponentDefinition.OccurrencePatterns enumeration";
+            operation = "AssemblyComponentDefinition.OccurrencePatterns enumeration"; Progress.Report(operation);
             foreach (dynamic pattern in def.OccurrencePatterns)
             {
                 string name = (string)pattern.Name;
@@ -158,10 +158,10 @@ namespace Dutchman.Export.Inv
             }
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
             var records = new List<ConstraintRecord>();
-            operation = "AssemblyComponentDefinition.Constraints enumeration";
+            operation = "AssemblyComponentDefinition.Constraints enumeration"; Progress.Report(operation);
             foreach (AssemblyConstraint constraint in def.Constraints)
             {
-                operation = "AssemblyConstraint.Suppressed/ReadConstraint";
+                operation = "AssemblyConstraint.Suppressed/ReadConstraint"; Progress.Report(operation);
                 if (constraint.Suppressed) continue;
                 if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
                 records.Add(ReadConstraint(constraint));
@@ -172,7 +172,7 @@ namespace Dutchman.Export.Inv
             // Probe joints dynamically without requiring the interop member.
             try
             {
-                operation = "AssemblyComponentDefinition.Joints enumeration";
+                operation = "AssemblyComponentDefinition.Joints enumeration"; Progress.Report(operation);
                 dynamic d = def;
                 foreach (dynamic joint in d.Joints)
                     if (!joint.Suppressed) refusals.Add((string)joint.Name + ": assembly joint has no verified frame mapping");
@@ -181,35 +181,35 @@ namespace Dutchman.Export.Inv
             var result = new JArr();
             foreach (ComponentOccurrence occ in ExpandedOccurrences(def))
             {
-                operation = "ComponentOccurrence.Name/Suppressed";
+                operation = "ComponentOccurrence.Name/Suppressed"; Progress.Report(operation);
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
                 result.Add(item);
                 if (occ.Suppressed) continue; // suppressed references can be unresolved
                 try
                 {
-                    operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)";
+                    operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)"; Progress.Report(operation);
                     item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
                 // Inventor 2016 throws E_FAIL reading these on some occurrences; both only add a
                 // refusal when set, so an unreadable value is treated as not set.
-                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType";
+                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType"; Progress.Report(operation);
                 try
                 {
                     if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
                         refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
-                operation = "ComponentOccurrence " + occ.Name + ": Flexible";
+                operation = "ComponentOccurrence " + occ.Name + ": Flexible"; Progress.Report(operation);
                 try
                 {
                     if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
-                operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType";
+                operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType"; Progress.Report(operation);
                 var type = occ.DefinitionDocumentType;
-                operation = "ComponentOccurrence " + occ.Name + ": Definition";
+                operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
                 if (type == DocumentTypeEnum.kAssemblyDocumentObject)
                 {
                     item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
@@ -217,16 +217,16 @@ namespace Dutchman.Export.Inv
                 }
                 if (type != DocumentTypeEnum.kPartDocumentObject)
                     throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
-                operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)";
+                operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)"; Progress.Report(operation);
                 var part = (PartDocument)occ.Definition.Document;
-                operation = "PartDocument.FullDocumentName";
+                operation = "PartDocument.FullDocumentName"; Progress.Report(operation);
                 string identity = part.FullDocumentName;
                 string key;
                 if (!keys.TryGetValue(identity, out key))
                 {
                     key = "part" + keys.Count;
                     keys.Add(identity, key);
-                    operation = "ComponentOccurrence " + occ.Name + ": Extractor.Extract(PartDocument)";
+                    operation = "ComponentOccurrence " + occ.Name + ": Extractor.Extract(PartDocument)"; Progress.Report(operation);
                     documents.Add(key, new Extractor(app, snapshotFolder).Extract(part));
                 }
                 item.Add("document", key);
