@@ -114,7 +114,7 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     if (ElementSuppressed(pattern)) continue;
-                    string type = pattern.Type.ToString();
+                    string type = PatternKind((object)pattern);
                     if (!OccurrencePatternCompatibility.Supported(type))
                         throw new InvalidOperationException(name + ": unsupported occurrence pattern " + type);
                     var elements = OccurrencePatternCompatibility.Collection(name, alias => {
@@ -232,6 +232,16 @@ namespace Dutchman.Export.Inv
                 item.Add("document", key);
             }
             return result;
+        }
+
+        // Late-bound Type comes back as the raw ObjectTypeEnum number in Inventor 2016, so the
+        // kind is read from the pattern's interop class instead.
+        static string PatternKind(object pattern)
+        {
+            if (pattern is RectangularOccurrencePattern) return "kRectangularOccurrencePatternObject";
+            if (pattern is CircularOccurrencePattern) return "kCircularOccurrencePatternObject";
+            if (pattern is FeatureBasedOccurrencePattern) return "kFeatureBasedOccurrencePatternObject";
+            return "an occurrence pattern of a kind not supported yet";
         }
 
         // Inventor 2016's occurrence patterns and their elements have no Suppressed property
