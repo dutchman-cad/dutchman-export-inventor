@@ -330,13 +330,71 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { Check(true, "degenerate frame refused"); }
         }
 
+        private static ConstraintEntity CE(string kind, string occ, double[] p, double[] d)
+        {
+            return new ConstraintEntity { Kind = kind, Occurrence = occ, Point = p, Dir = d, Description = kind };
+        }
+
+        private static ConstraintRecord CR(string name, string type, ConstraintEntity a, ConstraintEntity b)
+        {
+            return new ConstraintRecord { Name = name, Type = type, A = a, B = b };
+        }
+
+        private static void ConstraintMapperTests()
+        {
+            double[] o = { 0, 0, 0 }, z = { 0, 0, 1 }, x = { 1, 0, 0 };
+            // Mate plane/plane -> planar, as-built.
+            var joints = new JArr(); var refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("M1", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", new double[] { 0, 0, 5 }, z)) }, joints, refusals);
+            string j = W(joints);
+            Check(refusals.Count == 0 && j.Contains("\"type\":\"planar\"") && j.Contains("\"as_built\":true") && j.Contains("\"occurrence\":\"B:1\""), "mate planes: " + j + string.Join(";", refusals.ToArray()));
+            // Flush with tilted plane refused by name.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("F1", "Flush", CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
+            Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("F1:"), "non-parallel flush refused by name");
+            // Insert coaxial -> revolute; offset axes refused.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("I1", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 9 }, z)) }, joints, refusals);
+            Check(W(joints).Contains("\"type\":\"revolute\""), "insert -> revolute: " + W(joints));
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("I2", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 1, 0, 0 }, z)) }, joints, refusals);
+            Check(joints.Count == 0 && refusals[0].StartsWith("I2:"), "non-coaxial insert refused");
+            // Mate axes -> cylindrical; mate points -> ball.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("C1", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", o, new double[] { 0, 0, -1 })),
+                                         CR("P1", "Mate", CE("point", "A:1", o, null), CE("point", "C:1", o, null)) }, joints, refusals);
+            j = W(joints);
+            Check(j.Contains("\"type\":\"cylindrical\"") && j.Contains("\"type\":\"ball\""), "axes and points: " + j);
+            // Cylinder + perpendicular plane mate on the same pair -> revolute.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("C2", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", o, z)),
+                                         CR("M2", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
+            Check(joints.Count == 1 && W(joints).Contains("\"type\":\"revolute\""), "cylinder + plane -> revolute: " + W(joints));
+            // Two plane mates on one pair do not combine: refused naming both.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("M3", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", o, z)),
+                                         CR("M4", "Mate", CE("plane", "A:1", o, x), CE("plane", "B:1", o, x)) }, joints, refusals);
+            Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].Contains("M3") && refusals[0].Contains("M4"), "uncombinable pair refused naming both");
+            // Angle, Tangent, others refused by name even with unread operands.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("An", "Angle", null, null), CR("Tg", "Tangent", null, null), CR("Tr", "Transitional", null, null),
+                                         CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
+            Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:")
+                && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
+            // The frame is orthonormal.
+            double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
+            Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
+        }
+
         public static int Main()
+
         {
             WorkGeometryTests();
             CoilNativeTests();
             FilletVariantTests();
             SharedKindTests();
             AssemblyPlacementTests();
+            ConstraintMapperTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
