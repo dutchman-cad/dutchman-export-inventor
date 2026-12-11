@@ -17,6 +17,37 @@ namespace Dutchman.Export.Tests
             Near(rows[7], 20, "Y cm to mm");
             Near(rows[11], 30, "Z cm to mm");
         }
+        public sealed class FlatHole { public bool FlatBottom { get { return true; } } }
+        public sealed class AngleParameter { public double Value { get { return Math.PI * 118 / 180; } } }
+        public sealed class DrilledHole
+        {
+            public bool FlatBottom { get { return false; } }
+            public object BottomTipAngle { get { return new AngleParameter(); } }
+        }
+        public sealed class LegacyHole
+        {
+            public bool FlatBottomed { get { return false; } }
+            public double DrillPointAngle { get { return Math.PI / 2; } }
+        }
+        public sealed class InvalidHole
+        {
+            public bool FlatBottom { get { return false; } }
+            public double BottomTipAngle { get { return double.NaN; } }
+        }
+        private static void HoleTests()
+        {
+            Near(HoleCompatibility.TipAngleDegrees(new FlatHole(), "counterbore"), 180, "flat bottom");
+            Near(HoleCompatibility.TipAngleDegrees(new DrilledHole(), "simple"), 118, "parameter angle radians");
+            Near(HoleCompatibility.TipAngleDegrees(new LegacyHole(), "simple"), 90, "legacy angle fallback");
+            try { HoleCompatibility.TipAngleDegrees(new object(), "simple"); Check(false, "missing flat bottom refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlatBottom") && ex.Message.Contains("FlatBottomed"), "all flat probes named"); }
+            try { HoleCompatibility.TipAngleDegrees(new InvalidHole(), "simple"); Check(false, "invalid angle refused"); }
+            catch (InvalidOperationException) { Check(true, "invalid angle refused"); }
+            try { HoleCompatibility.TipAngleDegrees(new DrilledHole(), "countersink"); Check(false, "conical countersink refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("countersink"), "conical variant named"); }
+            try { HoleCompatibility.Read(new object(), "SpotFaceDepth", "CBoreDepth"); Check(false, "missing depth refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("SpotFaceDepth") && ex.Message.Contains("CBoreDepth"), "all depth probes named"); }
+        }
         private static int _failed;
         private static int _passed;
 
@@ -405,6 +436,7 @@ namespace Dutchman.Export.Tests
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();
             CompatibilityTests();
+            HoleTests();
             FeatureInputTests();
             PatternTests();
             UnitTests();
