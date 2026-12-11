@@ -33,6 +33,25 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("ThreadedFace"), "invalid selector named"); }
         }
 
+        private static void BooleanBodyScopeTests()
+        {
+            // P20b: two 2000 mm3 blocks, but only Solid2 participates in Extrusion3.
+            // An unscoped replay cuts both to 1750 mm3 instead of preserving Solid1.
+            foreach (string operation in new[] { "join", "cut", "intersect" })
+            {
+                SolidFeatureCompatibility.CheckBooleanBodyScope(operation, 1);
+                foreach (int count in new[] { 0, 2, 3 })
+                {
+                    bool refused = false;
+                    try { SolidFeatureCompatibility.CheckBooleanBodyScope(operation, count); }
+                    catch (InvalidOperationException ex) { refused = ex.Message.Contains("BooleanBodyScope")
+                        && ex.Message.Contains(operation) && ex.Message.Contains("affected-body selection"); }
+                    Check(refused, "ambiguous boolean target refused by name");
+                }
+            }
+            SolidFeatureCompatibility.CheckBooleanBodyScope("new", 2);
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -663,6 +682,7 @@ namespace Dutchman.Export.Tests
         public static int Main()
 
         {
+            BooleanBodyScopeTests();
             ThreadChamferTests();
             WorkGeometryTests();
             CoilNativeTests();

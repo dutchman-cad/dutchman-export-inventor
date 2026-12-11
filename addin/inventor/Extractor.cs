@@ -13,6 +13,7 @@ namespace Dutchman.Export.Inv
         private readonly JArr _timeline = new JArr();
         private readonly string _snapshotFolder;
         private bool _hasBody;
+        private int _newBodyOperations;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
         private readonly HashSet<string> _partialSketches = new HashSet<string>();
@@ -492,7 +493,19 @@ namespace Dutchman.Export.Inv
             }
             if (o == null) throw new UnsupportedException("a surface operation");
             if (!_hasBody && o == "join") o = "new"; // the first feature has nothing to join to
+            if (o == "new") _newBodyOperations++;
+            CheckBooleanBodyScope(o);
             return o;
+        }
+
+        private void CheckBooleanBodyScope(string operation)
+        {
+            if (operation == "new") return;
+            int solids = 0;
+            // Do not default a failed body-count read to a single target.
+            foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+                if (body.IsSolid) solids++;
+            SolidFeatureCompatibility.CheckBooleanBodyScope(operation, Math.Max(solids, _newBodyOperations));
         }
 
         private static string Direction(PartFeatureExtentDirectionEnum d)
@@ -1783,6 +1796,7 @@ namespace Dutchman.Export.Inv
                     else throw new UnsupportedException("HoleFeature.HoleType " + f.HoleType);
                     break;
             }
+            CheckBooleanBodyScope("cut");
             if (f.Tapped) throw new UnsupportedException("a tapped hole requires thread geometry that is not translated");
 
             List<double[]> positions = new List<double[]>();
