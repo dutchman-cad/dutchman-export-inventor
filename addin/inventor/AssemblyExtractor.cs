@@ -102,7 +102,9 @@ namespace Dutchman.Export.Inv
                 if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
                 records.Add(ReadConstraint(constraint));
             }
-            ConstraintMapper.Map(records, joints, refusals);
+            var mapRefusals = new System.Collections.Generic.List<string>();
+            ConstraintMapper.Map(records, joints, mapRefusals);
+            foreach (string r in mapRefusals) refusals.Add(r);
             // Joints were added after Inventor 2016; probe without requiring newer interop.
             try
             {
