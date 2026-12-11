@@ -4,6 +4,8 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+- A new-body extrude of several profile regions is refused (`MultiRegionNewBody`) only when
+  the regions form disconnected groups; touching or nested regions form one lump and export.
 - Shell (inside, outside, both sides, any removed faces including none), Thicken/Offset on
   solid faces (join + positive, cut + negative) and Split part by a work plane now export;
   unequal face thicknesses, symmetric/new-body/surface thicken, split trim, and split face
