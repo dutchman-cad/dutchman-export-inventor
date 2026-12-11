@@ -33,6 +33,8 @@ All notable changes to this project are listed here.
 
 ### Assemblies
 
+- Include the Inventor angle solution type in named refusals when no exact angle mate mapping exists. See docs/assembly-angle-constraints.md.
+
 - Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
 
 - Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.

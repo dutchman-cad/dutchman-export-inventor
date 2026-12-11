@@ -951,6 +951,20 @@ namespace Dutchman.Export.Tests
                     Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
                         "angle refusal identifies missing orientation semantics");
             }
+            foreach (string solution in new[] { "kDirectedSolution", "kUndirectedSolution", "kReferenceVectorSolution", "future-solution", null, "" })
+            {
+                foreach (bool readable in new[] { false, true })
+                {
+                    var angle = CR("SyntheticAngle", "Angle", readable ? CE("plane", "A:1", o, z) : null,
+                        readable ? CE("plane", "B:1", o, x) : null);
+                    angle.AngleSolutionType = solution;
+                    joints = new JArr(); refusals = new List<string>();
+                    ConstraintMapper.Map(new[] { angle }, joints, refusals);
+                    Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("SyntheticAngle:")
+                        && refusals[0].Contains(String.IsNullOrEmpty(solution) ? "unreadable SolutionType" : solution),
+                        "angle refusal retains solution type without requiring operands");
+                }
+            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
