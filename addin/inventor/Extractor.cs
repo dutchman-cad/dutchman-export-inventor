@@ -155,6 +155,9 @@ namespace Dutchman.Export.Inv
                         delegate(string path) { return FeatureProperty(f, path); }));
                 }
             }
+            if (typeName == "MoveFaceFeature" || typeName == "DeleteFaceFeature" || typeName == "ReplaceFaceFeature")
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return FeatureProperty(f, path); }));
             if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
