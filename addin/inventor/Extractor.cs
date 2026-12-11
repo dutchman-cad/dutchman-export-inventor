@@ -695,20 +695,58 @@ namespace Dutchman.Export.Inv
                     return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
             if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
-            // Do not read equal-distance-only properties on other definitions.
-            if (type != "kEqualDistanceChamfer")
-                throw new UnsupportedException("Chamfer_definition: " + type + ": reference face is not mapped exactly");
-            double distance = EdgeRead("Chamfer", "Definition.Distance.Value", delegate {
-                return ParameterValue(Property(definition, "Distance")); });
+            bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
+            if (!two && !angle && type != "kEqualDistanceChamfer")
+                throw new UnsupportedException("Chamfer_definition: " + type);
+            double distance = EdgeRead("Chamfer", "Definition first distance", delegate {
+                return ParameterValue(Property(definition, two ? "Distance1" : "Distance")); });
+            double? second = null;
+            object reference = null;
+            if (two || angle)
+            {
+                second = EdgeRead("Chamfer", "Definition second size", delegate {
+                    return ParameterValue(Property(definition, two ? "Distance2" : "Angle")); });
+                reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return Property(definition, "Face1"); });
+            }
+            bool? flip = null;
             EdgeCollection edges = EdgeRead("Chamfer", "Definition.Edges", delegate {
                 return (EdgeCollection)Property(definition, "Edges"); });
             var points = new List<double[]>();
             int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return edges.Count; });
             for (int i = 1; i <= count; i++)
-                points.Add(EdgeRead("Chamfer", "Definition.Edges[" + i + "].PointOnEdge", delegate {
-                    return PointOn((Edge)edges[i]); }));
-            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points); }
+            {
+                Edge edge = (Edge)edges[i];
+                points.Add(EdgeRead("Chamfer", "Definition.Edges.PointOnEdge", delegate { return PointOn(edge); }));
+                if (reference != null)
+                {
+                    bool selectedFlip = EdgeRead("Chamfer", "reference face ordering", delegate {
+                        object faces = Property(edge, "Faces");
+                        if (Convert.ToInt32(Property(faces, "Count")) != 2)
+                            throw new UnsupportedException("Chamfer_reference_face: edge must have two adjacent faces");
+                        object first = Indexed(faces, 1), other = Indexed(faces, 2);
+                        object key = Property(reference, "TransientKey");
+                        if (!Equals(Property(first, "TransientKey"), key))
+                        {
+                            if (!Equals(Property(other, "TransientKey"), key))
+                                throw new UnsupportedException("Chamfer_reference_face: Face1 is not adjacent to every selected edge");
+                            object swap = first; first = other; other = swap;
+                        }
+                        return ModelBuilder.ChamferReferenceFlip(ChamferFaceNormalZ(first), ChamferFaceNormalZ(other));
+                    });
+                    if (flip.HasValue && flip.Value != selectedFlip)
+                        throw new UnsupportedException("Chamfer_reference_face: mixed face ordering requires different flip values");
+                    flip = selectedFlip;
+                }
+            }
+            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points, second, flip); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static double ChamferFaceNormalZ(object face)
+        {
+            Plane plane = Property(face, "Geometry") as Plane;
+            if (plane == null) throw new UnsupportedException("Chamfer_reference_face: non-planar adjacent faces are not mapped exactly");
+            return plane.Normal.Z * (Convert.ToBoolean(Property(face, "IsParamReversed")) ? -1 : 1);
         }
 
         private static T EdgeRead<T>(string feature, string path, Func<T> read)

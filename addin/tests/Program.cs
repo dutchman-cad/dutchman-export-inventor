@@ -168,6 +168,24 @@ namespace Dutchman.Export.Tests
                 try { ModelBuilder.Fillet("f", "F", false, new[] { new KeyValuePair<double, List<double[]>>(bad, points) }); Check(false, "bad radius refused"); }
                 catch (InvalidOperationException) { Check(true, "bad radius refused"); }
             }
+            Check(!ModelBuilder.ChamferReferenceFlip(1, 0), "top reference is first");
+            Check(ModelBuilder.ChamferReferenceFlip(0, 1), "side reference flips first face");
+            try { ModelBuilder.ChamferReferenceFlip(0, 0); Check(false, "tie refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer_reference_face"), "tie named"); }
+            foreach (string kind in new[] { "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" })
+            {
+                foreach (double bad in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+                {
+                    try { ModelBuilder.Chamfer("c", "C", false, kind, 0.1, points, bad, false); Check(false, "bad second size refused"); }
+                    catch (InvalidOperationException) { Check(true, "bad second size refused"); }
+                }
+                try { ModelBuilder.Chamfer("c", "C", false, kind, 0.1, points, 0.2); Check(false, "missing reference refused"); }
+                catch (InvalidOperationException) { Check(true, "missing reference refused"); }
+            }
+            string two = W(ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 0.1, points, 0.2, false));
+            Check(two.Contains("\"distance2_mm\":2") && two.Contains("\"reference_flip\":false"), "two distances reference and units");
+            string angle = W(ModelBuilder.Chamfer("c", "C", false, "kDistanceAndAngleChamfer", 0.1, points, Math.PI / 6, true));
+            Check(angle.Contains("\"angle_deg\":30") && angle.Contains("\"reference_flip\":true"), "angle reference and units");
             try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
         }
