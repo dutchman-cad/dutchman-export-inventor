@@ -37,6 +37,7 @@ namespace Dutchman.Export.Inv
             }
             Document doc = null;
             bool weOpened = false;
+            Progress.Sink = step => { Console.Error.WriteLine("progress: " + step); Console.Error.Flush(); };
             string operation = "Application.Documents enumeration";
             try
             {
@@ -46,11 +47,11 @@ namespace Dutchman.Export.Inv
                 }
                 if (doc == null)
                 {
-                    operation = "Documents.Open(FullDocumentName, OpenVisible=false): " + part;
+                    operation = "Documents.Open(FullDocumentName, OpenVisible=false): " + part; Progress.Report(operation);
                     doc = app.Documents.Open(part, false);
                     weOpened = true;
                 }
-                operation = "Document.DocumentType";
+                operation = "Document.DocumentType"; Progress.Report(operation);
                 DocumentTypeEnum type = doc.DocumentType;
                 if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)
                 {
@@ -58,7 +59,7 @@ namespace Dutchman.Export.Inv
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;
-                operation = "ExportService: " + part;
+                operation = "ExportService: " + part; Progress.Report(operation);
                 ExportResult r = emit ? ExportService.Export(app, doc, script) : ExportService.ExportModel(app, doc, script);
                 Console.WriteLine("model " + r.ModelPath);
                 foreach (string m in r.Messages) Console.WriteLine("note " + m);
