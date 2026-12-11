@@ -6,7 +6,7 @@ All notable changes to this project are listed here.
 
 ### Formats
 
-- Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius and sheet relief rules. See docs/inventor-contour-flange.md.
+- Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius, and sheet relief rules. See docs/inventor-contour-flange.md.
 
 ### Command line and install
 
