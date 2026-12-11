@@ -87,6 +87,24 @@ class BodiesMatchTests(unittest.TestCase):
         self.assertTrue(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}))
         self.assertFalse(self.v.bodies_match(model, {'bodies': [self.body(2000, 1200), self.body(3000, 1600)]}))
 
+    def test_a_whole_assembly_entry_is_compared_with_the_totals_of_its_components(self):
+        # Inventor reports an assembly's mass properties as one entry named after the .iam; SolidCraft builds one body
+        # per component (A01a: 6000 + 62831.85 = 68831.85).
+        entry = dict(self.body(6000, 2800, 'A01a.iam'), center_of_mass_mm=[20, 0, 0],
+                     range_box_mm={'min': [-10, -10, -10], 'max': [50, 10, 10]})
+        model = {'bodies': [entry], 'assembly': {}}
+        placed = [dict(self.body(2000, 1200), center_of_mass=[0, 0, 0]), dict(self.body(4000, 1600), center_of_mass=[30, 0, 0])]
+        self.assertTrue(self.v.bodies_match(model, {'bodies': placed}))
+        self.assertFalse(self.v.bodies_match(model, {'bodies': [placed[0], dict(self.body(3000, 1600), center_of_mass=[30, 0, 0])]}))
+        # Same volumes and areas, one component moved: the totals agree, the centre of mass does not.
+        moved = [placed[0], dict(self.body(4000, 1600), center_of_mass=[31, 0, 0])]
+        self.assertFalse(self.v.bodies_match(model, {'bodies': moved}))
+        # No centre of mass to check the placement with: not a match.
+        self.assertFalse(self.v.bodies_match({'bodies': [self.body(6000, 2800, 'A01a.iam')], 'assembly': {}}, {'bodies': placed}))
+        # A part with one named body is still compared body for body.
+        self.assertFalse(self.v.bodies_match({'bodies': [self.body(6000, 2800, 'Solid1')]},
+                                             {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}))
+
     def test_a_different_body_count_or_size_does_not_match(self):
         model = {'bodies': [self.body(2000, 1200), self.body(4000, 1600)]}
         self.assertFalse(self.v.bodies_match(model, {'bodies': [self.body(6000, 2800)]}))

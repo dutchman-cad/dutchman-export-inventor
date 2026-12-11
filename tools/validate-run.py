@@ -10,15 +10,31 @@ import subprocess
 
 def bodies_match(model, evaluated, tolerance=1e-4):
     """Compare bodies sorted by volume (the order SolidCraft and Inventor list bodies in may differ). A model read before
-    one-entry-per-solid has a single whole-part entry named Part: then compare SolidCraft's totals with it."""
+    one-entry-per-solid has a single whole-part entry named Part, and an assembly's model has a single whole-assembly entry
+    (Inventor's mass properties of the .iam): then compare SolidCraft's totals, over every component body, with it."""
     keys = ('volume_mm3', 'area_mm2')
     expected = sorted(model.get('bodies', []), key=lambda b: b['volume_mm3'])
     actual = sorted(evaluated.get('bodies', []), key=lambda b: b['volume_mm3'])
-    if len(expected) == 1 and expected[0].get('name') == 'Part' and len(actual) > 1:
+    whole = expected[0].get('name') == 'Part' or 'assembly' in model if len(expected) == 1 else False
+    if whole and len(actual) > 1:
+        if 'assembly' in model and not assembly_centre_matches(expected[0], actual, tolerance):
+            return False  # totals of volume and area do not see a misplaced component; the centre of mass does
         actual = [{k: sum(b[k] for b in actual) for k in keys}]
     if not expected or len(expected) != len(actual):
         return False
     return all(math.isclose(e[k], a[k], rel_tol=tolerance, abs_tol=1e-9) for e, a in zip(expected, actual) for k in keys)
+
+
+def assembly_centre_matches(entry, actual, tolerance):
+    """The volume-weighted centre of mass of SolidCraft's component bodies against the assembly's, relative to the
+    assembly's range box diagonal. Without a centre on either side the placement is unchecked, which is not a match."""
+    centre, box = entry.get('center_of_mass_mm'), entry.get('range_box_mm') or {}
+    volume = sum(b['volume_mm3'] for b in actual)
+    if not centre or not volume or any(not b.get('center_of_mass') for b in actual):
+        return False
+    built = [sum(b['volume_mm3'] * b['center_of_mass'][k] for b in actual) / volume for k in range(3)]
+    diagonal = math.dist(box['min'], box['max']) if box.get('min') and box.get('max') else 1.0
+    return math.dist(centre, built) <= tolerance * max(diagonal, 1e-9)
 
 
 def eval_bodies(cli, script, out):
@@ -69,8 +85,10 @@ def validate(folder, exporter, cli, run):
             if result == 'mismatch':
                 # Second look, per body sorted by volume (or totals against an older whole-part entry).
                 evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
-                if bodies_match(json.loads(model.read_text()), evaluated):
-                    result, reason = 'match', 'bodies match per body by volume (validate: ' + '; '.join(report.get('problems', []))[:200] + ')'
+                m = json.loads(model.read_text())
+                if bodies_match(m, evaluated):
+                    how = 'assembly totals match' if 'assembly' in m else 'bodies match per body by volume'
+                    result, reason = 'match', how + ' (validate: ' + '; '.join(report.get('problems', []))[:200] + ')'
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
             reason = str(exc)
         silent = result == 'mismatch' and not warning
