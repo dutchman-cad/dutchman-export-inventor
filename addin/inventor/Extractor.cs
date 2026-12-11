@@ -965,22 +965,37 @@ namespace Dutchman.Export.Inv
             var failures = new List<string>();
             string type = EdgeRead("Chamfer", "type fallback chain", delegate {
                 return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
-                    return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
+                    return EdgeCompatibility.ChamferDefinitionKind(value.GetType().IsEnum
+                        ? value.ToString() : EnumName(value, "ChamferDefinitionTypeEnum")); }, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
             failures.Clear();
             if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
             bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
             if (!two && !angle && type != "kEqualDistanceChamfer")
                 throw new UnsupportedException("Chamfer_definition: " + type);
-            double distance = EdgeRead("Chamfer", "Definition first distance", delegate {
-                return ParameterValue(ThreadChamferCompatibility.Read(name + ": Chamfer first distance", definition, two ? "Distance1" : "Distance", "DistanceOne")); });
+            // Use the real 2016 subtype interfaces: the base ChamferDefinition
+            // dispatch does not expose these members.
+            double distance;
             double? second = null;
             object reference = null;
-            if (two || angle)
+            if (two)
             {
-                second = EdgeRead("Chamfer", "Definition second size", delegate {
-                    return ParameterValue(ThreadChamferCompatibility.Read(name + ": Chamfer second size", definition, two ? "Distance2" : "Angle", two ? "DistanceTwo" : "ChamferAngle")); });
-                reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return ThreadChamferCompatibility.Read(name + ": Chamfer reference face", definition, "Face1", "Face", "ReferenceFace"); });
+                var def = (TwoDistancesChamferDef)definition;
+                distance = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceOne", delegate { return ParameterValue(def.DistanceOne); });
+                second = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceTwo", delegate { return ParameterValue(def.DistanceTwo); });
+                reference = EdgeRead("Chamfer", "TwoDistancesChamferDef.Face", delegate { return def.Face; });
+            }
+            else if (angle)
+            {
+                var def = (DistanceAndAngleChamferDef)definition;
+                distance = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
+                second = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Angle", delegate { return ParameterValue(def.Angle); });
+                reference = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Face", delegate { return def.Face; });
+            }
+            else
+            {
+                var def = (DistanceChamferDef)definition;
+                distance = EdgeRead("Chamfer", "DistanceChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
             }
             bool? flip = null;
             object edges = EdgeRead("Chamfer", "edge fallback chain", delegate {
@@ -999,14 +1014,8 @@ namespace Dutchman.Export.Inv
                         if (Convert.ToInt32(Property(faces, "Count")) != 2)
                             throw new UnsupportedException("Chamfer_reference_face: edge must have two adjacent faces");
                         object first = Indexed(faces, 1), other = Indexed(faces, 2);
-                        object key = Property(reference, "TransientKey");
-                        if (!Equals(Property(first, "TransientKey"), key))
-                        {
-                            if (!Equals(Property(other, "TransientKey"), key))
-                                throw new UnsupportedException("Chamfer_reference_face: Face1 is not adjacent to every selected edge");
-                            object swap = first; first = other; other = swap;
-                        }
-                        return ModelBuilder.ChamferReferenceFlip(ChamferFaceNormalZ(first), ChamferFaceNormalZ(other));
+                        return EdgeCompatibility.ChamferReferenceFlip(reference, first, other,
+                            delegate(object face) { return Property(face, "TransientKey"); }, ChamferFaceNormalZ);
                     });
                     if (flip.HasValue && flip.Value != selectedFlip)
                         throw new UnsupportedException("Chamfer_reference_face: mixed face ordering requires different flip values");
