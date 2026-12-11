@@ -105,6 +105,18 @@ namespace Dutchman.Export
                 + " degrees has no verified Inventor/SolidCraft sign and corner mapping";
         }
 
+        // A null COM result is not evidence of a usable property. Keep every
+        // attempted spelling in the refusal so the next source probe is actionable.
+        public static object FlangeRead(string field, Func<string, object> read, params string[] paths)
+        {
+            foreach (string path in paths)
+            {
+                try { object value = read(path); if (value != null) return value; }
+                catch (Exception) { }
+            }
+            throw new InvalidOperationException("flange " + field + " unavailable; tried " + String.Join(", ", paths));
+        }
+
         public static string FlangeOption(string option, string value)
         {
             switch (option + ":" + value)

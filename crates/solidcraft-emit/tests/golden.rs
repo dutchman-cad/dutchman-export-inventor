@@ -713,3 +713,8 @@ fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
 }
+
+#[test]
+fn sheet_flange_reverse_matches_golden() {
+    check("sheet_flange_reverse");
+}
