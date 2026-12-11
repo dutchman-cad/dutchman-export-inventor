@@ -578,17 +578,6 @@ namespace Dutchman.Export.Inv
             return Enum.ToObject(type, value).ToString();
         }
 
-        // Try each Inventor enum type name in turn; refuse naming every one tried.
-        private static string EnumNameAny(object value, params string[] typeNames)
-        {
-            foreach (string typeName in typeNames)
-            {
-                Type type = typeof(PartFeature).Assembly.GetType("Inventor." + typeName, false);
-                if (type != null) return Enum.ToObject(type, value).ToString();
-            }
-            throw new UnsupportedException("no Inventor enum type found for flange value; tried " + String.Join(", ", typeNames));
-        }
-
         private static double ParameterValue(object source)
         {
             return Convert.ToDouble(Property(source, "Value"), System.Globalization.CultureInfo.InvariantCulture);
@@ -666,22 +655,17 @@ namespace Dutchman.Export.Inv
             object d = FlangeProperty(f, "Definition");
             if (contour)
                 throw new UnsupportedException("contour flange attachment edges and material side are not mapped exactly");
-            // R12 confirms the source HeightExtent does not cast to DistanceExtent.
-            // Its Type is read first: only kDistanceExtent maps onto sheet.flange.
-            string extentType = EnumName(ReadFlangeField(d, "height extent type",
-                "HeightExtent.Type", "HeightExtentType", "HeightExtent.ExtentType"), "PartFeatureExtentEnum");
+            // PartFeatureExtent.Type is an ObjectTypeEnum, not the extent kind; the kind is
+            // FlangeDefinition.HeightExtentType (PartFeatureExtentEnum). A distance flange
+            // carries a DistanceHeightExtent: Distance, FlangeDirection, HeightDatumType.
+            FlangeDefinition fd = (FlangeDefinition)d;
+            string extentType = fd.HeightExtentType.ToString();
             try { ModelBuilder.FlangeRequireDistanceExtent(extentType); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
-            double height = Convert.ToDouble(ReadFlangeField(d, "height distance",
-                "HeightExtent.Distance.Value", "HeightExtent.Height.Value", "HeightExtent.Distance"),
-                System.Globalization.CultureInfo.InvariantCulture);
+            DistanceHeightExtent extent = (DistanceHeightExtent)fd.HeightExtent;
+            double height = Convert.ToDouble(extent.Distance.Value, System.Globalization.CultureInfo.InvariantCulture);
             bool flip;
-            try
-            {
-                var interop = typeof(PartFeature).Assembly;
-                flip = FlangeCompatibility.ReadFlip(ReadFlangeField(d, "height extent", "HeightExtent"),
-                    typeof(PartFeatureExtentDirectionEnum), interop.GetTypes());
-            }
+            try { flip = FlangeCompatibility.FlipFromDirection((long)extent.FlangeDirection); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             double radius = Convert.ToDouble(ReadFlangeField(d, "bend radius", "BendRadius.Value", "BendRadius"), System.Globalization.CultureInfo.InvariantCulture);
             JObj parameters;
@@ -696,10 +680,8 @@ namespace Dutchman.Export.Inv
                     catch (UnsupportedException) { }
                     parameters.Add("position", position == null ? ModelBuilder.FlangeDefaultBendPosition()
                         : ModelBuilder.FlangeOption("bend position", EnumName(position, "BendPositionEnum")));
-                    object datum = ReadFlangeField(d, "height datum", "HeightDatumType",
-                        "HeightExtent.HeightDatumType", "HeightDatum", "HeightExtent.HeightDatum", "HeightExtent.HeightType");
                     parameters.Add("height_from", ModelBuilder.FlangeOption("height datum",
-                        EnumNameAny(datum, "HeightDatumTypeEnum", "FlangeHeightDatumTypeEnum", "FlangeHeightDatumEnum")));
+                        extent.HeightDatumType.ToString()));
                 }
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }

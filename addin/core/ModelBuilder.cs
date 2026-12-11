@@ -163,10 +163,12 @@ namespace Dutchman.Export
         // parameter (height + height_from); every other extent is refused by its own name.
         public static void FlangeRequireDistanceExtent(string extentType)
         {
-            if (extentType == "kDistanceExtent") return;
+            if (extentType == "kFlangeDistanceExtent") return;
             string what;
             switch (extentType)
             {
+                case "kFlangeLegacyDistanceExtent": what = "legacy distance, no readable height datum"; break;
+                case "kFlangeToExtent": what = "to-entity"; break;
                 case "kToNextExtent": what = "to-next"; break;
                 case "kToExtent": what = "to-face/to-entity (ToEntity)"; break;
                 case "kFromToExtent": what = "from-to"; break;
@@ -175,7 +177,7 @@ namespace Dutchman.Export
                 default: what = "unrecognised"; break;
             }
             throw new InvalidOperationException("flange height extent type " + extentType + " (" + what
-                + ") has no sheet.flange equivalent; only kDistanceExtent maps to height + height datum");
+                + ") has no sheet.flange equivalent; only kFlangeDistanceExtent maps to height + height datum");
         }
 
         // Inventor 2016 FlangeDefinition exposes no bend-position member (the fixture builder
