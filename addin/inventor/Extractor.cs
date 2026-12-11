@@ -844,7 +844,9 @@ namespace Dutchman.Export.Inv
                     ModelBuilder.RectangularPatternOptions(compute,
                         Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
                             axis + "DirectionMidPlanePattern", axis + "MidPlanePattern")));
-                    string mode = EnumName(EdgeCompatibility.FeatureInput(feature, axis + "SpacingType"), "PatternSpacingTypeEnum");
+                    // Inventor 2016 spells it XDirectionSpacingType; later releases use XSpacingType.
+                    string mode = EnumName(PathCompatibility.Read(feature, "RectangularPatternFeature",
+                        axis + "DirectionSpacingType", axis + "SpacingType"), "PatternSpacingTypeEnum");
                     bool extent = ModelBuilder.RectangularPatternExtent(mode);
                     double[] vector = PatternVector(EdgeCompatibility.FeatureInput(feature, axis + "DirectionEntity"), out origin);
                     JObj d = ModelBuilder.PatternDirection(vector, count,
