@@ -1010,3 +1010,30 @@ fn complete_timeline_refuses_active_translation_failures_by_name() {
         assert!(emit(&suppressed).is_ok());
     }
 }
+
+#[test]
+fn trim_split_removes_only_the_opposite_side() {
+    for (side, removed) in [("positive", "Body1 (1)"), ("negative", "Body1")] {
+        let mut model = read(repo_root().join("tests/models/box.json"));
+        model["timeline"].as_array_mut().unwrap().push(json!({
+            "kind": "split", "name": "Trim", "body": "Body1",
+            "plane": {"origin": [20, 0, 0], "normal": [1, 0, 0]},
+            "keep_side": side
+        }));
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let commands = emitted.script["commands"].as_array().unwrap();
+        let removal = commands
+            .iter()
+            .find(|c| c["command"] == "solid.remove")
+            .unwrap();
+        assert_eq!(removal["params"]["bodies"], json!([removed]));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|c| c["command"] == "body.rename")
+                .count(),
+            if side == "negative" { 1 } else { 0 }
+        );
+    }
+}
