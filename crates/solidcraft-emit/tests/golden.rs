@@ -942,6 +942,12 @@ fn sheet_flange_inner_matches_golden() {
 }
 
 #[test]
+fn sheet_flange_60_datums_match_golden() {
+    check("sheet_flange_outer_60");
+    check("sheet_flange_inner_60");
+}
+
+#[test]
 fn rectangular_pattern_inventor_fitted_matches_golden() {
     check("rectangular_pattern_inventor_fitted");
 }

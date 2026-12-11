@@ -173,12 +173,15 @@ namespace Dutchman.Export
                 // value is refused by its own name.
                 case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
                 case "bend position:kBendPositionInsideBaseFace": return "inside";
-                case "height datum:kHeightDatumOuter": return "outer";
-                case "height datum:kHeightDatumInner": return "inner";
-                case "height datum:kHeightDatumTangent": return "tangent";
+                // Measured on Inventor 2016: its kHeightDatumOuter flange stands one sheet
+                // thickness (tan(angle/2) of it along a slanted flange) beyond SolidCraft's
+                // "outer" height, and kHeightDatumInner stands exactly at SolidCraft's "outer";
+                // the two 2016 names are SolidCraft's "inner" and "outer" respectively.
+                // The 2016 tangent datum was never measured, so it is refused by name.
+                case "height datum:kHeightDatumOuter": return "inner";
+                case "height datum:kHeightDatumInner": return "outer";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
-                case "height datum:kTangent": return "tangent";
                 case "relief:kRectangularReliefShape": return "rectangular";
                 case "relief:kRoundReliefShape": return "obround";
                 case "relief:kTearReliefShape": return "tear";

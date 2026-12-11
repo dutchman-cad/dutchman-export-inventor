@@ -1041,9 +1041,13 @@ namespace Dutchman.Export.Tests
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains(other), other + " refusal names the value"); }
             }
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "inner height datum (2016 enum)");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "outer height datum (2016 enum)");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumTangent") == "tangent", "tangent height datum (2016 enum)");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "outer", "2016 inner datum is SolidCraft outer");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "inner", "2016 outer datum is SolidCraft inner");
+            foreach (string datum in new[] { "kHeightDatumTangent", "kTangent" })
+            {
+                try { ModelBuilder.FlangeOption("height datum", datum); Check(false, datum + " refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(datum), datum + " refusal names the value"); }
+            }
             Check(ModelBuilder.FlangeDefaultBendPosition() == "outside", "2016 flange bend starts at the adjacent face");
             ModelBuilder.FlangeRequireDistanceExtent("kFlangeDistanceExtent");
             foreach (string ext in new[] { "kDistanceExtent", "kFlangeLegacyDistanceExtent", "kFlangeToExtent", "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
