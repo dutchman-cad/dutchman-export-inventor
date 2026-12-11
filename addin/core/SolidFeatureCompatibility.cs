@@ -15,6 +15,16 @@ namespace Dutchman.Export
                 feature.GetType().Name + ": required input " + member + ": " + ex.Message); }
         }
 
+        // Shared profile booleans carry no source-to-replay target body identity.
+        // Even selecting every source body is unsafe until that identity is preserved.
+        public static void CheckBooleanBodyScope(string operation, int solidBodyCount)
+        {
+            if (operation == "new") return;
+            if (solidBodyCount != 1)
+                throw new InvalidOperationException("BooleanBodyScope: " + operation +
+                    " with " + solidBodyCount + " solid bodies; affected-body selection has no verified exact replay mapping");
+        }
+
         public static JObj Combine(string id, string name, bool suppressed, string target,
             System.Collections.Generic.IList<string> tools, string operation, bool keepTools)
         {
