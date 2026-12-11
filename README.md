@@ -26,7 +26,7 @@ typed interop that ships with Inventor.
 
 ## Install
 
-Requires **Inventor 2016 or newer** on Windows and Windows PowerShell 5.1. No SDK or extra package installation is needed.
+Requires **Inventor 2016 or newer** on Windows and Windows PowerShell 4.0 or newer. No SDK or extra package installation is needed.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
 Open PowerShell in the extracted folder and run:
@@ -39,7 +39,8 @@ The installer compiles the add-in and batch exporter against your own Inventor i
 The release contains source and the Rust module executable; it includes no Autodesk files.
 If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2025" -Version 2025`.
 The installer prints the per-user installation folder and uninstall instructions.
-Close Inventor before installing or uninstalling. On first launch, allow the add-in in Inventor's Add-In Manager.
+Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
+A failed install says why and leaves nothing behind.
 
 ## Use
 
@@ -50,6 +51,8 @@ Close Inventor before installing or uninstalling. On first launch, allow the add
 4. If `solidcraft-cli` is found (`SOLIDCRAFT_CLI` or `PATH`), the add-in also runs `validate`: it builds the
    script in SolidCraft and compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
+   `solidcraft-cli` is the command-line program that comes with SolidCraft; set `SOLIDCRAFT_CLI` to its full
+   path if it is not on `PATH`. Without it the script is written but not checked.
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
 

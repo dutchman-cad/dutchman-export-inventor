@@ -1,6 +1,10 @@
-# Windows PowerShell 5.1; compile against the user's installed Inventor interop.
+# Windows PowerShell 4.0 or newer; compile against the user's installed Inventor interop.
+# Builds into a temporary folder and moves into place only when everything succeeded.
 param([string]$InventorPath, [string]$Version)
 $ErrorActionPreference = 'Stop'
+$stage = $null
+try {
+if ($PSVersionTable.PSVersion.Major -lt 4) { throw "Windows PowerShell 4.0 or newer is required (this is $($PSVersionTable.PSVersion))." }
 $root = Split-Path $PSScriptRoot -Parent
 # The release also places this script at the zip root.
 if (Test-Path (Join-Path $PSScriptRoot 'addin')) { $root = $PSScriptRoot }
@@ -40,18 +44,31 @@ $stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\as
 } | Select-Object -First 1 -ExpandProperty FullName
 if (-not $stdole) { throw 'stdole.dll not found in the Windows GAC. Repair the .NET Framework installation.' }
 $dest = Join-Path $env:APPDATA "Autodesk\Inventor $Version\Addins\DutchmanExport"
-New-Item -ItemType Directory -Force $dest | Out-Null
+$stage = Join-Path ([System.IO.Path]::GetTempPath()) ("DutchmanExport-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $stage | Out-Null
 $refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
 $sources = @(Get-ChildItem (Join-Path $root 'addin\core\*.cs'), (Join-Path $root 'addin\inventor\*.cs') | ForEach-Object { $_.FullName })
-$dll = Join-Path $dest 'dutchman-export-inventor.dll'
+$dll = Join-Path $stage 'dutchman-export-inventor.dll'
 & $csc /nologo /langversion:5 /target:library "/out:$dll" $refs $sources
 if ($LASTEXITCODE -ne 0) { throw 'Add-in compilation failed; see the compiler output above.' }
-$batch = Join-Path $dest 'dutchman-export-inventor-batch.exe'
+$batch = Join-Path $stage 'dutchman-export-inventor-batch.exe'
 & $csc /nologo /langversion:5 /target:exe "/out:$batch" $refs "/r:$dll" (Join-Path $root 'addin\batch\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Batch exporter compilation failed; see the compiler output above.' }
 $manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.addin.template') -Raw)
-$manifest.Addin.Assembly = $dll
-$manifest.Save((Join-Path $dest 'dutchman-export-inventor.addin'))
-Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $dest -Force
+# The manifest names the final location; PowerShell 4 needs a plain string for an XmlNode value.
+$manifest.Addin.Assembly = [string](Join-Path $dest 'dutchman-export-inventor.dll')
+$manifest.Save([string](Join-Path $stage 'dutchman-export-inventor.addin'))
+Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $stage -Force
+if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
+Move-Item $stage $dest
+$stage = $null
 Write-Output "Installed add-in and batch exporter to $dest"
-Write-Output "To uninstall: close Inventor and remove $dest"
+Write-Output "To uninstall: close Inventor and remove $dest (the export log is %APPDATA%\Dutchman\export-inventor.log)"
+exit 0
+} catch {
+    if ($stage -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "Install failed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'Nothing was installed.'
+    exit 1
+}
