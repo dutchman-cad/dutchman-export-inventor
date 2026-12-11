@@ -116,6 +116,23 @@ namespace Dutchman.Export.Tests
                     Check(false, "subset or invalid scope refused"); }
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains("BooleanBodyScope"), "scope warning named"); }
             }
+            // Subset selections name their bodies when every one is established.
+            var known = new HashSet<string> { "Solid1", "Solid2" };
+            Check(SolidFeatureCompatibility.AffectedBodyTargets(new[] { "Solid1", "Solid2" }, new[] { "Solid2", "Solid1" }, known) == null,
+                "all bodies affected needs no targets");
+            var subset = SolidFeatureCompatibility.AffectedBodyTargets(new[] { "Solid2" }, new[] { "Solid1", "Solid2" }, known);
+            Check(subset.Count == 1 && subset[0] == "Solid2", "subset names its body");
+            foreach (var bad in new[] { new string[0], new[] { "Solid3" }, new[] { "Solid2", "Solid2" }, new[] { "" } })
+            {
+                try { SolidFeatureCompatibility.AffectedBodyTargets(bad, new[] { "Solid1", "Solid2", "Solid3" }, known);
+                    Check(false, "unestablished or invalid affected bodies refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("BooleanBodyScope"), "named-body scope refusal named"); }
+            }
+            Check(SolidFeatureCompatibility.ReplayBodyNameAllowed("Solid3", known), "plain Inventor body name allowed");
+            Check(!SolidFeatureCompatibility.ReplayBodyNameAllowed("Body2", known), "engine default name refused");
+            Check(!SolidFeatureCompatibility.ReplayBodyNameAllowed("Solid1", known), "duplicate name refused");
+            try { EdgeCompatibility.Property(null, "Count"); Check(false, "null source refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Count"), "null read names the member"); }
             // P20b: two 2000 mm3 blocks, but only Solid2 participates in Extrusion3.
             // An unscoped replay cuts both to 1750 mm3 instead of preserving Solid1.
             foreach (string operation in new[] { "join", "cut", "intersect" })
@@ -808,6 +825,10 @@ namespace Dutchman.Export.Tests
             v.IntermediatePoints = new FilletList(); v.EndRadius = Double.NaN;
             try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "invalid endpoint refused"); }
             catch (InvalidOperationException) { Check(true, "invalid endpoint refused"); }
+            string typed = W(FilletCompatibility.VariableEnds("v", "Typed", false, 0, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges));
+            Check(typed.Contains("\"radius2_mm\":2") && typed.Contains("\"fillet_type\":\"variable\""), "typed variable fillet reads end radii");
+            try { FilletCompatibility.VariableEnds("v", "T", false, 2, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges); Check(false, "typed stations refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("2 intermediate"), "typed station count named"); }
             try { FilletCompatibility.Read(new object(), "First", "Second", "Third"); Check(false, "missing properties refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("First") && ex.Message.Contains("Second") && ex.Message.Contains("Third"), "all attempted names reported"); }
             var empty = new FilletList();
