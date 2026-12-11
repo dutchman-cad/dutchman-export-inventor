@@ -51,7 +51,9 @@ namespace Dutchman.Export
             };
             if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
                 "Extent", "Extent.Distance", "Extent.Direction" });
-            else paths.AddRange(new[] { "Edges", "HeightExtent" });
+            else paths.AddRange(new[] { "Edges", "HeightExtent", "HeightExtent.Type",
+                "HeightExtent.Distance", "HeightExtent.Distance.Value", "HeightExtent.Direction",
+                "FlangeAngle", "BendPosition", "HeightDatum" });
             var results = new List<string>();
             foreach (string path in paths)
             {
@@ -74,6 +76,7 @@ namespace Dutchman.Export
             string[] paths;
             switch (feature)
             {
+                case "CornerRoundFeature": paths = new[] { "Definition.Radius", "Definition.Edges", "Definition.CornerRoundEdgeSets", "Definition.CornerRoundEdgeSets.Count" }; break;
                 case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;
                 case "LoftFeature": paths = new[] { "Definition.Sections", "Definition.LoftRails", "Definition.Closed", "Definition.Operation" }; break;
                 case "FromToExtent": paths = new[] { "FromEntity", "ToEntity", "ExtendFromFace", "ExtendToFace" }; break;
