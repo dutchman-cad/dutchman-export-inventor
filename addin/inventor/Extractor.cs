@@ -982,31 +982,42 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadCoil(PartFeature f, string name, bool suppressed)
         {
-            object d = Property(f, "Definition");
-            Profile profile = (Profile)Property(d, "Profile");
+            Profile profile = (Profile)CoilCompatibility.Read(f, "Profile");
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile(profile, out sb, out sk);
-            SketchLine axis = Property(d, "AxisEntity") as SketchLine;
-            if (axis == null || axis.Parent != sk)
-                throw new UnsupportedException("coil axis must be a line in the profile sketch");
-            Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
-            string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
-            if (axisId == null) throw new UnsupportedException("coil axis was not read exactly");
-            // Coil end transitions change the helix: never discard them.
-            if (Convert.ToBoolean(Property(d, "FlatStart")) || Convert.ToBoolean(Property(d, "FlatEnd")))
-                throw new UnsupportedException("coil flat/transition ends have no exact SolidCraft command");
-            double pitch = ParameterValue(Property(d, "Pitch"));
-            double turns = ParameterValue(Property(d, "Revolutions"));
-            double height = ParameterValue(Property(d, "Height"));
-            if (Math.Abs(height - pitch * turns) > 1e-8 * Math.Max(1, Math.Abs(height)))
-                throw new UnsupportedException("coil height, pitch, and revolutions are inconsistent");
-            double taper = ParameterValue(Property(d, "TaperAngle"));
-            bool clockwise = Convert.ToBoolean(Property(d, "ClockwiseRotation"));
-            bool reversed = !Convert.ToBoolean(Property(d, "AxisDirection"));
-            if (InventorNormalFlipped(sk)) throw new UnsupportedException("coil profile normal is flipped");
-            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId,
-                pitch, turns, clockwise, reversed, taper,
-                Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+            if (regions.Count != 1 || profile.Count != 1 || profile[1].Count != 1)
+                throw new UnsupportedException("CoilFeature: Profile requires one circular section without holes");
+            SketchCircle circle = profile[1][1].SketchEntity as SketchCircle;
+            if (circle == null || !(profile[1][1].Curve is Circle2d))
+                throw new UnsupportedException("CoilFeature: Profile is not a complete circle");
+            double[] origin;
+            double[] axis = PatternVector(CoilCompatibility.Read(f, "AxisEntity"), out origin);
+            Point center = sk.SketchToModelSpace(circle.CenterSketchPoint.Geometry);
+            // Native coil has a fixed start frame. Refuse phases/frames we cannot preserve.
+            if (Math.Abs(axis[0]) > 1e-9 || Math.Abs(axis[1]) > 1e-9 || Math.Abs(axis[2] - 1) > 1e-9 ||
+                Math.Abs(center.Y - origin[1]) > 1e-8 || center.X <= origin[0])
+                throw new UnsupportedException("CoilFeature: AxisEntity/Profile start frame must be +Z with +X radial offset");
+            Point normal0 = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
+            Point normalX = sk.SketchToModelSpace(_tg.CreatePoint2d(1, 0));
+            Point normalY = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 1));
+            if (Math.Abs(normalX.Y - normal0.Y) > 1e-8 || Math.Abs(normalY.Y - normal0.Y) > 1e-8)
+                throw new UnsupportedException("CoilFeature: Profile plane must contain the radial offset and AxisEntity direction");
+            object extent = CoilCompatibility.Read(f, "Extent");
+            double[] dimensions = CoilCompatibility.Dimensions(Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType")),
+                delegate(string member) {
+                    object value = member == "Revolutions"
+                        ? CoilCompatibility.Read(extent, "Revolutions", "Revolution", "RevolutionCount")
+                        : CoilCompatibility.Read(extent, member);
+                    return ParameterValue(value);
+                });
+            JObj item = CoilCompatibility.Native(_ctx.NextId(), name, suppressed,
+                center.X - origin[0], circle.Radius, new[] { origin[0], origin[1], center.Z },
+                dimensions[0], dimensions[1], Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
+                Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")),
+                ParameterValue(CoilCompatibility.Read(f, "TaperAngle")),
+                Convert.ToBoolean(CoilCompatibility.Read(f, "FlatStartType", "FlatStart")),
+                Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")),
+                Operation((PartFeatureOperationEnum)CoilCompatibility.Read(f, "Operation")));
             if (!suppressed) _hasBody = true;
             return item;
         }

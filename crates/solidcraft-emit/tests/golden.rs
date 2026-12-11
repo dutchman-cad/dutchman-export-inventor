@@ -713,3 +713,8 @@ fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
 }
+
+#[test]
+fn coil_native_inventor_matches_golden() {
+    check("coil_native_inventor");
+}
