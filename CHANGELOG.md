@@ -7,6 +7,7 @@ All notable changes to this project are listed here.
 ### Formats
 
 - Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
+- Export Inventor coils using their placed sketch section, preserving the section plane, axis and rotation; refuse spiral, taper and start/end transitions by name.
 
 - Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 

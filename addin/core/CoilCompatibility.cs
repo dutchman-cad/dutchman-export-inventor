@@ -33,6 +33,26 @@ namespace Dutchman.Export
             return Read(feature, "Taper", "TaperAngle", "Extent.Taper", "Extent.TaperAngle");
         }
 
+        public static object Dimension(object feature, string member)
+        {
+            var names = new List<string>();
+            foreach (string name in member == "Revolutions"
+                ? new[] { "Revolutions", "Revolution", "RevolutionCount" } : new[] { member })
+            {
+                names.Add(name);
+                names.Add("Extent." + name);
+            }
+            return Read(feature, names.ToArray());
+        }
+
+        public static void CheckOptions(double taper, bool flatStart, bool flatEnd)
+        {
+            if (Double.IsNaN(taper) || Double.IsInfinity(taper) || Math.Abs(taper) > 1e-12)
+                throw new InvalidOperationException("CoilFeature: Taper/TaperAngle has no exact mapping");
+            if (flatStart || flatEnd)
+                throw new InvalidOperationException("CoilFeature: FlatStartType/FlatEndType transitions have no exact mapping");
+        }
+
         // Numeric enum values are evidenced by DE-13; unknown modes are closed failures.
         public static double[] Dimensions(int mode, Func<string, double> read)
         {
