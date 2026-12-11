@@ -3,12 +3,7 @@ using System.Collections.Generic;
 
 namespace Dutchman.Export
 {
-    /// <summary>
-    /// Inventor LoftFeature, RibFeature and EmbossFeature onto the shared loft / rib / web / emboss kinds.
-    /// 2016 property names are only partly evidenced (LoftFeature Definition.Sections, Definition.LoftRails,
-    /// Definition.Closed and Definition.Operation read in R12), so every other input is read through an ordered
-    /// fallback chain and a miss refuses naming every spelling tried. A value is never defaulted.
-    /// </summary>
+    /// <summary>Inventor loft / rib / web / emboss serialization and conservative option checks.</summary>
     public static class LoftWallCompatibility
     {
         /// <summary>First readable, non-null value of the candidate names (each also tried under Definition).</summary>
@@ -55,9 +50,40 @@ namespace Dutchman.Export
         public static void RequireFreeCondition(string feature, string what, string enumName)
         {
             string n = (enumName ?? "").ToLowerInvariant();
-            if (n.Length == 0 || n.Contains("free") || n.Contains("sharp") || n.Contains("default")) return;
+            if (n == "kfreeloftcondition" || n == "kfreecondition") return;
             throw new InvalidOperationException(feature + ": " + what + " end condition " + enumName
                 + " (tangent/smooth/direction/weight) has no exact mapping");
+        }
+
+        // Values and property names verified against the Inventor 2016 interop member list.
+        // Keep this check independent of COM so option loss can be regression tested.
+        public static void RegularLoftOptions(string type, string first, string last, bool closed,
+            object mapPointCurves, object centerline, bool mergeTangentFaces)
+        {
+            if (type != "kRegularLoft" && type != "kLoftWithRails")
+                throw new InvalidOperationException("LoftFeature: LoftType " + type
+                    + " has no exact mapping (centerline or area-graph section dimensions)");
+            RequireFreeCondition("LoftFeature", "FirstSectionCondition", first);
+            RequireFreeCondition("LoftFeature", "LastSectionCondition", last);
+            if (closed) throw new InvalidOperationException("LoftFeature: Closed has no shared loft flag");
+            if (mapPointCurves != null)
+                throw new InvalidOperationException("LoftFeature: MapPointCurves is non-null; must be translated to connectors before option validation");
+            if (centerline != null)
+                throw new InvalidOperationException("LoftFeature: Centerline is non-null for kRegularLoft");
+            if (!mergeTangentFaces)
+                throw new InvalidOperationException("LoftFeature: MergeTangentFaces=false has no shared loft option");
+        }
+
+        // Endpoints avoid assuming Inventor's curve parameter convention.
+        public static JObj EndpointConnector(string curve, double distanceToStart, double distanceToEnd)
+        {
+            const double toleranceCm = 1e-8;
+            if (String.IsNullOrEmpty(curve)) throw new InvalidOperationException("LoftFeature: map point curve is not exported");
+            if (distanceToStart <= toleranceCm && distanceToEnd > toleranceCm)
+                return new JObj().Add("curve", curve).Add("at", 0);
+            if (distanceToEnd <= toleranceCm && distanceToStart > toleranceCm)
+                return new JObj().Add("curve", curve).Add("at", 1);
+            throw new InvalidOperationException("LoftFeature: map point is not a unique nondegenerate line endpoint");
         }
 
         public static JObj Section(string sketchId, JArr profiles)
