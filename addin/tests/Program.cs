@@ -188,6 +188,9 @@ namespace Dutchman.Export.Tests
         public sealed class DistanceChamferDefinition { }
         public sealed class TwoDistancesChamferDefinition { }
         public sealed class DistanceAndAngleChamferDefinition { }
+        public sealed class DistanceChamferDef { }
+        public sealed class TwoDistancesChamferDef { }
+        public sealed class DistanceAndAngleChamferDef { }
         public sealed class DirectEdges { public object Edges { get { return this; } } }
         public sealed class OldEdges { public object ChamferedEdgesValue = new object();
             public object ChamferedEdges { get { return ChamferedEdgesValue; } } }
@@ -220,6 +223,9 @@ namespace Dutchman.Export.Tests
             string[] kinds = { "kEqualDistanceChamfer", "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" };
             for (int i = 0; i < definitions.Length; i++)
                 Check(EdgeCompatibility.ChamferKind(new object(), definitions[i], name, failures) == kinds[i], "runtime subtype " + kinds[i]);
+            object[] definitions2016 = { new DistanceChamferDef(), new TwoDistancesChamferDef(), new DistanceAndAngleChamferDef() };
+            for (int i = 0; i < definitions2016.Length; i++)
+                Check(EdgeCompatibility.ChamferKind(new object(), definitions2016[i], name, failures) == kinds[i], "2016 runtime subtype " + kinds[i]);
             string[] inventorKinds = { "kDistance", "kTwoDistances", "kDistanceAndAngle" };
             for (int i = 0; i < inventorKinds.Length; i++)
             {
@@ -230,6 +236,18 @@ namespace Dutchman.Export.Tests
             }
             Check(EdgeCompatibility.ChamferDefinitionKind("unknown") == "unknown",
                 "unknown definition kind preserved for explicit refusal");
+            // Distinct wrappers with the same transient key represent the same face.
+            Func<object, object> faceKey = delegate(object face) { return ((double[])face)[0]; };
+            Func<object, double> faceNormal = delegate(object face) { return ((double[])face)[1]; };
+            object top = new double[] { 10, 1 }, side = new double[] { 20, 0 };
+            foreach (bool reverse in new[] { false, true })
+            {
+                object first = reverse ? side : top, other = reverse ? top : side;
+                Check(!EdgeCompatibility.ChamferReferenceFlip(new double[] { 10, 1 }, first, other, faceKey, faceNormal), "top reference independent of edge face enumeration");
+                Check(EdgeCompatibility.ChamferReferenceFlip(new double[] { 20, 0 }, first, other, faceKey, faceNormal), "side reference independent of edge face enumeration");
+            }
+            try { EdgeCompatibility.ChamferReferenceFlip(new double[] { 30, 1 }, top, side, faceKey, faceNormal); Check(false, "non-adjacent reference refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("not adjacent"), "non-adjacent reference named"); }
             var selected = new OldEdges();
             failures.Clear();
             Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(selected, new DirectEdges(), failures),
