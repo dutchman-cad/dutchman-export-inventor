@@ -638,6 +638,28 @@ namespace Dutchman.Export.Tests
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
         }
 
+        private static void SurfaceThickenTests()
+        {
+            JArr sources = new JArr(new JObj().Add("body", "Body1").Add("point", new JArr(20.0, 15.0, 10.0)));
+            foreach (int direction in new[] { 20993, 20994, 20995 })
+            {
+                JObj result = SurfaceCompatibility.Thicken("t3", "Thicken1", false, 2, direction, 20485, false, false, sources);
+                Check(Object.Equals(result.Get("kind"), "thicken"), "surface thicken shared kind");
+                Check(Object.Equals(result.Get("symmetric"), direction == 20995), "surface symmetric flag");
+                Check(Object.Equals(result.Get("thickness_mm"), direction == 20994 ? -2.0 : 2.0), "surface signed thickness");
+                Check(W(result).Contains("t3_thicken_surface"), "surface copy identity");
+            }
+            foreach (double distance in new[] { 0.0, -1.0, Double.NaN, Double.PositiveInfinity })
+                Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, distance, 20993, 20485, false, false, sources); }) != null, "invalid surface distance refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, 2, 20993, 20485, true, false, sources); }) != null, "surface chain refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, 2, 20993, 20485, false, true, sources); }) != null, "surface blending refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, 2, 20993, 20485, false, false, new JArr(sources[0], sources[0])); }) != null, "multiple surface faces refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, 2, 0, 20485, false, false, sources); }) != null, "unknown surface direction refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Thicken("t", "T", false, 2, 20993, 20484, false, false, sources); }) != null, "offset surface output refused");
+            foreach (string type in new[] { "BoundaryPatchFeature", "StitchFeature", "SculptFeature", "TrimSurfaceFeature", "ExtendSurfaceFeature" })
+                Check(SurfaceCompatibility.Refusal(type).Contains(type), "surface refusal names feature");
+        }
+
         public static int Main()
 
         {
@@ -657,6 +679,7 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
             SolidFeatureTests();
             ShellThickenSplitTests();
+            SurfaceThickenTests();
             CurvedRegionTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");

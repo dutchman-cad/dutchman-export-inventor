@@ -768,6 +768,7 @@ fn circular_pattern_suppressed_matches_golden() {
 fn rule_fillet_and_thicken_goldens() {
     check("rule_fillet");
     check("thicken");
+    check("thicken_inventor");
 }
 
 #[test]
