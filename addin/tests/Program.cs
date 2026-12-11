@@ -224,6 +224,16 @@ namespace Dutchman.Export.Tests
                 "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
                 "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
                 Check(reads.Contains(path), "audit continues after missing attachment: " + path);
+            var cornerReads = new List<string>();
+            string corner = ModelBuilder.FeatureReadRefusal("CornerRoundFeature", delegate(string path) {
+                cornerReads.Add(path);
+                throw new InvalidOperationException("missing API member");
+            });
+            Check(cornerReads.Count == 4, "corner round probes continue after first failure");
+            Check(corner.Contains("Definition.Radius=unavailable") && corner.Contains("Definition.CornerRoundEdgeSets.Count=unavailable"), "corner round refusal identifies missing properties");
+            reads.Clear();
+            ModelBuilder.FlangeAudit(false, delegate(string path) { reads.Add(path); return null; });
+            Check(reads.Contains("HeightExtent.Distance.Value") && reads.Contains("HeightExtent.Type") && reads.Contains("FlangeAngle"), "edge flange audits actual extent and angle before refusal");
             string edge = ModelBuilder.UnsupportedReason("FlangeFeature");
             foreach (string option in new[] { "edges", "distance/extent type", "height reference",
                 "angle", "bend radius", "bend position", "side/direction", "relief" })

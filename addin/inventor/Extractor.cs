@@ -804,13 +804,29 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadCornerRound(PartFeature f, string name, bool suppressed)
         {
-            object d = Property(f, "Definition");
-            double radius = ParameterValue(Property(d, "Radius"));
-            List<double[]> points = new List<double[]>();
-            foreach (Edge edge in (System.Collections.IEnumerable)Property(d, "Edges")) points.Add(PointOn(edge));
-            if (!(radius > 0) || points.Count == 0) throw new UnsupportedException("CornerRound: no positive radius and selected edges");
-            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
-                new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+            // Collect every independent source probe even if this Inventor release
+            // exposes a different definition shape. Never replace a missing edge set
+            // with all body edges or an assumed radius.
+            string audit = ModelBuilder.FeatureReadRefusal("CornerRoundFeature",
+                delegate(string path) { return FeatureProperty(f, path); });
+            try
+            {
+                object d = EdgeRead("CornerRound", "Definition", delegate { return Property(f, "Definition"); });
+                double radius = EdgeRead("CornerRound", "Definition.Radius", delegate { return ParameterValue(Property(d, "Radius")); });
+                object edges = EdgeRead("CornerRound", "Definition.Edges", delegate { return Property(d, "Edges"); });
+                List<double[]> points = new List<double[]>();
+                int count = EdgeRead("CornerRound", "Definition.Edges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
+                for (int i = 1; i <= count; i++)
+                {
+                    int index = i;
+                    Edge edge = EdgeRead("CornerRound", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, index); });
+                    points.Add(PointOn(edge));
+                }
+                if (!(radius > 0) || points.Count == 0) throw new UnsupportedException("CornerRound: no positive radius and selected edges");
+                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+            }
+            catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; " + audit); }
         }
 
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
