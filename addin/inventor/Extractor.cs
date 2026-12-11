@@ -687,15 +687,20 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             // Relief width/depth and edge overrides cannot be silently inherited from the target rule.
             // Read the source settings before rejecting options without a proven equivalent.
-            string relief = EnumName(ReadFlangeField(d, "bend relief", "BendOptions.ReliefShape", "BendOptions.BendReliefShape", "BendReliefShape"), "BendReliefShapeEnum");
+            // BendOptions through the typed property, then its members late-bound on that object.
+            object bendOptions = null;
+            try { bendOptions = fd.BendOptions; } catch (Exception) { }
+            object reliefSource = bendOptions ?? d;
+            string reliefPrefix = bendOptions != null ? "" : "BendOptions.";
+            string relief = EnumName(ReadFlangeField(reliefSource, "bend relief", reliefPrefix + "BendReliefShape", reliefPrefix + "ReliefShape", "BendReliefShape"), "BendReliefShapeEnum");
             JObj reliefRule;
             try
             {
                 bool tear = relief == "kTearReliefShape" || relief == "kTearBendReliefShape";
                 // Resolved parameter values include the sheet-metal style defaults.
                 reliefRule = ModelBuilder.FlangeRelief(relief,
-                    tear ? 0 : ParameterValue(ReadFlangeField(d, "relief width", "BendOptions.ReliefWidth", "BendOptions.BendReliefWidth")),
-                    tear ? 0 : ParameterValue(ReadFlangeField(d, "relief depth", "BendOptions.ReliefDepth", "BendOptions.BendReliefDepth")));
+                    tear ? 0 : ParameterValue(ReadFlangeField(reliefSource, "relief width", reliefPrefix + "BendReliefWidth", reliefPrefix + "ReliefWidth")),
+                    tear ? 0 : ParameterValue(ReadFlangeField(reliefSource, "relief depth", reliefPrefix + "BendReliefDepth", reliefPrefix + "ReliefDepth")));
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
@@ -706,7 +711,17 @@ namespace Dutchman.Export.Inv
                 .Add("bend_radius", Units.CmToMm(radius))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture))
                 .Add("unfold_method", "k_factor");
-            object edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges");
+            // Typed first: the late-bound path reads fail on Inventor 2016 even though
+            // FlangeDefinition.Edges exists in its interop.
+            object edges = null;
+            string typedEdges = null;
+            try { edges = fd.Edges; }
+            catch (Exception ex) { typedEdges = ex.GetType().Name + ": " + ex.Message; }
+            if (edges == null)
+            {
+                try { edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges"); }
+                catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges: " + (typedEdges ?? "null")); }
+            }
             int edgeCount = Convert.ToInt32(Property(edges, "Count"));
             if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
             if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
