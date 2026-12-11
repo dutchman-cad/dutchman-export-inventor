@@ -4,6 +4,10 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+- Shell (inside, outside, both sides, any removed faces including none), Thicken/Offset on
+  solid faces (join + positive, cut + negative) and Split part by a work plane now export;
+  unequal face thicknesses, symmetric/new-body/surface thicken, split trim and split face
+  are refused by name.
 - Skeleton: the Inventor 2016 add-in loads and adds **Export to SolidCraft** to the Part
   environment's Tools tab; the `dutchman-export-inventor` module program (`info`,
   `install-addin`, `open-docs`, `emit`, `validate`); the neutral model schema and

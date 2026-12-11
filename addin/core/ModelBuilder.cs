@@ -715,6 +715,7 @@ namespace Dutchman.Export
                 case "CircularPatternFeature": return "circular pattern axis, angular spacing, and suppressed instances are not translated";
                 case "SweepFeature": return "sweep path, orientation, and twist are not translated";
                 case "SplitFeature": return "split tool and retained sides are not translated";
+                case "ThickenFeature": return "thicken/offset direction, operation, distance, and input faces are not translated";
                 case "ShellFeature": return "shell removed faces, thickness, and direction are not translated";
                 case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
                 case "LoftFeature": return "loft sections, rails, and end conditions are not translated";
