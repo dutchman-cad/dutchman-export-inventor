@@ -296,8 +296,43 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("unequal"), "unequal setback refusal named"); }
         }
 
+        private static void WorkGeometryTests()
+        {
+            foreach (string construction in new[] { "offset", "angle", "three points", "tangent", "midplane" })
+            {
+                double a = Math.PI / 3;
+                double[] o = { 2, -3, 4 }, x = { 1, 0, 0 }, y = { 0, Math.Cos(a), Math.Sin(a) };
+                WorkGeometryCompatibility.Frame(o, x, y);
+                string plane = W(ModelBuilder.Plane(o, x, y));
+                Check(plane.Contains("20") && plane.Contains("-30") && !plane.Contains("standard"), construction + " absolute rotated frame");
+            }
+            int attempts = 0;
+            string value = WorkGeometryCompatibility.Resolve<string>("Axis A", alias => {
+                attempts++; return alias == "Line" ? null : "resolved";
+            }, v => { }, "Line", "Geometry");
+            Check(value == "resolved" && attempts == 2, "null evaluated geometry tries fallback");
+            try
+            {
+                WorkGeometryCompatibility.Resolve<string>("Plane Tilt", alias => { throw new Exception("unavailable"); },
+                    v => { }, "Plane", "Geometry");
+                Check(false, "unresolved plane must refuse");
+            }
+            catch (InvalidOperationException ex)
+            {
+                Check(ex.Message.Contains("Plane Tilt") && ex.Message.Contains("Plane:") && ex.Message.Contains("Geometry:"), "named exhaustive refusal");
+            }
+            foreach (double[] bad in new[] { new[] { 0.0, 0, 0 }, new[] { Double.NaN, 0, 1 }, new[] { 0.0, Double.PositiveInfinity, 1 } })
+            {
+                try { WorkGeometryCompatibility.Vector(bad, true); Check(false, "invalid direction refused"); }
+                catch (InvalidOperationException) { Check(true, "invalid direction refused"); }
+            }
+            try { WorkGeometryCompatibility.Frame(new double[3], new[] { 1.0, 0, 0 }, new[] { 1.0, 0, 0 }); Check(false, "degenerate frame"); }
+            catch (InvalidOperationException) { Check(true, "degenerate frame refused"); }
+        }
+
         public static int Main()
         {
+            WorkGeometryTests();
             CoilNativeTests();
             FilletVariantTests();
             SharedKindTests();
