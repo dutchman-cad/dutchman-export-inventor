@@ -54,7 +54,8 @@ else
   wr "New-Item -ItemType Directory '$base' | Out-Null; Set-Content -Path '$base\\.ignore' -Value 'exporter test run, not builder output'; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
   have=''
   if [[ -n $from ]]; then
-    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base' }" >/dev/null
+    # top-level parts and assemblies, plus each iPart factory's member folder (<factory>\\<factory>-NN.ipt): assemblies reference the member
+    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base'; Get-ChildItem \$s -Directory | Where-Object { Test-Path (Join-Path \$s (\$_.Name + '.ipt')) } | Copy-Item -Destination '$base' -Recurse }" >/dev/null
     have=$(wr "Get-ChildItem '$base' -File | ForEach-Object { \$_.Name + ' ' + \$_.Length }" | tr -d '\r')
   fi
 fi
