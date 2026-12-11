@@ -765,7 +765,7 @@ namespace Dutchman.Export.Inv
             int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
             for (int i = 1; i <= count; i++)
             {
-                Edge edge = (Edge)edges[i];
+                Edge edge = (Edge)Indexed(edges, i);
                 points.Add(EdgeRead("Chamfer", "Definition.Edges.PointOnEdge", delegate { return PointOn(edge); }));
                 if (reference != null)
                 {
