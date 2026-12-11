@@ -96,6 +96,9 @@ namespace Dutchman.Export
             switch (feature)
             {
                 case "ThreadFeature": paths = new[] { "ThreadInfo", "ThreadInfo.ThreadDesignation", "ThreadInfo.Internal", "ThreadedFace", "FullDepth", "ThreadDepth", "Modeled" }; break;
+                case "MoveFaceFeature": paths = new[] { "Definition.MoveType", "MoveType", "Definition.MoveFaceType", "MoveFaceType", "Definition.Faces", "Faces", "Definition.Distance", "Distance", "Definition.DirectionReversed", "DirectionReversed", "Definition.Transformation", "Transformation" }; break;
+                case "DeleteFaceFeature": paths = new[] { "Definition.Faces", "Faces", "Definition.Heal", "Heal", "Definition.DeleteAll" }; break;
+                case "ReplaceFaceFeature": paths = new[] { "Definition.Faces", "Faces", "Definition.ReplacementFace", "ReplacementFace", "Definition.TargetFace" }; break;
                 case "FaceDraftFeature": paths = new[] { "Faces", "PullDirection", "DraftAngle", "NeutralPlane", "Direction" }; break;
                 case "RibFeature": paths = new[] { "Profile", "Thickness", "ThicknessDirection", "Extent", "Direction", "IsWeb" }; break;
                 case "EmbossFeature": paths = new[] { "Profile", "Depth", "EmbossType", "Face", "WrapFace" }; break;

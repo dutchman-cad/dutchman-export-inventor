@@ -346,12 +346,25 @@ namespace Dutchman.Export.Tests
 
         private static void SharedKindTests()
         {
-            foreach (string kind in new[] { "ThreadFeature", "FaceDraftFeature", "RibFeature", "EmbossFeature" })
+            foreach (string kind in new[] { "ThreadFeature", "FaceDraftFeature", "RibFeature", "EmbossFeature", "MoveFaceFeature", "DeleteFaceFeature", "ReplaceFaceFeature" })
             {
                 int reads = 0;
                 string reason = ModelBuilder.FeatureReadRefusal(kind, delegate(string path) {
                     reads++; throw new InvalidOperationException("unavailable"); });
                 Check(reads >= 5 && reason.Contains(kind) && reason.Contains("unavailable"), kind + " independently audits missing inputs");
+            }
+            foreach (string kind in new[] { "MoveFaceFeature", "DeleteFaceFeature", "ReplaceFaceFeature", "FaceDraftFeature" })
+            {
+                var fields = new List<string>();
+                string reason = ModelBuilder.FeatureReadRefusal(kind, delegate(string path) {
+                    fields.Add(path);
+                    return null;
+                });
+                Check(reason.Contains(kind) && reason.Contains("=null"), kind + " null properties refuse explicitly");
+                Check(fields.Contains("Faces") || fields.Contains("Definition.Faces"), kind + " audits input face selection");
+                string readable = ModelBuilder.FeatureReadRefusal(kind, delegate(string path) { return new object(); });
+                Check(readable.Contains("no verified exact mapping") && readable.Contains("=read"),
+                    kind + " readable properties alone cannot authorize approximate geometry");
             }
             string combined = W(SolidFeatureCompatibility.Combine("c", "Combine", false,
                 "base", new[] { "tool" }, "cut", true));
