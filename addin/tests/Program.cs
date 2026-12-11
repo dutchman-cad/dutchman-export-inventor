@@ -7,6 +7,16 @@ namespace Dutchman.Export.Tests
     /// <summary>A tiny test runner, so CI and the XPS need no test framework.</summary>
     public static class Program
     {
+        private static void AssemblyPlacementTests()
+        {
+            double[,] m = { {0,-1,0,4}, {1,0,0,2}, {0,0,1,3}, {0,0,0,1} };
+            double[] rows = AssemblyPlacement.Rows((r,c) => m[r-1,c-1]);
+            Near(rows[1], -1, "rotation row order");
+            Near(rows[4], 1, "rotation column order");
+            Near(rows[3], 40, "X cm to mm");
+            Near(rows[7], 20, "Y cm to mm");
+            Near(rows[11], 30, "Z cm to mm");
+        }
         private static int _failed;
         private static int _passed;
 
@@ -166,6 +176,7 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
+            AssemblyPlacementTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");

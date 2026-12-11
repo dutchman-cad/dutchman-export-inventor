@@ -20,7 +20,7 @@ $stdole = Get-ChildItem 'C:\Windows\assembly' -Recurse -Filter stdole.dll -EA Si
 if (-not $stdole) { $stdole = Get-ChildItem 'C:\Program Files*' -Recurse -Filter stdole.dll -EA SilentlyContinue | Select -First 1 }
 $inv = @(Get-ChildItem (Join-Path $PSScriptRoot 'inventor') -Filter *.cs | % { $_.FullName })
 $dll = Join-Path $Out 'dutchman-export-inventor.dll'
-& $csc /nologo /target:library /out:$dll /warn:4 "/r:$interop" "/r:$($stdole.FullName)" /r:System.Windows.Forms.dll /r:System.Drawing.dll $core $inv
+& $csc /nologo /target:library /out:$dll /warn:4 "/r:$interop" "/r:$($stdole.FullName)" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll $core $inv
 if ($LASTEXITCODE -ne 0) { throw 'add-in did not compile' }
 $exe = Join-Path $Out 'dutchman-export-inventor-batch.exe'
 & $csc /nologo /target:exe /out:$exe /warn:4 "/r:$interop" "/r:$dll" (Join-Path $PSScriptRoot 'batch\Program.cs')
