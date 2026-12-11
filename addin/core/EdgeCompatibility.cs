@@ -70,6 +70,19 @@ namespace Dutchman.Export
             throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
         }
 
+        // Older Inventor releases expose pattern/mirror inputs on the feature itself.
+        // Fall back per member: a partially populated Definition must not hide old inputs.
+        public static object FeatureInput(object feature, string member)
+        {
+            var failures = new List<string>();
+            object value = Attempt("Definition." + member, delegate {
+                return Property(Property(feature, "Definition"), member); }, failures);
+            if (value != null) return value;
+            value = Attempt("Feature." + member, delegate { return Property(feature, member); }, failures);
+            if (value != null) return value;
+            throw new InvalidOperationException("Feature_input " + member + ": " + string.Join("; ", failures));
+        }
+
         public static T WithRollback<T>(Action rollback, Action restore, Func<T> read)
         {
             // Restore even when moving the marker fails after partially changing the document.

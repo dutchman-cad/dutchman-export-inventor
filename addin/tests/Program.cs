@@ -106,6 +106,38 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { Check(!edges.RolledBack, "failed marker move restores"); }
         }
 
+        public sealed class LegacyPatternInput { public int XCount { get { return 4; } } }
+        public sealed class PartialPatternInput
+        {
+            public object Definition { get { return new object(); } }
+            public int XCount { get { return 5; } }
+        }
+        public sealed class ModernPatternDefinition { public int XCount { get { return 6; } } }
+        public sealed class ModernPatternInput
+        {
+            public object Definition { get { return new ModernPatternDefinition(); } }
+            public int XCount { get { return 99; } }
+        }
+
+        private static void FeatureInputTests()
+        {
+            Check((int)EdgeCompatibility.FeatureInput(new LegacyPatternInput(), "XCount") == 4, "legacy direct input");
+            Check((int)EdgeCompatibility.FeatureInput(new PartialPatternInput(), "XCount") == 5, "partial definition fallback");
+            Check((int)EdgeCompatibility.FeatureInput(new ModernPatternInput(), "XCount") == 6, "definition wins");
+            try { EdgeCompatibility.FeatureInput(new object(), "XCount"); Check(false, "missing input refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.XCount") && ex.Message.Contains("Feature.XCount"), "both read failures retained"); }
+            Check(ModelBuilder.MirrorPrincipalPlane(new[] { 0.0, 4, 2 }, new[] { -1.0, 0, 0 }) == "YZ", "mirror plane ignores tangential origin and normal sign");
+            Check(ModelBuilder.MirrorPrincipalPlane(new double[3], new[] { 0.0, 1, 0 }) == "XZ", "mirror XZ");
+            Check(ModelBuilder.MirrorPrincipalPlane(new double[3], new[] { 0.0, 0, 1 }) == "XY", "mirror XY");
+            foreach (double[] origin in new[] { new[] { 1.0, 0, 0 }, new[] { double.NaN, 0, 0 } })
+            {
+                try { ModelBuilder.MirrorPrincipalPlane(origin, new[] { 1.0, 0, 0 }); Check(false, "offset mirror refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_plane"), "mirror refusal named"); }
+            }
+            try { ModelBuilder.MirrorPrincipalPlane(new double[3], new[] { 1.0, 1, 0 }); Check(false, "oblique mirror refused"); }
+            catch (InvalidOperationException) { }
+        }
+
         public static int Main()
         {
             var one = new List<Region> { new Region() };
@@ -117,6 +149,7 @@ namespace Dutchman.Export.Tests
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();
             CompatibilityTests();
+            FeatureInputTests();
             PatternTests();
             UnitTests();
             JsonTests();
