@@ -555,7 +555,7 @@ namespace Dutchman.Export.Inv
                 }
                 catch (UnsupportedException ex) { results.Add(ex.Message); }
             }
-            throw new UnsupportedException("ContourFlange: attachment, material side, extent and relief require verified source mapping; "
+            throw new UnsupportedException("ContourFlange: attachment, material side, extent, and relief require verified source mapping; "
                 + String.Join("; ", results.ToArray()));
         }
 
@@ -1372,7 +1372,7 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadHole(HoleFeature f, string name, bool suppressed)
         {
-            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("HoleFeature.PlacementType " + f.PlacementType + ": linear, concentric and on-point placement require an evaluated entry plane; only sketch placement is supported");
+            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("HoleFeature.PlacementType " + f.PlacementType + ": linear, concentric, and on-point placement require an evaluated entry plane; only sketch placement is supported");
             PlanarSketch sk = f.Sketch;
             string holeType;
             switch (f.HoleType)
