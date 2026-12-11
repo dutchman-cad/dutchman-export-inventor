@@ -42,6 +42,13 @@ namespace Dutchman.Export
             }
         }
 
+        public static string CosmeticLoss(string name, string designation)
+        {
+            return name + ": ThreadFeature: cosmetic thread " + designation
+                + " adds no solid geometry and is not replayed; the designation is recorded here as a loss";
+        }
+
+        /// <summary>The thread's timeline item, or null for a cosmetic thread (a loss, not a failure).</summary>
         public static JObj Thread(string id, string name, bool suppressed, string designation,
             bool modeled, string body, double[] pointCm)
         {
@@ -53,7 +60,9 @@ namespace Dutchman.Export
             foreach (double v in pointCm)
                 if (double.IsNaN(v) || double.IsInfinity(v))
                     throw new InvalidOperationException(name + ": ThreadFeature.ThreadedFace: non-finite point");
-            throw new InvalidOperationException(name + ": ThreadFeature.CosmeticReplay: cosmetic thread replay changes mass in P17e; exact designation, handedness, and depth mapping is not verified");
+            // A cosmetic thread adds no solid geometry (replaying it changed mass in P17e), so it
+            // has no timeline item: the caller records CosmeticLoss as a named model warning.
+            return null;
         }
     }
 }

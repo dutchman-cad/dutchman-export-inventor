@@ -193,7 +193,7 @@ namespace Dutchman.Export
             double[] originMm, double[] normal)
         {
             if (mode == "trim") throw new InvalidOperationException("Split: trim (TrimSolid keeps one side) has no shared split kind; solid.split_body keeps both");
-            if (mode == "face") throw new InvalidOperationException("Split: face split (SplitFaces) is not mapped to solid.split_face");
+            if (mode == "face") throw new InvalidOperationException("Split: a face split is built with SplitFace (solid.split_face), not SplitBody");
             if (mode != "body") throw new InvalidOperationException("Split: mode " + mode + " is not split-part");
             if (String.IsNullOrEmpty(replayBody)) throw new InvalidOperationException("Split: source-to-replay body identity is not established (more than one solid body)");
             if (originMm == null || originMm.Length != 3 || normal == null || normal.Length != 3)
@@ -204,6 +204,35 @@ namespace Dutchman.Export
                 .Add("suppressed", suppressed).Add("body", replayBody)
                 .Add("plane", new JObj().Add("origin", new JArr(originMm[0], originMm[1], originMm[2]))
                     .Add("normal", new JArr(normal[0], normal[1], normal[2])));
+        }
+
+        /// <summary>A face split: a point on each face to split and the splitting tool, a plane or a sketch (solid.split_face).</summary>
+        public static JObj SplitFace(string id, string name, bool suppressed, string replayBody, JArr facePointsMm,
+            double[] originMm, double[] normal, string sketchId)
+        {
+            if (String.IsNullOrEmpty(replayBody)) throw new InvalidOperationException("Split: source-to-replay body identity is not established (more than one solid body)");
+            if (facePointsMm == null || facePointsMm.Count == 0) throw new InvalidOperationException("Split: no faces to split were read");
+            JObj item = new JObj().Add("id", id).Add("name", name).Add("kind", "split_face")
+                .Add("suppressed", suppressed).Add("body", replayBody).Add("faces", facePointsMm);
+            if (sketchId != null)
+            {
+                if (originMm != null || normal != null) throw new InvalidOperationException("Split: a face split takes one tool, a plane or a sketch");
+                return item.Add("sketch", sketchId);
+            }
+            if (originMm == null || originMm.Length != 3 || normal == null || normal.Length != 3)
+                throw new InvalidOperationException("Split: plane origin and normal are required");
+            foreach (double v in new[] { originMm[0], originMm[1], originMm[2], normal[0], normal[1], normal[2] })
+                if (Double.IsNaN(v) || Double.IsInfinity(v)) throw new InvalidOperationException("Split: plane is not finite");
+            double n2 = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+            if (!(n2 > 1e-12)) throw new InvalidOperationException("Split: degenerate plane normal");
+            return item.Add("plane", new JObj().Add("origin", new JArr(originMm[0], originMm[1], originMm[2]))
+                .Add("normal", new JArr(normal[0], normal[1], normal[2])));
+        }
+
+        /// <summary>The name of a splitting tool SolidCraft cannot take (anything but a work plane or a planar sketch).</summary>
+        public static string SplitFaceToolRefusal(string toolType)
+        {
+            return "Split: face split tool " + toolType + " is not mapped exactly (only a work plane or a planar sketch is)";
         }
 
         public static object ShellInputFaces(object definition)

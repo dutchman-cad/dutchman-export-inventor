@@ -11,6 +11,8 @@ All notable changes to this project are listed here.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
 - Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs, preserving curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
 
+- Export Inventor face splits by work plane or planar sketch as a face split; record cosmetic threads as a named loss instead of refusing the export, keep refusing modeled threads, and reference a coil's profile sketch by its exported id.
+
 - Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.

@@ -100,7 +100,7 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     JObj item = ReadFeature(f, name, suppressed, typeName);
-                    _timeline.Add(item);
+                    if (item != null) _timeline.Add(item);
                 }
                 catch (UnsupportedException why)
                 {
@@ -1007,8 +1007,10 @@ namespace Dutchman.Export.Inv
                 foreach (SurfaceBody body in _partDefinition.SurfaceBodies) if (body.IsSolid) solids++;
                 if (solids != 1) throw new UnsupportedException(name + ": ThreadFeature: unique replay body required");
                 Point p = face.PointOnFace;
-                return ThreadChamferCompatibility.Thread(_ctx.NextId(), name, suppressed, designation,
+                JObj thread = ThreadChamferCompatibility.Thread(_ctx.NextId(), name, suppressed, designation,
                     modeled, "Body1", new[] { p.X, p.Y, p.Z });
+                if (thread == null) _ctx.Warn(ThreadChamferCompatibility.CosmeticLoss(name, designation));
+                return thread;
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
@@ -1247,8 +1249,9 @@ namespace Dutchman.Export.Inv
                         if (t != null) return Enum.ToObject(t, v).ToString();
                     }
                     return null; });
-                if (kind != "body" && kind != "trim") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
+                if (kind != "body" && kind != "trim" && kind != "face") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
                 object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
+                if (kind == "face") return ReadSplitFace(f, name, suppressed, tool);
                 WorkPlane work = tool as WorkPlane;
                 if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
                 // The replay names its bodies Body1, Body2...; Inventor's own body
@@ -1280,6 +1283,39 @@ namespace Dutchman.Export.Inv
                 return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, "Body1",
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static readonly string[] SplitFaceNames = { "SplitFaces", "FacesToSplit", "Faces", "InputFaces", "TargetFaces" };
+
+        // Face split: the faces are input topology, so their points are read with the
+        // feature rolled back. The tool is a work plane or a planar sketch; any other
+        // tool (surface, face, quilt) is refused by its type name.
+        private JObj ReadSplitFace(PartFeature f, string name, bool suppressed, object tool)
+        {
+            WorkPlane work = tool as WorkPlane;
+            PlanarSketch sketch = tool as PlanarSketch;
+            if (work == null && sketch == null)
+                throw new UnsupportedException(SolidFeatureCompatibility.SplitFaceToolRefusal(
+                    tool == null ? "null" : tool.GetType().Name));
+            if (CountSolidBodies() != 1) throw new UnsupportedException("Split: face split needs exactly one solid body to name the replay body");
+            string used;
+            JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
+                delegate {
+                    object collection = SolidFeatureCompatibility.FirstInput(f, "Split faces", SplitFaceNames, out used);
+                    JArr points = FacePoints(collection);
+                    return points;
+                });
+            try
+            {
+                if (sketch != null)
+                    return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, "Body1", faces, null, null, SketchFor(sketch).Id);
+                Plane plane = WorkPlaneGeometry(work);
+                return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, "Body1", faces,
+                    new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
+                    new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z }, null);
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
@@ -1512,7 +1548,7 @@ namespace Dutchman.Export.Inv
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")));
             // A sketch section preserves the axial plane and radial phase. Built-in
             // sections are not interchangeable with Inventor's evaluated profile.
-            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Name,
+            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Id,
                 regions, "", dimensions[0], dimensions[1],
                 Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")), 0,
