@@ -160,7 +160,8 @@ namespace Dutchman.Export
 
         private static JObj Joint(string name, string type, ConstraintEntity a, ConstraintEntity b)
         {
-            double[] z = Unit(a.Dir);
+            // Point mates leave rotations free and have no operand direction.
+            double[] z = type == "ball" ? new[] { 0.0, 0, 1 } : Unit(a.Dir);
             double[] x = Perpendicular(z);
             return new JObj().Add("name", name).Add("type", type).Add("as_built", true)
                 .Add("a", Frame(a.Occurrence, a.Point, x, z)).Add("b", Frame(b.Occurrence, a.Point, x, z));
