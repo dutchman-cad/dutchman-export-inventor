@@ -185,6 +185,62 @@ namespace Dutchman.Export.Tests
             public object InputFaces { get; set; }
         }
 
+        private static string Refusal(Action a)
+        {
+            try { a(); return null; } catch (InvalidOperationException ex) { return ex.Message; }
+        }
+
+        public sealed class SplitFeature2016
+        {
+            public bool SplitBody { get { return true; } }
+            public object SplitTool { get { return "plane"; } }
+        }
+
+        private static void ShellThickenSplitTests()
+        {
+            Check(SolidFeatureCompatibility.ShellDirection(41217) == "inside", "shell inside");
+            Check(SolidFeatureCompatibility.ShellDirection(41218) == "outside", "shell outside");
+            Check(SolidFeatureCompatibility.ShellDirection(41219) == "both", "shell both sides");
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellDirection(1); }) != null, "unknown shell direction refused");
+            JArr top = new JArr(new JArr(20.0, 15.0, 20.0));
+            string both = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41219, 0, top));
+            Check(both.Contains("\"kind\":\"shell\"") && both.Contains("\"direction\":\"both\"") && both.Contains("\"thickness_mm\":1"), "shell both: " + both);
+            string closed = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41217, 0, new JArr()));
+            Check(closed.Contains("\"faces\":[]"), "closed void shell keeps an empty face list: " + closed);
+            string unequal = Refusal(delegate { SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41217, 2, top); });
+            Check(unequal != null && unequal.Contains("FaceSetItem 1..2"), "unequal thickness refused by name: " + unequal);
+            Check(Refusal(delegate { SolidFeatureCompatibility.Shell("t2", "Shell1", false, 0.0, 41217, 0, top); }) != null, "zero wall refused");
+
+            string join = W(SolidFeatureCompatibility.ThickenAsOffset("t3", "Thicken1", false, 2.0, 20993, 20481, false, false, false, top));
+            Check(join.Contains("\"kind\":\"offset_faces\"") && join.Contains("\"distance_mm\":2"), "thicken join positive: " + join);
+            string cut = W(SolidFeatureCompatibility.ThickenAsOffset("t3", "Thicken1", false, 2.0, 20994, 20482, false, false, false, top));
+            Check(cut.Contains("\"distance_mm\":-2"), "thicken cut negative: " + cut);
+            int[][] refused = { new[] { 20995, 20481 }, new[] { 20993, 20484 }, new[] { 20993, 20485 }, new[] { 20994, 20481 }, new[] { 20993, 20482 }, new[] { 7, 20481 } };
+            foreach (int[] r in refused)
+            {
+                int[] c = r;
+                Check(Refusal(delegate { SolidFeatureCompatibility.ThickenAsOffset("t3", "T", false, 2.0, c[0], c[1], false, false, false, top); }) != null,
+                    "thicken " + c[0] + "/" + c[1] + " refused");
+            }
+            Check(Refusal(delegate { SolidFeatureCompatibility.ThickenAsOffset("t3", "T", false, 2.0, 20993, 20481, true, false, false, top); }) != null, "face chain refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.ThickenAsOffset("t3", "T", false, 2.0, 20993, 20481, false, false, true, top); }) != null, "blending refused");
+
+            string used;
+            var feature = new SplitFeature2016();
+            object mode = SolidFeatureCompatibility.FirstInput(feature, "Split mode", new[] { "SplitType", "SplitBody" }, out used);
+            Check(used == "SplitBody" && SolidFeatureCompatibility.SplitMode(mode, null) == "body", "split mode falls back past a missing name");
+            string missing = Refusal(delegate { string u; SolidFeatureCompatibility.FirstInput(feature, "Split tool", new[] { "ToolA", "ToolB" }, out u); });
+            Check(missing != null && missing.Contains("ToolA") && missing.Contains("ToolB"), "every name tried is listed: " + missing);
+            Check(SolidFeatureCompatibility.SplitMode("kTrimSolidSplit", null) == "trim", "trim mode");
+            Check(SolidFeatureCompatibility.SplitMode("kSplitFacesSplit", null) == "face", "face mode");
+            double[] o = { 20, 0, 0 }; double[] n = { 1, 0, 0 };
+            string split = W(SolidFeatureCompatibility.SplitBody("t4", "Split1", false, "body", "Body1", o, n));
+            Check(split.Contains("\"kind\":\"split\"") && split.Contains("\"body\":\"Body1\"") && split.Contains("\"normal\":[1,0,0]"), "split body: " + split);
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "trim", "Body1", o, n); }) != null, "trim refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "face", "Body1", o, n); }) != null, "face split refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
+        }
+
         private static void SolidFeatureTests()
         {
             var faces = new object();
@@ -196,6 +252,7 @@ namespace Dutchman.Export.Tests
             shell.InputFaces = null;
             try { SolidFeatureCompatibility.ShellInputFaces(shell); Check(false, "null shell faces refused"); }
             catch (InvalidOperationException) { Check(true, "null shell faces refused"); }
+            ShellThickenSplitTests();
             foreach (string kind in new[] { "CoilFeature", "SweepFeature" })
             {
                 int reads = 0;

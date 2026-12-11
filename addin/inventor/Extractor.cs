@@ -139,6 +139,7 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
+            if (typeName == "ThickenFeature") return ReadThicken(f, name, suppressed);
             if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
             if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
@@ -918,22 +919,58 @@ namespace Dutchman.Export.Inv
             throw new UnsupportedException("CombineFeature: source-to-replay body identity is not established for " + target.Name + "; operation=" + operation + "; keep_tools=" + keep + "; tools=" + tools.Count);
         }
 
+        // Every read is named, so a release that lacks a member refuses with that member's name
+        // rather than a bare DISP_E_UNKNOWNNAME. Faces are read with the feature rolled back: the
+        // removed faces are then faces of the body the shell was applied to.
         private JObj ReadShell(PartFeature f, string name, bool suppressed)
         {
-            object d = Property(f, "Definition");
-            // Non-default thicknesses must never be flattened to the nominal thickness.
-            if (SolidFeatureCompatibility.ShellFaceSetCount(d) != 0)
-                throw new UnsupportedException("Shell: non-uniform face thickness has no exact SolidCraft shell equivalent");
-            string direction = EnumName(Property(d, "Direction"), "ShellDirectionEnum");
-            string mapped = direction == "kInsideShellDirection" ? "inside" :
-                direction == "kOutsideShellDirection" ? "outside" : null;
-            if (mapped == null) throw new UnsupportedException("Shell: direction " + direction + " is not mapped exactly");
-            double thickness = ParameterValue(Property(d, "Thickness"));
-            if (!(thickness > 0)) throw new UnsupportedException("Shell: thickness must be positive");
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "shell")
-                .Add("suppressed", suppressed).Add("thickness_mm", Units.CmToMm(thickness))
-                .Add("direction", mapped).Add("faces", FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)));
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                try
+                {
+                    object d = ShellStep("Definition", delegate { return Property(f, "Definition"); });
+                    int count = ShellStep("Definition.FaceSetCount", delegate { return SolidFeatureCompatibility.ShellFaceSetCount(d); });
+                    int direction = ShellStep("Definition.Direction", delegate { return Convert.ToInt32(Property(d, "Direction")); });
+                    double thickness = ShellStep("Definition.Thickness", delegate { return ParameterValue(Property(d, "Thickness")); });
+                    JArr faces = ShellStep("Definition.InputFaces", delegate { return FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)); });
+                    return SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces);
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            });
         }
+
+        private static T ShellStep<T>(string step, Func<T> read)
+        {
+            try { return read(); }
+            catch (InvalidOperationException) { throw; }
+            catch (Exception ex) { throw new InvalidOperationException("Shell: " + step + " could not be read: " + ex.Message, ex); }
+        }
+
+        // Inventor Thicken/Offset on solid faces. Member names are the 2016 read-back (DE-01 job):
+        // Direction, Distance, Operation, InputFaces, AutomaticFaceChain, CreateVerticalSurfaces, AutomaticBlending.
+        private JObj ReadThicken(PartFeature f, string name, bool suppressed)
+        {
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                try
+                {
+                    int direction = ShellStep("Direction", delegate { return Convert.ToInt32(Property(f, "Direction")); });
+                    double distance = ShellStep("Distance", delegate { return ParameterValue(Property(f, "Distance")); });
+                    int operation = ShellStep("Operation", delegate { return Convert.ToInt32(Property(f, "Operation")); });
+                    bool chain = ShellStep("AutomaticFaceChain", delegate { return Convert.ToBoolean(Property(f, "AutomaticFaceChain")); });
+                    bool vertical = ShellStep("CreateVerticalSurfaces", delegate { return Convert.ToBoolean(Property(f, "CreateVerticalSurfaces")); });
+                    bool blending = ShellStep("AutomaticBlending", delegate { return Convert.ToBoolean(Property(f, "AutomaticBlending")); });
+                    JArr faces = ShellStep("InputFaces", delegate { return FacePoints(Property(f, "InputFaces")); });
+                    return SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
+                        direction, operation, chain, vertical, blending, faces);
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message.Replace("Shell:", "Thicken:")); }
+            });
+        }
+
+        private static readonly string[] SplitToolNames = { "SplitTool", "Tool", "ToolEntity", "SplittingTool", "SplitToolEntity" };
+        private static readonly string[] SplitModeNames = { "SplitType", "SplitMethod", "SplitOperation", "SplitBody", "Operation" };
+        private static readonly string[] SplitModeEnums = { "SplitTypeEnum", "SplitMethodEnum", "SplitOperationEnum", "SplitOperationTypeEnum" };
 
         private JObj ReadSplit(PartFeature f, string name, bool suppressed)
         {
@@ -949,6 +986,33 @@ namespace Dutchman.Export.Inv
                 .Add("suppressed", suppressed).Add("body", body.Name)
                 .Add("plane", new JObj().Add("origin", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
                     .Add("normal", new JArr(plane.Normal.X, plane.Normal.Y, plane.Normal.Z)));
+        }
+
+            try
+            {
+                string used;
+                object mode = SolidFeatureCompatibility.FirstInput(f, "Split mode", SplitModeNames, out used);
+                string kind = SolidFeatureCompatibility.SplitMode(mode, delegate(object v) {
+                    foreach (string e in SplitModeEnums)
+                    {
+                        Type t = typeof(PartFeature).Assembly.GetType("Inventor." + e, false);
+                        if (t != null) return Enum.ToObject(t, v).ToString();
+                    }
+                    return null; });
+                if (kind != "body") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
+                object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
+                WorkPlane work = tool as WorkPlane;
+                if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly (tool read via " + used + " is " + tool.GetType().Name + ")");
+                // The replay names the first solid body Body1; with several bodies the source name is not a replay name.
+                int bodies = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
+                    delegate { return Convert.ToInt32(Property(Property(_partDefinition, "SurfaceBodies"), "Count")); });
+                Plane plane = work.Plane;
+                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, bodies == 1 ? "Body1" : null,
+                    new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
+                    new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
         private static object SourceAlias(object source, string feature, params string[] paths)
