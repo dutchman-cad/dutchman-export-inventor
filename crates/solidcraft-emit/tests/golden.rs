@@ -1142,3 +1142,8 @@ fn spatial_sweep_reuses_cross_sketch_path_model() {
     assert_eq!(params["path"][0]["curve"], "l1");
     assert_eq!(params["path"][1]["sketch"], "Sketch1");
 }
+
+#[test]
+fn sheet_flange_multiple_matches_golden() {
+    check("sheet_flange_multiple");
+}

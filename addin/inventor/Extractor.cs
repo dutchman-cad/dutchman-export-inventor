@@ -689,8 +689,8 @@ namespace Dutchman.Export.Inv
             JObj reliefRule;
             try
             {
-                // Corner relief applies only where flange edges meet; a flange on more than one
-                // edge is refused below, so a single-edge flange's corner relief changes nothing.
+                // Corner relief is irrelevant only when the selected edges cannot interact;
+                // the clearance proof below also excludes adjacent corners.
                 object style = null;
                 reliefRule = FlangeCompatibility.ResolveRelief(relief,
                     delegate(string field) { return ReadFlangeField(reliefSource, field,
@@ -732,15 +732,30 @@ namespace Dutchman.Export.Inv
                         catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges before the flange: " + (typedEdges ?? "null")); }
                     }
                     int edgeCount = Convert.ToInt32(Property(edges, "Count"));
-                    if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
                     if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
                     JArr found = new JArr();
+                    List<double[]> ends = new List<double[]>();
                     for (int i = 1; i <= edgeCount; i++)
                     {
                         Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
                         if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
+                        LineSegment line = (LineSegment)edge.Geometry;
+                        ends.Add(Coordinates(line.StartPoint));
+                        ends.Add(Coordinates(line.EndPoint));
                         double[] point = PointOn(edge);
                         found.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                    }
+                    if (edgeCount > 1)
+                    {
+                        double reliefReach = 0;
+                        foreach (string field in new[] { "relief_width", "relief_depth" })
+                            if (reliefRule.Get(field) != null)
+                                reliefReach += Convert.ToDouble(reliefRule.Get(field), System.Globalization.CultureInfo.InvariantCulture) / 10;
+                        double reach = height + 2 * radius
+                            + 2 * ParameterValue(Property(sheet, "Thickness")) + reliefReach;
+                        try { FlangeCompatibility.RequireIndependentEdges(ends,
+                            Convert.ToDouble(parameters.Get("angle"), System.Globalization.CultureInfo.InvariantCulture) * Math.PI / 180, reach); }
+                        catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                     }
                     return found;
                 });

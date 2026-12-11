@@ -14,6 +14,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export Inventor flanges on several independent, well-separated straight edges with shared right-angle parameters; refuse interacting corners and per-edge overrides by name. See docs/inventor-multi-edge-flanges.md.
+
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.

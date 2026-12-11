@@ -1120,6 +1120,14 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            var independent = new List<double[]> {
+                new double[] { 0, 0, 0 }, new double[] { 10, 0, 0 },
+                new double[] { 0, 10, 0 }, new double[] { 10, 10, 0 } };
+            FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2);
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 3, 2); }) != null, "multi-edge non-right angle refused");
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 5); }) != null, "touching clearance envelopes refused");
+            independent[2] = new double[] { 10, 0, 0 };
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2); }) != null, "adjacent multi-edge corners refused");
             Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
             Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
             Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");

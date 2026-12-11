@@ -4,6 +4,35 @@ namespace Dutchman.Export
 {
     public static class FlangeCompatibility
     {
+        // Endpoints and reach use Inventor database units (cm). Disjoint expanded
+        // boxes prove that neither bends, walls nor end reliefs can meet. Deliberately
+        // conservative: proximity is a refusal, not evidence of equivalent miters.
+        public static void RequireIndependentEdges(System.Collections.Generic.IList<double[]> ends,
+            double angle, double reach)
+        {
+            if (ends.Count <= 2) return;
+            if (Math.Abs(angle - Math.PI / 2) > 1e-10)
+                throw new InvalidOperationException("flange multiple edges require a shared 90 degree angle");
+            if (Double.IsNaN(reach) || Double.IsInfinity(reach) || reach <= 0)
+                throw new InvalidOperationException("flange multiple edges have invalid clearance");
+            for (int i = 0; i < ends.Count; i += 2)
+                for (int j = i + 2; j < ends.Count; j += 2)
+                {
+                    bool separate = false;
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        double loA = Math.Min(ends[i][axis], ends[i + 1][axis]);
+                        double hiA = Math.Max(ends[i][axis], ends[i + 1][axis]);
+                        double loB = Math.Min(ends[j][axis], ends[j + 1][axis]);
+                        double hiB = Math.Max(ends[j][axis], ends[j + 1][axis]);
+                        if (loB - hiA > 2 * reach || loA - hiB > 2 * reach)
+                            separate = true;
+                    }
+                    if (!separate)
+                        throw new InvalidOperationException("flange multiple edges: adjacent or interacting corners require exact miter, gap, overlap, and corner relief mapping");
+                }
+        }
+
         public static bool UsesStyle(object value)
         {
             string text = value as string;
