@@ -347,6 +347,16 @@ namespace Dutchman.Export.Tests
 
         private static void PatternTests()
         {
+            Check(W(ModelBuilder.PatternSkips(new[] {false, true, false}, 3, 1)) == "[2]", "seed-inclusive skips");
+            Check(W(ModelBuilder.PatternSkips(new[] {true, false}, 3, 1)) == "[2]", "copy-only skips");
+            Check(W(ModelBuilder.PatternSkips(new[] {false, false}, 3, 2)) == "[]", "unsuppressed grid");
+            foreach (int second in new[] {1, 2})
+            {
+                try { ModelBuilder.PatternSkips(new[] {true}, 4, second); Check(false, "ambiguous skips refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("pattern_skipped_instances"), "skip refusal named"); }
+            }
+            Check(W(ModelBuilder.MirrorPlane(new[] {0.5, 0, 0}, new[] {-2.0, 0, 0})).Contains("\"origin\":[5,0,0]"), "offset mirror cm to mm");
+            Check(W(ModelBuilder.MirrorPlane(new double[3], new[] {-2.0, 0, 0})).Contains("\"normal\":[-1,0,0]"), "mirror normal normalized");
             JObj spacing = ModelBuilder.PatternDirection(new[] {2.0,0.0,0.0}, 3, 2, false, false);
             Check(W(spacing).Contains("count_spacing"), "pattern spacing mode");
             Check(W(spacing.Get("dir")) == "[-1,0,0]", "pattern direction normalized and reversed");

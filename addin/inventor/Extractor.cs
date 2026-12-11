@@ -621,12 +621,10 @@ namespace Dutchman.Export.Inv
                 bodies = body;
                 parents.Add(Convert.ToString(Property(parent, "Name")));
             }
-            // Inventor's element ordering differs for two directions. Refuse skips until
-            // their placement coordinates can be recovered, rather than guessing indices.
-            object elements = Property(feature, "PatternElements");
-            for (int i = 1; i <= Convert.ToInt32(Property(elements, "Count")); i++)
-                if (Convert.ToBoolean(Property(Indexed(elements, i), "Suppressed")))
-                    throw new UnsupportedException("pattern_skipped_instances: suppressed placements cannot yet be mapped exactly");
+            object elements = EdgeCompatibility.FeatureInput(feature, "PatternElements");
+            bool[] skipped = new bool[Convert.ToInt32(Property(elements, "Count"))];
+            for (int i = 0; i < skipped.Length; i++)
+                skipped[i] = Convert.ToBoolean(Property(Indexed(elements, i + 1), "Suppressed"));
             JObj parameters = new JObj().Add("join", !bodies.GetValueOrDefault());
             double[] origin;
             if (circular)
@@ -667,6 +665,10 @@ namespace Dutchman.Export.Inv
                         parameters.Add(pair.Key + suffix, pair.Value);
                 }
             }
+            JArr skip = ModelBuilder.PatternSkips(skipped,
+                Convert.ToInt32(parameters.Get(circular ? "count" : "count1")),
+                circular || parameters.Get("count2") == null ? 1 : Convert.ToInt32(parameters.Get("count2")));
+            if (skip.Count > 0) parameters.Add("skip", skip);
             return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
                 bodies.GetValueOrDefault(), parents, parameters);
         }
@@ -677,11 +679,9 @@ namespace Dutchman.Export.Inv
             WorkPlane work = entity as WorkPlane;
             if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
             Plane plane = work.Plane;
-            string mapped;
-            try { mapped = ModelBuilder.MirrorPrincipalPlane(
+            JObj mapped = ModelBuilder.MirrorPlane(
                 new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
-                new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z }); }
-            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+                new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
             object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
             var parents = new JArr();
             bool? bodies = null;
@@ -697,10 +697,8 @@ namespace Dutchman.Export.Inv
                 parents.Add(Convert.ToString(Property(parent, "Name")));
             }
             if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
-            // The released kernel creates another body for feature mirrors. Inventor's
-            // joined feature mirror is not equivalent, even when mass totals agree.
             if (!bodies.GetValueOrDefault())
-                throw new UnsupportedException("Mirror_features: joined feature replay has no verified exact mapping");
+                throw new UnsupportedException("Mirror_features: SolidCraft 0.60.2 ignores combine for feature mirrors; joined replay is not exact");
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
                 .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
                 .Add("plane", mapped);

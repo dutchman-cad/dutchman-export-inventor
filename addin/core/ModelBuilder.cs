@@ -585,6 +585,39 @@ namespace Dutchman.Export
             throw new InvalidOperationException("Mirror_plane: offset and oblique planes have no verified exact mapping");
         }
 
+        public static JObj MirrorPlane(double[] origin, double[] normal)
+        {
+            if (origin == null || origin.Length != 3 || normal == null || normal.Length != 3)
+                throw new InvalidOperationException("Mirror_plane: expected three coordinates");
+            foreach (double value in origin)
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                    throw new InvalidOperationException("Mirror_plane: nonfinite origin");
+            double[] n = Geo.Normalize(normal);
+            return new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
+                .Add("normal", Units.Vector3(n[0], n[1], n[2]));
+        }
+
+        public static JArr PatternSkips(bool[] suppressed, int count, int secondCount)
+        {
+            var skip = new JArr();
+            bool any = Array.Exists(suppressed, delegate(bool value) { return value; });
+            if (!any) return skip;
+            if (secondCount != 1)
+                throw new InvalidOperationException("pattern_skipped_instances: two-direction element ordering is unverified");
+            // Inventor collections may include the seed or only the generated copies.
+            int first = suppressed.Length == count ? 1 : suppressed.Length == count - 1 ? 2 : 0;
+            if (first == 0)
+                throw new InvalidOperationException("pattern_skipped_instances: element count differs from placement count");
+            for (int i = 0; i < suppressed.Length; i++)
+                if (suppressed[i])
+                {
+                    if (i + first == 1)
+                        throw new InvalidOperationException("pattern_skipped_instances: seed suppression is not representable");
+                    skip.Add(i + first);
+                }
+            return skip;
+        }
+
         public static JObj PatternDirection(double[] vector, double count, double distanceCm,
             bool extent, bool natural)
         {

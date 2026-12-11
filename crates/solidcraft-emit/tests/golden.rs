@@ -713,3 +713,12 @@ fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
 }
+
+#[test]
+fn mirror_bodies_offset_matches_golden() { check("mirror_bodies_offset"); }
+
+#[test]
+fn rectangular_pattern_suppressed_matches_golden() { check("rectangular_pattern_suppressed"); }
+
+#[test]
+fn circular_pattern_suppressed_matches_golden() { check("circular_pattern_suppressed"); }
