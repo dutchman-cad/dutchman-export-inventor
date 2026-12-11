@@ -1033,7 +1033,8 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             if !angle.is_finite() || angle <= 0.0 || angle > 180.0 {
                 return Err(format!("{what}: invalid tip_angle_deg {angle}"));
             }
-            if hole_type != "simple" && angle < 180.0 {
+            // Countersinks preserve drill tips; counterbores require flat bottoms.
+            if hole_type == "counterbore" && angle < 180.0 {
                 return Err(format!(
                     "{what}: conical bottom for {hole_type} is unsupported"
                 ));
