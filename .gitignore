@@ -1,0 +1,11 @@
+/target
+__pycache__/
+*.pyc
+.pytest_cache/
+*.model.json.bak
+.DS_Store
+/addin/out/
+/addin/**/obj/
+/addin/**/bin/
+*.model.json
+*.solidcraft.json.tmp

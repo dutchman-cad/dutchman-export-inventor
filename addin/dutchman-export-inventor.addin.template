@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Addin Type="Standard">
+  <ClassId>{0668f17c-c1b6-43a8-b6d3-57515f86b50c}</ClassId>
+  <ClientId>{0668f17c-c1b6-43a8-b6d3-57515f86b50c}</ClientId>
+  <DisplayName>Dutchman Export to SolidCraft</DisplayName>
+  <Description>Exports a part's feature history to SolidCraft.</Description>
+  <Assembly>@ASSEMBLY@</Assembly>
+  <LoadOnStartUp>1</LoadOnStartUp>
+  <UserUnloadable>1</UserUnloadable>
+  <Hidden>0</Hidden>
+  <SupportedSoftwareVersionGreaterThan>19..</SupportedSoftwareVersionGreaterThan>
+  <DataVersion>1</DataVersion>
+  <UserInterfaceVersion>1</UserInterfaceVersion>
+</Addin>

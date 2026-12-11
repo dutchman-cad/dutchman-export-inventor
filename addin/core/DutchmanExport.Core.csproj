@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The pure logic: no Inventor reference, so it builds on any machine and in GitHub CI. -->
+  <PropertyGroup>
+    <TargetFramework>net45</TargetFramework>
+    <LangVersion>5</LangVersion>
+    <RootNamespace>Dutchman.Export</RootNamespace>
+    <AssemblyName>DutchmanExport.Core</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using Dutchman.Export;
+
+namespace Dutchman.Export.Tests
+{
+    /// <summary>A tiny test runner, so CI and the XPS need no test framework.</summary>
+    public static class Program
+    {
+        private static int _failed;
+        private static int _passed;
+
+        private static void Check(bool condition, string what)
+        {
+            if (condition) { _passed++; return; }
+            _failed++;
+            Console.Error.WriteLine("FAIL: " + what);
+        }
+
+        private static void Near(double actual, double expected, string what)
+        {
+            Check(Math.Abs(actual - expected) < 1e-9, what + ": expected " + expected + " got " + actual);
+        }
+
+        private static string W(object v) { return Json.Write(v, false); }
+
+        public static int Main()
+        {
+            UnitTests();
+            JsonTests();
+            GeometryTests();
+            SketchTests();
+            FeatureTests();
+            ParameterTests();
+            Console.WriteLine(_passed + " passed, " + _failed + " failed");
+            return _failed == 0 ? 0 : 1;
+        }
+
+        private static void UnitTests()
+        {
+            Near(Units.CmToMm(2.5), 25, "cm to mm");
+            Near(Units.RadToDeg(Math.PI), 180, "rad to deg");
+            Near(Units.Cm3ToMm3(1.2), 1200, "cm3 to mm3");
+            Near(Units.Cm2ToMm2(3), 300, "cm2 to mm2");
+            Near(Units.Clean(1.0000000000000002), 1, "noise");
+            Check(W(Units.Point2Mm(1, 2.5)) == "[10,25]", "point2 " + W(Units.Point2Mm(1, 2.5)));
+            Check(W(Units.CmToMm(-0.0)) == "0", "negative zero");
+        }
+
+        private static void JsonTests()
+        {
+            JObj o = new JObj().Add("a", 1).Add("b", "x\"y\n").Add("c", new JArr(1.5, true, null)).Add("d", new JObj());
+            Check(W(o) == "{\"a\":1,\"b\":\"x\\\"y\\n\",\"c\":[1.5,true,null],\"d\":{}}", "json " + W(o));
+            bool threw = false;
+            try { W(double.NaN); } catch (ArgumentException) { threw = true; }
+            Check(threw, "NaN is refused");
+            o.Add("a", 2);
+            Check(W(o).StartsWith("{\"a\":2,"), "Add replaces and keeps the place");
+            Check(W(new JArr()) == "[]", "empty array");
+        }
+
+        private static void GeometryTests()
+        {
+            double off;
+            Check(Geo.ClassifyPlane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 }, out off) == "XY", "XY plane");
+            Check(Geo.ClassifyPlane(new double[] { 0, 0, 5 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 }, out off) == "XY" && off == 5, "XY offset");
+            Check(Geo.ClassifyPlane(new double[] { 0, 7, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, -1 }, out off) == "XZ" && off == 7, "XZ offset");
+            Check(Geo.ClassifyPlane(new double[] { 3, 0, 0 }, new double[] { 0, 1, 0 }, new double[] { 0, 0, 1 }, out off) == "YZ" && off == 3, "YZ offset");
+            Check(Geo.ClassifyPlane(new double[] { 1, 0, 5 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 }, out off) == null, "shifted in plane is not an origin plane");
+            Check(Geo.ClassifyPlane(new double[] { 0, 0, 0 }, new double[] { 0, 1, 0 }, new double[] { 1, 0, 0 }, out off) == null, "swapped axes");
+            Near(Geo.CcwSweepRad(0, 0, 1, 0, 0, 1), Math.PI / 2, "quarter turn");
+            Near(Geo.CcwSweepRad(0, 0, 0, 1, 1, 0), 3 * Math.PI / 2, "three quarters");
+            Check(!Geo.ArcEndsSwapped(0, 0, 1, 0, 0, 1, Math.PI / 2), "ccw arc keeps its ends");
+            Check(Geo.ArcEndsSwapped(0, 0, 0, 1, 1, 0, Math.PI / 2), "cw arc swaps its ends");
+        }
+
+        private static void SketchTests()
+        {
+            SketchBuilder sb = new SketchBuilder("t1", "Sketch1", false);
+            sb.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            string l1 = sb.AddLine(0, 0, 4, 0, false);
+            string l2 = sb.AddLine(4, 0, 4, 3, true);
+            string c1 = sb.AddCircle(1, 1, 0.5, false);
+            string a1 = sb.AddArc(0, 0, 0, 1, 1, 0, 1, Math.PI / 2, false); // clockwise as drawn: ends swap
+            sb.AddPoint(4, 3);   // used by a line: dropped
+            sb.AddPoint(9, 9);   // free: kept
+            Check(l1 == "l1" && l2 == "l2" && c1 == "c1" && a1 == "a1", "entity ids");
+            Check(sb.Find(SketchBuilder.LineKey(4, 0, 0, 0)) == "l1", "a line is found with its ends reversed");
+            Check(sb.Find(SketchBuilder.CircleKey(1, 1, 0.5)) == "c1", "circle key");
+            Check(sb.Find(SketchBuilder.ArcKey(0, 0, 1, 1, 0, 0, 1)) == "a1", "arc key either way round");
+            Check(sb.Find("L:none") == null, "unknown key");
+            string json = W(sb.Build());
+            Check(json.Contains("\"start\":[10,0]"), "swapped arc starts at the old end: " + json);
+            Check(json.Contains("\"sweep_deg\":90"), "arc sweep");
+            Check(json.Contains("\"points\":[{\"id\":\"p2\",\"position\":[90,90]}]"), "free point only: " + json);
+            Check(json.Contains("\"standard\":\"XY\""), "standard plane");
+            Check(json.Contains("\"end\":[40,30]"), "line end in mm");
+        }
+
+        private static void FeatureTests()
+        {
+            Region r = new Region();
+            Loop outer = new Loop(true);
+            outer.Curves.AddRange(new string[] { "l1", "l2" });
+            r.Loops.Add(outer);
+            List<Region> regions = new List<Region>();
+            regions.Add(r);
+            JObj ext = ModelBuilder.Extrude("t2", "Extrusion1", false, "t1", regions, "new", ModelBuilder.DistanceExtent(1.5, "positive"), 0);
+            string j = W(ext);
+            Check(j.Contains("\"distance_mm\":15") && j.Contains("\"direction\":\"positive\""), "extrude distance: " + j);
+            Check(j.Contains("\"profiles\":[{\"loops\":[{\"outer\":true,\"curves\":[\"l1\",\"l2\"]}]}]"), "extrude profiles: " + j);
+            Check(ModelBuilder.FlipDirection("positive") == "negative" && ModelBuilder.FlipDirection("symmetric") == "symmetric", "flip");
+
+            bool threw = false;
+            try { ModelBuilder.DistanceExtent(0, "positive"); } catch (InvalidOperationException) { threw = true; }
+            Check(threw, "zero distance is refused");
+            threw = false;
+            try { ModelBuilder.Revolve("t3", "Rev", false, "t1", regions, "l1", 7.0, "new"); } catch (InvalidOperationException) { threw = true; }
+            Check(threw, "a revolve over 360 degrees is refused");
+            Check(W(ModelBuilder.Revolve("t3", "Rev", false, "t1", regions, "l1", Math.PI, "new")).Contains("\"angle_deg\":180"), "revolve angle");
+
+            List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
+            List<double[]> pts = new List<double[]>();
+            pts.Add(new double[] { 1, 2, 3 });
+            sets.Add(new KeyValuePair<double, List<double[]>>(0.2, pts));
+            string fj = W(ModelBuilder.Fillet("t4", "Fillet1", false, sets));
+            Check(fj.Contains("\"radius_mm\":2") && fj.Contains("\"point\":[10,20,30]"), "fillet: " + fj);
+
+            List<double[]> pos = new List<double[]>();
+            pos.Add(new double[] { 1, 1, 0 });
+            JObj hole = ModelBuilder.Hole("t5", "Hole1", false, "counterbore", pos, new double[] { 0, 0, -2 }, 0.5,
+                new JObj().Add("type", "through_all"), 1.0, 0.3, 0, 0);
+            string hj = W(hole);
+            Check(hj.Contains("\"direction\":[0,0,-1]") && hj.Contains("\"counterbore_diameter_mm\":10") && hj.Contains("\"counterbore_depth_mm\":3"), "hole: " + hj);
+
+            string uj = W(ModelBuilder.Unsupported("t6", "Shell1", false, "ShellFeature", "not supported yet"));
+            Check(uj.Contains("\"kind\":\"unsupported\"") && uj.Contains("\"fusion_type\":\"ShellFeature\""), "unsupported: " + uj);
+
+            JArr bodies = new JArr();
+            bodies.Add(ModelBuilder.Body("Body1", 12, 38, new double[] { 2, 1.5, 0.5 }));
+            JObj root = ModelBuilder.Root("2016", "Part1", new JArr(), new JArr(), bodies, new string[] { "one warning" }, null);
+            string rj = W(root);
+            Check(rj.StartsWith("{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"inventor\""), "root: " + rj);
+            Check(rj.Contains("\"volume_mm3\":12000") && rj.Contains("\"area_mm2\":3800") && rj.Contains("\"center_of_mass_mm\":[20,15,5]"), "body in mm: " + rj);
+            Check(!rj.Contains("work_geometry"), "no work geometry when none");
+        }
+
+        private static void ParameterTests()
+        {
+            string p = W(ModelBuilder.Parameter("L", "user", "40 mm", "mm", 4.0, ""));
+            Check(p.Contains("\"quantity\":\"length\"") && p.Contains("\"value\":40"), "length parameter: " + p);
+            string a = W(ModelBuilder.Parameter("A", "user", "90 deg", "deg", Math.PI / 2, ""));
+            Check(a.Contains("\"quantity\":\"angle\"") && a.Contains("\"value\":90"), "angle parameter: " + a);
+            string n = W(ModelBuilder.Parameter("N", "user", "4 ul", "ul", 4, "count"));
+            Check(n.Contains("\"expression\":\"4\"") && n.Contains("\"unit\":\"\"") && n.Contains("\"comment\":\"count\""), "unitless parameter: " + n);
+            Check(ModelBuilder.Quantity("in") == "length" && ModelBuilder.Quantity("") == "unitless", "quantity");
+        }
+    }
+}

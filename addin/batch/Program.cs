@@ -1,0 +1,77 @@
+using System;
+using System.IO;
+using Inventor;
+using Path = System.IO.Path;
+
+namespace Dutchman.Export.Inv
+{
+    /// <summary>
+    /// A command-line entry point for tests: attach to the Inventor that is already running, open one part (hidden),
+    /// export it, and close only that document.
+    ///   dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
+    /// writes OUT-BASE.model.json (and with --emit the script via the module program).
+    /// It never starts or quits Inventor and never closes a document it did not open.
+    /// </summary>
+    public static class Program
+    {
+        public static int Main(string[] args)
+        {
+            if (args.Length < 2)
+            {
+                Console.Error.WriteLine("usage: dutchman-export-inventor-batch PART.ipt OUT-BASE [--emit]");
+                return 2;
+            }
+            string part = Path.GetFullPath(args[0]);
+            string outBase = Path.GetFullPath(args[1]);
+            bool emit = args.Length > 2 && args[2] == "--emit";
+            Inventor.Application app;
+            try
+            {
+                app = (Inventor.Application)System.Runtime.InteropServices.Marshal.GetActiveObject("Inventor.Application");
+            }
+            catch (Exception)
+            {
+                Console.Error.WriteLine("error: Inventor is not running");
+                return 3;
+            }
+            Document doc = null;
+            bool weOpened = false;
+            try
+            {
+                foreach (Document d in app.Documents)
+                {
+                    if (string.Equals(d.FullFileName, part, StringComparison.OrdinalIgnoreCase)) { doc = d; break; }
+                }
+                if (doc == null)
+                {
+                    doc = app.Documents.Open(part, false);
+                    weOpened = true;
+                }
+                PartDocument pd = doc as PartDocument;
+                if (pd == null)
+                {
+                    Console.Error.WriteLine("error: not a part document");
+                    return 4;
+                }
+                string script = outBase + ExportService.ScriptSuffix;
+                ExportResult r = emit ? ExportService.Export(app, pd, script) : ExportService.ExportModel(app, pd, script);
+                Console.WriteLine("model " + r.ModelPath);
+                foreach (string m in r.Messages) Console.WriteLine("note " + m);
+                if (r.Validated.HasValue) Console.WriteLine("validated " + (r.Validated.Value ? "true" : "false"));
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("error: " + ex.Message);
+                return 1;
+            }
+            finally
+            {
+                if (weOpened && doc != null)
+                {
+                    try { doc.Close(true); } catch (Exception) { }
+                }
+            }
+        }
+    }
+}
