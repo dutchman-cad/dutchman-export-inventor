@@ -4,7 +4,14 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Docs
+
+- docs/inventor-part-mass.md records the 38 non-sheet-metal full17 mismatch rows, omitted-feature clusters, and limits of final-only mass diagnostics.
+
+
 ### Formats
+
+- Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.
 
