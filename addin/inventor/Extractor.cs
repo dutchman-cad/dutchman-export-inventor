@@ -1525,7 +1525,6 @@ namespace Dutchman.Export.Inv
             return item;
         }
 
-        private static double[] Coordinates(Point p) { return new[] { p.X, p.Y, p.Z }; }
 
         private JObj ReadSweep(PartFeature f, string name, bool suppressed)
         {
