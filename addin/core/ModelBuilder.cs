@@ -396,6 +396,33 @@ namespace Dutchman.Export
             return new JObj().Add("type", "distance").Add("distance_mm", mm).Add("direction", direction);
         }
 
+        // Inventor 2016 SetDistanceExtentTwo takes no direction: its side is
+        // opposite the first, even when ExtentTwo.Direction repeats the first.
+        public static JObj InventorTwoSidesExtent(double firstCm, double secondCm,
+            string firstDirection, bool flipped)
+        {
+            return DirectedTwoSidesExtent(firstCm, secondCm, firstDirection,
+                FlipDirection(firstDirection), flipped);
+        }
+
+        public static object ExtrusionProperty(Func<string, object> read, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                try { object value = read(name); if (value != null) return value; }
+                catch (Exception) { }
+            }
+            throw new InvalidOperationException("Extrusion: could not read any of " + String.Join(", ", names));
+        }
+
+        public static JObj ParallelPlaneExtent(double fromCm, double toCm)
+        {
+            if (Double.IsNaN(fromCm) || Double.IsInfinity(fromCm) ||
+                Double.IsNaN(toCm) || Double.IsInfinity(toCm))
+                throw new InvalidOperationException("Extrusion: non-finite plane offset");
+            return DistanceExtent(toCm - fromCm, toCm > fromCm ? "positive" : "negative");
+        }
+
         public static JObj TwoSidesExtent(double distanceCm, double distance2Cm)
         {
             double a = Units.CmToMm(Math.Abs(distanceCm)), b = Units.CmToMm(Math.Abs(distance2Cm));

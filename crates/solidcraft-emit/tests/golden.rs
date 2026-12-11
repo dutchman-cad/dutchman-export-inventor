@@ -718,3 +718,15 @@ fn variable_and_setback_fillet_goldens() {
 fn coil_native_inventor_matches_golden() {
     check("coil_native_inventor");
 }
+
+#[test]
+fn inventor_extrusion_options_match_goldens() {
+    for name in [
+        "inventor_from_to",
+        "inventor_to_plane",
+        "inventor_distance_from_plane",
+        "inventor_two_sides",
+    ] {
+        check(name);
+    }
+}
