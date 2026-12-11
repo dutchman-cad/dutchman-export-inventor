@@ -822,6 +822,33 @@ fn assembly_joint_goldens() {
 }
 
 #[test]
+fn inventor_slider_and_cylindrical_as_built_preserve_axis_and_limits() {
+    for (kind, limits) in [
+        ("slider", json!([[-20, 30]])),
+        ("cylindrical", json!([[-90, 180], [-20, 30]])),
+    ] {
+        let mut model = read(repo_root().join(format!("tests/models/joint_{kind}_as_built.json")));
+        model["source"]["app"] = json!("inventor");
+        let joint = &mut model["assembly"]["joints"][0];
+        joint["a"]["x"] = json!([0, 1, 0]);
+        joint["a"]["z"] = json!([1, 0, 0]);
+        joint["b"]["x"] = json!([0, 1, 0]);
+        joint["b"]["z"] = json!([1, 0, 0]);
+        joint["limits"] = limits.clone();
+        let result = emit(&model).unwrap();
+        let command = result.script["commands"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(command["command"], json!("joint.as_built"));
+        assert_eq!(command["params"]["type"], json!(kind));
+        assert_eq!(command["params"]["at"]["z"], json!([1, 0, 0]));
+        assert_eq!(command["params"]["limits"], limits);
+    }
+}
+
+#[test]
 fn joint_missing_occurrence_refuses_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["occurrence"] = json!("Absent");

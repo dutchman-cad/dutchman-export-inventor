@@ -45,6 +45,24 @@ namespace Dutchman.Export
             return new JObj().Add("occurrence", e.Occurrence).Add("point", e.Point).Add("x", x).Add("z", z);
         }
 
+        // joint.as_built retains only A's frame. Both source axes must therefore
+        // describe the same oriented line; otherwise dropping B changes the mate.
+        public static void CheckAsBuiltAxes(string kind, JObj a, JObj b)
+        {
+            if (kind != "slider" && kind != "cylindrical") return;
+            double[] az = (double[])a.Get("z"), bz = (double[])b.Get("z");
+            double[] ap = (double[])a.Get("point"), bp = (double[])b.Get("point");
+            double along = 0;
+            for (int i = 0; i < 3; ++i) along += (bp[i] - ap[i]) * az[i];
+            for (int i = 0; i < 3; ++i)
+            {
+                if (Math.Abs(az[i] - bz[i]) > 1e-7)
+                    throw new InvalidOperationException(kind + ": joint origin axes disagree; oriented as-built axis cannot be represented exactly");
+                if (Math.Abs(bp[i] - ap[i] - along * az[i]) > 1e-7)
+                    throw new InvalidOperationException(kind + ": joint origin axes are not coaxial; as-built axis cannot be represented exactly");
+            }
+        }
+
         private static double[] Unit(double[] v)
         {
             if (v == null || v.Length != 3) throw new InvalidOperationException("missing joint axis");

@@ -312,6 +312,7 @@ namespace Dutchman.Export.Inv
             JObj b = JointCompatibility.Frame(JointEntity(d.OriginTwo), kind);
             if ((string)a.Get("occurrence") == (string)b.Get("occurrence"))
                 throw new InvalidOperationException("joint joins an occurrence to itself");
+            JointCompatibility.CheckAsBuiltAxes(kind, a, b);
             var limits = new JArr();
             if (kind == "revolute" || kind == "cylindrical") limits.Add(JointLimits(d, true));
             if (kind == "slider" || kind == "cylindrical") limits.Add(JointLimits(d, false));

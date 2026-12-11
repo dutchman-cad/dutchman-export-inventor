@@ -33,6 +33,8 @@ All notable changes to this project are listed here.
 
 ### Assemblies
 
+- Refuse conflicting Inventor slider and cylindrical origin axes before as-built emission; preserve coaxial axes and limit channels. See docs/inventor-slider-cylindrical.md.
+
 - Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
 
 - Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.

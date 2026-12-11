@@ -31,6 +31,21 @@ namespace Dutchman.Export.Tests
                 }
             }
             Check(JointCompatibility.Kind("kSlideJointType") == "slider", "Inventor 2016 slide maps to slider");
+            foreach (string kind in new[] { "slider", "cylindrical" })
+            {
+                JObj a = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new double[3], Dir = new[] { 0.0, 0, 1 }, Occurrence = "Block:1" }, kind);
+                foreach (double offset in new[] { -20.0, 0, 30 })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { 0.0, 0, offset }, Dir = new[] { 0.0, 0, 2 }, Occurrence = "Block:2" }, kind);
+                    JointCompatibility.CheckAsBuiltAxes(kind, a, b);
+                }
+                foreach (bool reversed in new[] { false, true })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { reversed ? 0.0 : 1, 0, 0 }, Dir = new[] { 0.0, 0, reversed ? -1.0 : 1 }, Occurrence = "Block:2" }, kind);
+                    try { JointCompatibility.CheckAsBuiltAxes(kind, a, b); Check(false, "conflicting joint axes refused"); }
+                    catch (InvalidOperationException ex) { Check(ex.Message.Contains(kind), "axis refusal identifies joint kind"); }
+                }
+            }
             string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
             Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
             try { JointCompatibility.Kind("kUnknownJointType"); Check(false, "unknown joint refused"); }
