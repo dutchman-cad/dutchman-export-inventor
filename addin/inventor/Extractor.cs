@@ -1015,12 +1015,12 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSplit(PartFeature f, string name, bool suppressed)
         {
-            object tool = Property(f, "SplitTool");
+            object tool = SplitCompatibility.Tool(f);
             WorkPlane work = tool as WorkPlane;
             if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
-            if (!Convert.ToBoolean(Property(f, "SplitBody")))
+            if (!SplitCompatibility.IsBodySplit(f))
                 throw new UnsupportedException("Split: face splitting is not yet mapped to solid.split_face");
-            SurfaceBody body = Property(f, "SurfaceBody") as SurfaceBody;
+            SurfaceBody body = SplitCompatibility.Body(f) as SurfaceBody;
             if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
             Plane plane = WorkPlaneGeometry(work);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "split")
@@ -1275,7 +1275,7 @@ namespace Dutchman.Export.Inv
                 center.X - origin[0], circle.Radius, new[] { origin[0], origin[1], center.Z },
                 dimensions[0], dimensions[1], Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")),
-                ParameterValue(CoilCompatibility.Read(f, "TaperAngle")),
+                ParameterValue(CoilCompatibility.Taper(f)),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatStartType", "FlatStart")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")),
                 Operation((PartFeatureOperationEnum)CoilCompatibility.Read(f, "Operation")));
