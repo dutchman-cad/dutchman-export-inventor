@@ -265,14 +265,14 @@ namespace Dutchman.Export.Inv
             Exception descriptorError;
             try
             {
-                PartDocument part = occ.ReferencedDocumentDescriptor.ReferencedDocument as PartDocument;
+                PartDocument part = (PartDocument)occ.ReferencedDocumentDescriptor.ReferencedDocument;
                 if (part == null) throw new InvalidOperationException("not a PartDocument");
                 return part;
             }
             catch (Exception ex) { descriptorError = ex; }
             try
             {
-                PartDocument part = occ.Definition.Document as PartDocument;
+                PartDocument part = (PartDocument)occ.Definition.Document;
                 if (part == null) throw new InvalidOperationException("not a PartDocument");
                 return part;
             }
