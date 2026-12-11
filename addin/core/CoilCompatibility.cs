@@ -49,6 +49,54 @@ namespace Dutchman.Export
             return new[] { pitch, turns };
         }
 
+        // Project the section centre onto the infinite axis. Axis root points are
+        // arbitrary; the section, not the root, determines the helix's start.
+        public static double[] Frame(double[] origin, double[] axis, double[] center)
+        {
+            if (origin == null || axis == null || center == null ||
+                origin.Length != 3 || axis.Length != 3 || center.Length != 3)
+                throw new InvalidOperationException("CoilFeature: unreadable AxisEntity/Profile frame");
+            double scale = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                if (Double.IsNaN(origin[i]) || Double.IsInfinity(origin[i]) ||
+                    Double.IsNaN(axis[i]) || Double.IsInfinity(axis[i]) ||
+                    Double.IsNaN(center[i]) || Double.IsInfinity(center[i]))
+                    throw new InvalidOperationException("CoilFeature: unreadable AxisEntity/Profile frame");
+                scale = Math.Max(scale, Math.Abs(axis[i]));
+            }
+            if (scale == 0) throw new InvalidOperationException("CoilFeature: unreadable zero AxisEntity direction");
+            double[] z = new double[3];
+            double length = 0;
+            for (int i = 0; i < 3; i++) { z[i] = axis[i] / scale; length += z[i] * z[i]; }
+            length = Math.Sqrt(length);
+            double along = 0;
+            for (int i = 0; i < 3; i++) { z[i] /= length; along += (center[i] - origin[i]) * z[i]; }
+            double[] frame = new double[7];
+            double radius2 = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                frame[i] = origin[i] + along * z[i];
+                frame[i + 3] = z[i];
+                double radial = center[i] - frame[i];
+                radius2 += radial * radial;
+            }
+            frame[6] = Math.Sqrt(radius2);
+            return frame;
+        }
+
+        public static JObj Placed(JObj item, double[] frame, string sketchName)
+        {
+            // The existing emitter forwards native parameters unchanged. The
+            // evaluated profile placement supplies both radial phase and plane.
+            JObj parameters = (JObj)item.Get("parameters");
+            parameters.Add("axis", new JObj()
+                .Add("origin", Units.Point3Mm(frame[0], frame[1], frame[2]))
+                .Add("dir", new JArr(frame[3], frame[4], frame[5])))
+                .Add("sketch", sketchName);
+            return item;
+        }
+
         public static JObj Native(string id, string name, bool suppressed, double radiusCm,
             double sectionRadiusCm, double[] baseCm, double pitchCm, double turns,
             bool clockwise, bool reversed, double taper, bool flatStart, bool flatEnd, string operation)
