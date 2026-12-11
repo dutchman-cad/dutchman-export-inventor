@@ -108,8 +108,11 @@ namespace Dutchman.Export.Inv
                     dlg.Title = "Export to SolidCraft";
                     dlg.Filter = "SolidCraft script (*.solidcraft.json)|*.solidcraft.json";
                     dlg.FileName = baseName + ".solidcraft.json";
+                    // The dialog sees only ".json" as the extension and would append the filter's
+                    // ".solidcraft.json" again; keep the name the user chose and normalize it below.
+                    dlg.AddExtension = false;
                     if (dlg.ShowDialog() != DialogResult.OK) return;
-                    ExportResult r = ExportService.Export(_app, (Document)part, dlg.FileName);
+                    ExportResult r = ExportService.Export(_app, (Document)part, ExportService.ScriptPathFor(dlg.FileName));
                     string msg = "Model: " + r.ModelPath + "\n";
                     if (r.Emitted) msg += "Script: " + r.ScriptPath + "\n";
                     if (r.Validated.HasValue) msg += r.Validated.Value ? "Checked in SolidCraft: the body matches.\n" : "Checked in SolidCraft: the body does NOT match.\n";
