@@ -97,6 +97,29 @@ namespace Dutchman.Export
             return item;
         }
 
+        // The coil's own volume, two ways. Inventor sweeps the profile placed in a
+        // plane through the axis: volume = section area * centre circumference * turns
+        // (P23a/X10a: pi * 1 * 2*pi*10 * 4 = 789.57 mm3, the source body volume).
+        // A section kept normal to the helix is longer by sqrt(1 + (pitch / circumference)^2).
+        // The native coil command has no verified section orientation, and none of the
+        // nine exported coil rows matched, so a difference above the mass tolerance is
+        // refused with its size instead of exporting a coil of a different volume.
+        public static double SectionVolumeRatio(double radiusCm, double pitchCm)
+        {
+            double circumference = 2 * Math.PI * radiusCm;
+            return Math.Sqrt(1 + (pitchCm / circumference) * (pitchCm / circumference));
+        }
+
+        public static void CheckSectionVolume(double radiusCm, double pitchCm)
+        {
+            double ratio = SectionVolumeRatio(radiusCm, pitchCm);
+            if (Double.IsNaN(ratio) || Double.IsInfinity(ratio) || Math.Abs(ratio - 1) > 1e-6)
+                throw new InvalidOperationException("CoilSectionVolume: the profile lies in an axial plane (volume " +
+                    "section area x centre circumference x turns), but a SolidCraft coil section normal to the helix differs by " +
+                    String.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.000}%", (ratio - 1) * 100) +
+                    " for this pitch and radius; skipped");
+        }
+
         public static JObj Native(string id, string name, bool suppressed, double radiusCm,
             double sectionRadiusCm, double[] baseCm, double pitchCm, double turns,
             bool clockwise, bool reversed, double taper, bool flatStart, bool flatEnd, string operation)
