@@ -10,8 +10,28 @@ namespace Dutchman.Export.Tests
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
         public sealed class LegacyThreadInfo { public string Designation { get { return "M20"; } } }
+        public sealed class LimitParameter { public double Value { get; set; } }
+        public sealed class LinearLimits
+        {
+            public bool LinearPositionStartLimitEnabled { get; set; }
+            public bool LinearPositionEndLimitEnabled { get; set; }
+            public LimitParameter LinearPositionStartLimit { get; set; }
+            public LimitParameter LinearPositionEndLimit { get; set; }
+        }
         private static void AssemblyJointTests()
         {
+            var bounded = new LinearLimits { LinearPositionStartLimitEnabled = true,
+                LinearPositionEndLimitEnabled = true, LinearPositionStartLimit = new LimitParameter { Value = -2 },
+                LinearPositionEndLimit = new LimitParameter { Value = 3 } };
+            JArr read = JointCompatibility.ReadLimits(bounded, false);
+            Check((double)read[0] == -20 && (double)read[1] == 30, "separate Inventor linear limit switches");
+            bounded.LinearPositionEndLimitEnabled = false;
+            try { JointCompatibility.ReadLimits(bounded, false); Check(false, "one-sided limit refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("one-sided"), "one-sided limit named"); }
+            bounded.LinearPositionStartLimitEnabled = false;
+            Check(JointCompatibility.ReadLimits(bounded, false) == null, "disabled endpoints do not read parameters");
+            try { JointCompatibility.ReadLimits(new object(), false); Check(false, "missing switches refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("LinearPosition"), "missing switch named"); }
             string[] types = { "Rigid", "Rotational", "Slider", "Cylindrical", "Planar", "Ball" };
             string[] kinds = { "rigid", "revolute", "slider", "cylindrical", "planar", "ball" };
             for (int i = 0; i < types.Length; ++i)

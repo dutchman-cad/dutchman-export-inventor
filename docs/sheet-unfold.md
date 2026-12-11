@@ -8,7 +8,11 @@ The stationary planar face supplies a point in millimetres for `fixed`.
 Partial selections are refused by feature name with “unfold of selected bends:
 SolidCraft unfolds every bend only”. Missing or ambiguous inputs are refused.
 
-The shared `crates/solidcraft-emit` schema handling must also be copied to
-`dutchman-export-fusion` to keep that crate byte-identical between repositories.
+The shared emitter requires the input body to have an established replay name;
+`sheet_face.body_name` is passed through to the base sheet command. Unnamed or
+unknown bodies are refused before emitting unfold or refold commands.
+
+Shared files are synchronized with Fusion `shared-unfold` at `4a2f96f`.
+Inventor-only flange fixtures and their tests are documented in NOTES.md.
 Synthetic goldens cover command translation; Inventor 2016 compilation and
 Windows replay are required to verify the typed interop and geometry.

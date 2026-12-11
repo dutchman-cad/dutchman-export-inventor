@@ -54,6 +54,23 @@ namespace Dutchman.Export
             return new[] { v[0]/length, v[1]/length, v[2]/length };
         }
 
+        // Inventor exposes separate start/end switches, not HasLinearPositionLimits.
+        // Missing or one-sided limits must never silently become an unbounded channel.
+        public static JArr ReadLimits(object definition, bool angular)
+        {
+            string channel = angular ? "AngularPosition" : "LinearPosition";
+            bool start = Convert.ToBoolean(ThreadChamferCompatibility.Read("joint limits", definition,
+                channel + "StartLimitEnabled", "Has" + channel + "StartLimit"));
+            bool end = Convert.ToBoolean(ThreadChamferCompatibility.Read("joint limits", definition,
+                channel + "EndLimitEnabled", "Has" + channel + "EndLimit"));
+            if (!start && !end) return null;
+            if (start != end) throw new InvalidOperationException(channel + ": one-sided joint limits have no exact finite-pair mapping");
+            object low = ThreadChamferCompatibility.Read("joint limits", definition, channel + "StartLimit");
+            object high = ThreadChamferCompatibility.Read("joint limits", definition, channel + "EndLimit");
+            return Bounds(true, Convert.ToDouble(EdgeCompatibility.Property(low, "Value")),
+                Convert.ToDouble(EdgeCompatibility.Property(high, "Value")), angular);
+        }
+
         public static JArr Bounds(bool enabled, double low, double high, bool angular)
         {
             if (!enabled) return null;

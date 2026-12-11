@@ -13,7 +13,13 @@ All notable changes to this project are listed here.
 
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
+### Assemblies
+
+- Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
+
 ### Formats
+
+- Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
 
 - Map Inventor 2016 flange height datums to SolidCraft's by measurement: kHeightDatumInner is SolidCraft's `outer`, and kHeightDatumOuter is `outer` lowered by the sheet thickness times tan(angle/2), which removes a one-thickness error in the flange height; refuse outer datums past 90 degrees and the unmeasured tangent datum by name. See docs/inventor-flange-height.md.
 

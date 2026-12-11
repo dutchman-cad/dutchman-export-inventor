@@ -227,8 +227,6 @@ namespace Dutchman.Export.Inv
                         .Add("matrix_mm", local);
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); volumeUnverifiable = true; continue; }
-                if (!occ.Visible)
-                    refusals.Add(occ.Name + ": hidden occurrence cannot be exported while preserving assembly mass (the target has no component visibility); show it in Inventor and export again");
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
                 if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
@@ -334,12 +332,7 @@ namespace Dutchman.Export.Inv
 
         private static JArr JointLimits(dynamic d, bool angular)
         {
-            // A failed limit read is not an unbounded joint: let the caller refuse by name.
-            bool enabled = angular ? (bool)d.HasAngularPositionLimits : (bool)d.HasLinearPositionLimits;
-            if (!enabled) return null;
-            double low = angular ? (double)d.AngularPositionStartLimit.Value : (double)d.LinearPositionStartLimit.Value;
-            double high = angular ? (double)d.AngularPositionEndLimit.Value : (double)d.LinearPositionEndLimit.Value;
-            return JointCompatibility.Bounds(true, low, high, angular);
+            return JointCompatibility.ReadLimits((object)d, angular);
         }
 
         private static ConstraintEntity JointEntity(dynamic intent)

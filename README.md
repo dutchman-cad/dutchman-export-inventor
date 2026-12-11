@@ -123,6 +123,16 @@ cargo test --workspace
 Set `SOLIDCRAFT_CLI` to a `solidcraft-cli` binary to also check that each emitted script builds to the
 model's mass properties.
 
+Assembly relationship coverage for SolidCraft 0.61: slider and cylindrical joints
+use separate Inventor start/end limit switches. Distances convert from cm to mm;
+angles convert from radians to degrees. Disabled endpoints produce an unbounded channel; unreadable limits
+and one-sided limits are refused by joint name. Angle constraints remain refused
+because the target tilt relation cannot preserve Inventor's angle solution and
+reference-vector semantics. Tangent constraints have no exact target relation.
+Hidden occurrences retain their stored placement and geometry, with a named
+visibility-loss warning because the target has no occurrence visibility command.
+See [assembly capability evidence](docs/assembly-relation-capabilities.md).
+
 ## License
 
 Apache-2.0. See `LICENSE`.
