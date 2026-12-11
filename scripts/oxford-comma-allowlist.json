@@ -1,0 +1,32 @@
+[
+  {
+    "path": "README.md",
+    "text": ", a full or ",
+    "reason": "Two alternative revolve extents follow the axis item."
+  },
+  {
+    "path": "README.md",
+    "text": ", to a depth or ",
+    "reason": "Two alternative hole extents follow an introductory phrase."
+  },
+  {
+    "path": "CONTRIBUTING.md",
+    "text": ", open an issue first and ",
+    "reason": "Two coordinated actions follow a condition."
+  },
+  {
+    "path": "CONTRIBUTING.md",
+    "text": ", give counts and ",
+    "reason": "Two objects of an imperative after a conditional clause."
+  },
+  {
+    "path": "CONTRIBUTING.md",
+    "text": ", include a part that uses it and ",
+    "reason": "Two coordinated actions follow a condition."
+  },
+  {
+    "path": "CHANGELOG.md",
+    "text": ", user and ",
+    "reason": "Two parameter categories form one item of the outer list."
+  }
+]

@@ -12,6 +12,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  lint:
+    name: English prose lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: python scripts/check-oxford-comma.py
+      - run: python -m pytest -q scripts/test_oxford_comma.py
+
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -69,7 +81,9 @@ jobs:
         run: cargo test --workspace -- --nocapture
       - name: Build the golden scripts in SolidCraft
         run: |
-          for f in tests/golden/*.solidcraft.json; do
+          # Run each script from its folder, so the STEP sidecars it names resolve.
+          cd tests/golden
+          for f in *.solidcraft.json; do
             echo "== $f"
             "$SOLIDCRAFT_CLI" eval "$f" > /dev/null
           done
@@ -98,7 +112,7 @@ jobs:
       - name: Compare with the Fusion exporter
         env:
           # Fusion's first version is still on its skeleton branch. Change this to main once that has merged.
-          FUSION_REF: skeleton
+          FUSION_REF: main
         run: |
           base=https://raw.githubusercontent.com/dutchman-cad/dutchman-export-fusion/$FUSION_REF
           curl -fsSL "$base/model-schema/model.schema.json" -o /tmp/model.schema.json

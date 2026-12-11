@@ -8,7 +8,7 @@ we will work out how it fits.
 
 GitHub runners have no Inventor. CI builds and tests the pure logic and the Rust program, but the
 part that talks to Inventor can only be checked on a machine with Inventor 2016. So a pull request that
-touches `addin/inventor/`, `addin/batch/` or the `.addin` manifest is merged only with a **recorded smoke
+touches `addin/inventor/`, `addin/batch/`, or the `.addin` manifest is merged only with a **recorded smoke
 run** in the pull request: what was run, on which part files, and the result.
 
 The smoke run is: build with `addin/build.ps1`, start Inventor (your own instance, with nothing else open
@@ -17,14 +17,14 @@ paste the printed lines (`model ...`, notes) and the part names. Where the parts
 and the warnings that were printed. For a change that adds a feature kind, include a part that uses it and the
 mass-property comparison from `validate`.
 
-`tools/xps-smoke.sh` and `tools/xps/` are the scripts the maintainers use on their Inventor machine; they
+`tools/windows-*.sh` and `tools/windows/` are the scripts the maintainers use on their Windows Inventor test machine (described by environment variables, see `tools/WINDOWS-RUN.md`); they
 follow its rules (only our own Inventor instance, never close a document we did not open).
 
 ## Setup
 
 - Rust (see `rust-version` in `Cargo.toml`) for the program and `solidcraft-emit`.
 - The .NET SDK for the logic project and its tests. The code is C# 5 (the Inventor machine's compiler),
-  so no `?.`, string interpolation or expression-bodied members.
+  so no `?.`, string interpolation, or expression-bodied members.
 - Optional: `solidcraft-cli` from a SolidCraft release, and `SOLIDCRAFT_CLI` pointing at it.
 - To build the add-in: Inventor 2016 (the add-in compiles against its `Autodesk.Inventor.Interop.dll`).
 

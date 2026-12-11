@@ -109,7 +109,7 @@ namespace Dutchman.Export.Inv
                     dlg.Filter = "SolidCraft script (*.solidcraft.json)|*.solidcraft.json";
                     dlg.FileName = baseName + ".solidcraft.json";
                     if (dlg.ShowDialog() != DialogResult.OK) return;
-                    ExportResult r = ExportService.Export(_app, part, dlg.FileName);
+                    ExportResult r = ExportService.Export(_app, (Document)part, dlg.FileName);
                     string msg = "Model: " + r.ModelPath + "\n";
                     if (r.Emitted) msg += "Script: " + r.ScriptPath + "\n";
                     if (r.Validated.HasValue) msg += r.Validated.Value ? "Checked in SolidCraft: the body matches.\n" : "Checked in SolidCraft: the body does NOT match.\n";
@@ -153,7 +153,7 @@ namespace Dutchman.Export.Inv
         {
             try
             {
-                ExportService.ExportModel(_server.App, part, scriptPath);
+                ExportService.ExportModel(_server.App, (Document)part, scriptPath);
                 return "";
             }
             catch (Exception ex)

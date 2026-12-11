@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 
@@ -8,20 +9,158 @@ namespace Dutchman.Export
     {
         public bool Outer;
         public List<string> Curves = new List<string>();
+        public List<double[]> Boundary = new List<double[]>();
+        public double BoundaryError;
+        public List<BoundaryPiece> Pieces = new List<BoundaryPiece>();
 
         public Loop(bool outer) { Outer = outer; }
+    }
+
+    // Internal topology only; never serialized into the neutral model.
+    public sealed class BoundaryPiece
+    {
+        public string Parent;
+        public double Min, Max;
+        public double[] Start, End;
     }
 
     /// <summary>One region of a sketch: an outer loop and the loops inside it.</summary>
     public sealed class Region
     {
         public List<Loop> Loops = new List<Loop>();
+        public double[] Point;
+        public int SourceRegionCount;
     }
 
     /// <summary>Builds the neutral model (dutchman-export.model/1) from plain numbers in Inventor's units (cm, radians).</summary>
     public static class ModelBuilder
     {
         public const string Schema = "dutchman-export.model/1";
+
+        // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
+        // The caller supplies the CAD property accessor so this diagnostic contract can
+        // be exercised without Inventor. Probe names are not claims of API availability:
+        // failed reads are included explicitly and must never authorize emission.
+        // Only missing/null members advance the chain. Once a value is read,
+        // semantic validation belongs to the caller and must not select another alias.
+        public static object ReadAlias(string feature, Func<string, object> read, params string[] paths)
+        {
+            var failures = new List<string>();
+            foreach (string path in paths)
+            {
+                try
+                {
+                    object value = read(path);
+                    if (value != null) return value;
+                    failures.Add(path + "=null");
+                }
+                catch (Exception) { failures.Add(path + "=unavailable"); }
+            }
+            throw new InvalidOperationException(feature + ": no readable member; tried " + String.Join(", ", failures.ToArray()));
+        }
+
+        public static string FlangeAudit(bool contour, Func<string, object> read)
+        {
+            var paths = new List<string> {
+                "BendRadius", "BendOptions.ReliefShape", "BendOptions.ReliefWidth",
+                "BendOptions.ReliefDepth", "EdgeSet.ExtentType", "EdgeSet.WidthExtent",
+                "EdgeSet.Offset", "CornerOptions.MiterType", "CornerOptions.GapSize",
+                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize"
+            };
+            if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
+                "Extent", "Extent.Distance", "Extent.Direction" });
+            else paths.AddRange(new[] { "Edges", "HeightExtent", "HeightExtent.Type",
+                "HeightExtent.Distance", "HeightExtent.Distance.Value", "HeightExtent.Direction",
+                "FlangeAngle", "BendPosition", "HeightDatum" });
+            var results = new List<string>();
+            foreach (string path in paths)
+            {
+                try
+                {
+                    object value = read(path);
+                    // Avoid COM ToString (often only System.__ComObject) and do not
+                    // serialize source geometry or unconverted CAD parameters.
+                    results.Add(path + (value == null ? "=null" : "=read"));
+                }
+                catch (Exception) { results.Add(path + "=unavailable"); }
+            }
+            return "source flange options: " + String.Join(", ", results.ToArray());
+        }
+
+        // Reader-first refusal contract. Every requested source field is attempted,
+        // even when an earlier COM property is unavailable. Values stay private.
+        public static string FeatureReadRefusal(string feature, Func<string, object> read)
+        {
+            string[] paths;
+            switch (feature)
+            {
+                case "ThreadFeature": paths = new[] { "ThreadInfo", "ThreadInfo.ThreadDesignation", "ThreadInfo.Internal", "ThreadedFace", "FullDepth", "ThreadDepth", "Modeled" }; break;
+                case "FaceDraftFeature": paths = new[] { "Faces", "PullDirection", "DraftAngle", "NeutralPlane", "Direction" }; break;
+                case "RibFeature": paths = new[] { "Profile", "Thickness", "ThicknessDirection", "Extent", "Direction", "IsWeb" }; break;
+                case "EmbossFeature": paths = new[] { "Profile", "Depth", "EmbossType", "Face", "WrapFace" }; break;
+                case "CornerRoundFeature": paths = new[] { "Definition.Radius", "Definition.Edges", "Definition.CornerRoundEdgeSets", "Definition.CornerRoundEdgeSets.Count" }; break;
+                case "CoilFeature": paths = new[] { "ExtentType", "Profile", "AxisEntity", "Extent", "ClockwiseRotation", "AxisDirectionReversed", "FlatStartType", "FlatEndType", "TaperAngle", "Operation" }; break;
+                case "SweepFeature": paths = new[] { "Definition.Profile", "Definition.Path", "Definition.SweepType", "Definition.Orientation", "Definition.TwistAngle", "Definition.TaperAngle", "Definition.Operation" }; break;
+                case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;
+                case "LoftFeature": paths = new[] { "Definition.Sections", "Definition.LoftRails", "Definition.Closed", "Definition.Operation" }; break;
+                case "FromToExtent": paths = new[] { "FromEntity", "ToEntity", "ExtendFromFace", "ExtendToFace" }; break;
+                default: throw new ArgumentException("unknown feature refusal: " + feature);
+            }
+            var fields = new List<string>();
+            foreach (string path in paths)
+            {
+                try { fields.Add(path + (read(path) == null ? "=null" : "=read")); }
+                catch (Exception) { fields.Add(path + "=unavailable"); }
+            }
+            return feature + ": source topology and options have no verified exact mapping; " + String.Join(", ", fields.ToArray());
+        }
+
+        public static string TaperRefusal(double degrees, string side)
+        {
+            if (double.IsNaN(degrees) || double.IsInfinity(degrees))
+                return "ExtrudeFeature: " + side + " taper angle is not finite";
+            return "ExtrudeFeature: " + side + " taper angle " + degrees.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                + " degrees has no verified Inventor/SolidCraft sign and corner mapping";
+        }
+
+        // A null COM result is not evidence of a usable property. Keep every
+        // attempted spelling in the refusal so the next source probe is actionable.
+        public static object FlangeRead(string field, Func<string, object> read, params string[] paths)
+        {
+            foreach (string path in paths)
+            {
+                try { object value = read(path); if (value != null) return value; }
+                catch (Exception) { }
+            }
+            throw new InvalidOperationException("flange " + field + " unavailable; tried " + String.Join(", ", paths));
+        }
+
+        public static string FlangeOption(string option, string value)
+        {
+            switch (option + ":" + value)
+            {
+                case "bend position:kBendFromAdjacentFace": return "outside";
+                case "bend position:kBendInsideFace": return "inside";
+                case "bend position:kBendOutsideFace": return "material_outside";
+                case "height datum:kOuterVirtualSharp": return "outer";
+                case "height datum:kInnerVirtualSharp": return "inner";
+                case "height datum:kTangent": return "tangent";
+                case "relief:kRectangularReliefShape": return "rectangular";
+                case "relief:kRoundReliefShape": return "obround";
+                case "relief:kTearReliefShape": return "tear";
+                default: throw new InvalidOperationException("flange " + option + " has no exact mapping: " + value);
+            }
+        }
+
+        public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
+        {
+            double angle = Units.RadToDeg(angleRad);
+            if (!(heightCm > 0) || double.IsInfinity(heightCm) || !(angle > 0 && angle <= 180)
+                || !(radiusCm >= 0) || double.IsInfinity(radiusCm))
+                throw new InvalidOperationException("flange distance, angle, or bend radius is invalid");
+            return new JObj().Add("height", Units.CmToMm(heightCm)).Add("angle", angle)
+                .Add("radius", Units.CmToMm(radiusCm));
+        }
 
         public static JObj Plane(double[] originCm, double[] xDir, double[] yDir)
         {
@@ -42,11 +181,58 @@ namespace Dutchman.Export
             return plane;
         }
 
+        // Chords approximate only the containment query, never the exported geometry.
+        // Clearance exceeds the arc sagitta, so accepted points are inside the true boundary.
+        public static void AddArcBoundary(Loop loop, double x, double y, double radius, double start, double sweep)
+        {
+            int n = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweep) / 0.006));
+            loop.BoundaryError = Math.Max(loop.BoundaryError, radius * (1 - Math.Cos(Math.Abs(sweep) / n / 2)));
+            for (int i = 0; i < n; i++)
+            {
+                double a = start + sweep*i/n, b = start + sweep*(i+1)/n;
+                loop.Boundary.Add(new[] { x+radius*Math.Cos(a), y+radius*Math.Sin(a),
+                    x+radius*Math.Cos(b), y+radius*Math.Sin(b) });
+            }
+        }
+
+        public static double[] InteriorPoint(Region region)
+        {
+            var edges = region.Loops.SelectMany(l => l.Boundary).ToList();
+            if (edges.Count == 0) throw new InvalidOperationException("empty region boundary");
+            double scale = edges.Max(e => Math.Max(Math.Abs(e[2]-e[0]), Math.Abs(e[3]-e[1])));
+            double margin = Math.Max(1e-7, Math.Max(scale*1e-7, region.Loops.Max(l => l.BoundaryError)*4));
+            foreach (double[] edge in edges)
+            {
+                double dx = edge[2]-edge[0], dy = edge[3]-edge[1], length = Math.Sqrt(dx*dx+dy*dy);
+                if (length == 0) continue;
+                for (double offset = length/4; offset > margin*2; offset /= 2)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double x = (edge[0]+edge[2])/2-side*dy/length*offset;
+                    double y = (edge[1]+edge[3])/2+side*dx/length*offset;
+                    bool inside = false, safe = true;
+                    foreach (double[] e in edges)
+                    {
+                        if ((e[1]>y) != (e[3]>y) && x < e[0]+(y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+                        double vx=e[2]-e[0], vy=e[3]-e[1], d=vx*vx+vy*vy;
+                        double t=d==0 ? 0 : Math.Max(0, Math.Min(1, ((x-e[0])*vx+(y-e[1])*vy)/d));
+                        double ax=x-e[0]-t*vx, ay=y-e[1]-t*vy;
+                        if (ax*ax+ay*ay <= margin*margin) { safe=false; break; }
+                    }
+                    if (safe && inside) return new[] { x,y };
+                }
+            }
+            throw new InvalidOperationException("no interior point with verified boundary clearance");
+        }
+
         public static JArr Profiles(IList<Region> regions)
         {
             JArr result = new JArr();
             foreach (Region region in regions)
             {
+                if (region.SourceRegionCount > regions.Count)
+                    throw new InvalidOperationException("profile_region_selection_mismatch: fewer regions than the source profile");
+                if (region.Point != null) { result.Add(new JObj().Add("point", Units.Point2Mm(region.Point[0], region.Point[1]))); continue; }
                 JArr loops = new JArr();
                 foreach (Loop l in region.Loops)
                 {
@@ -57,6 +243,122 @@ namespace Dutchman.Export
                 result.Add(new JObj().Add("loops", loops));
             }
             return result;
+        }
+
+        public static IList<Region> SelectLineRegions(IList<Region> source,
+            IList<double[]> lines, IDictionary<string, double[]> boundary, bool trimmed)
+        {
+            IList<Region> cells = ExactLineRegions(source, lines, boundary);
+            if (cells.Count < source.Count)
+                throw new InvalidOperationException("profile_region_selection_mismatch: fewer cells than the source profile");
+            bool splitBoundary = false;
+            foreach (double[] a in boundary.Values) foreach (double[] b in lines)
+            {
+                double dx = a[2]-a[0], dy = a[3]-a[1], ex = b[2]-b[0], ey = b[3]-b[1];
+                double den = dx*ey-dy*ex;
+                if (den == 0) continue;
+                double t = ((b[0]-a[0])*ey-(b[1]-a[1])*ex)/den;
+                double u = ((b[0]-a[0])*dy-(b[1]-a[1])*dx)/den;
+                if (t > 0 && t < 1 && u >= 0 && u <= 1) splitBoundary = true;
+            }
+            IList<Region> selected = trimmed || splitBoundary || cells.Count != source.Count ? cells : source;
+            foreach (Region region in selected) region.SourceRegionCount = source.Count;
+            return selected;
+        }
+
+        // Vertical slabs through the complete line arrangement. Between consecutive
+        // vertex/intersection x coordinates, line ordering cannot change. Each open
+        // y interval is strictly inside one cell; parity tests use the actual loops.
+        public static IList<Region> ExactLineRegions(IList<Region> regions,
+            IList<double[]> lines, IDictionary<string, double[]> boundary)
+        {
+            List<double> xs = new List<double>();
+            foreach (double[] a in lines) { xs.Add(a[0]); xs.Add(a[2]); }
+            foreach (double[] a in lines) foreach (double[] b in lines)
+            {
+                double dx = a[2]-a[0], dy = a[3]-a[1], ex = b[2]-b[0], ey = b[3]-b[1];
+                double den = dx*ey-dy*ex;
+                if (den == 0) continue;
+                double t = ((b[0]-a[0])*ey-(b[1]-a[1])*ex)/den;
+                double u = ((b[0]-a[0])*dy-(b[1]-a[1])*dx)/den;
+                if (t >= 0 && t <= 1 && u >= 0 && u <= 1) xs.Add(a[0]+t*dx);
+            }
+            xs.Sort();
+            List<Region> result = new List<Region>();
+            List<double[]> cells = new List<double[]>();
+            List<int> roots = new List<int>();
+            for (int i=1; i<xs.Count; i++)
+            {
+                if (xs[i] <= xs[i-1]) continue;
+                double x = xs[i-1]+(xs[i]-xs[i-1])/2;
+                if (!(x > xs[i-1] && x < xs[i])) throw new InvalidOperationException("profile slab cannot be resolved exactly");
+                List<double> ys = new List<double>();
+                foreach (double[] a in lines)
+                    if (x > Math.Min(a[0],a[2]) && x < Math.Max(a[0],a[2]))
+                        ys.Add(a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]));
+                ys.Sort();
+                for (int j=1; j<ys.Count; j++)
+                {
+                    if (ys[j] <= ys[j-1]) continue;
+                    double y = ys[j-1]+(ys[j]-ys[j-1])/2;
+                    if (!(y > ys[j-1] && y < ys[j])) throw new InvalidOperationException("profile interval cannot be resolved exactly");
+                    bool selected = false;
+                    foreach (Region region in regions)
+                    {
+                        bool inside = false;
+                        foreach (Loop loop in region.Loops) foreach (string id in loop.Curves)
+                        {
+                            double[] a = boundary[id];
+                            if ((a[0] > x) != (a[2] > x))
+                            {
+                                double hit = a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]);
+                                if (hit > y) inside = !inside;
+                            }
+                        }
+                        if (inside) selected = true;
+                    }
+                    if (selected)
+                    {
+                        double[] low = null, high = null;
+                        foreach (double[] a in lines)
+                        {
+                            if (!(x > Math.Min(a[0],a[2]) && x < Math.Max(a[0],a[2]))) continue;
+                            double hit = a[1]+(x-a[0])*(a[3]-a[1])/(a[2]-a[0]);
+                            if (hit == ys[j-1]) low = a;
+                            if (hit == ys[j]) high = a;
+                        }
+                        double xl=xs[i-1], xr=xs[i];
+                        double bl=LineY(low,xl), tl=LineY(high,xl), br=LineY(low,xr), tr=LineY(high,xr);
+                        int index = result.Count;
+                        roots.Add(index);
+                        for (int k=0; k<cells.Count; k++)
+                        {
+                            double[] prev=cells[k];
+                            if (prev[1] != xl) continue;
+                            double lo=Math.Max(prev[4],bl), hi=Math.Min(prev[5],tl);
+                            if (!(hi>lo)) continue;
+                            bool blocked=false;
+                            foreach (double[] a in lines)
+                                if (a[0]==xl && a[2]==xl && Math.Min(a[1],a[3])<hi && Math.Max(a[1],a[3])>lo) blocked=true;
+                            if (blocked) continue;
+                            int root=k;
+                            while (roots[root]!=root) root=roots[root];
+                            roots[root]=index;
+                        }
+                        cells.Add(new double[] {xl,xr,bl,tl,br,tr});
+                        result.Add(new Region { Point = new double[] { x,y } });
+                    }
+                }
+            }
+            if (result.Count == 0) throw new InvalidOperationException("profile has no strictly interior line cell");
+            List<Region> unique = new List<Region>();
+            for (int i=0; i<result.Count; i++) if (roots[i]==i) unique.Add(result[i]);
+            return unique;
+        }
+
+        private static double LineY(double[] line, double x)
+        {
+            return line[1]+(x-line[0])*(line[3]-line[1])/(line[2]-line[0]);
         }
 
         /// <summary>The operation name for the neutral model, or null for an operation it has no word for.</summary>
@@ -72,6 +374,50 @@ namespace Dutchman.Export
             }
         }
 
+        // Use the source loops, before profile selection is converted to interior points.
+        public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
+        {
+            if (operation != "new" || regions.Count < 2) return operation;
+            // Crossed-curve cells selected by interior points carry no closed loops.
+            // Only reject disconnection when every selected region has loop evidence.
+            if (regions.Any(region => region.Point != null && region.Loops.Count == 0)) return operation;
+            bool[] reached = new bool[regions.Count];
+            reached[0] = true;
+            Queue<int> pending = new Queue<int>();
+            pending.Enqueue(0);
+            while (pending.Count > 0)
+            {
+                int i = pending.Dequeue();
+                for (int j = 0; j < regions.Count; j++)
+                    if (!reached[j] && RegionsTouch(regions[i], regions[j]))
+                    { reached[j] = true; pending.Enqueue(j); }
+            }
+            if (reached.Any(value => !value))
+                throw new InvalidOperationException("extrude_disconnected_regions_one_body: Inventor keeps separate regions of one new-body extrude as one body with several lumps; SolidCraft would build one body per region");
+            return operation;
+        }
+
+        private static bool SamePoint(double[] a, double[] b)
+        {
+            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
+        }
+
+        private static bool RegionsTouch(Region a, Region b)
+        {
+            foreach (Loop x in a.Loops) foreach (Loop y in b.Loops)
+            {
+                if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
+                foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
+                {
+                    if (p.Parent != null && p.Parent == q.Parent &&
+                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
+                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
+                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>
         public static JObj DistanceExtent(double distanceCm, string direction)
         {
@@ -80,11 +426,49 @@ namespace Dutchman.Export
             return new JObj().Add("type", "distance").Add("distance_mm", mm).Add("direction", direction);
         }
 
+        // Inventor 2016 SetDistanceExtentTwo takes no direction: its side is
+        // opposite the first, even when ExtentTwo.Direction repeats the first.
+        public static JObj InventorTwoSidesExtent(double firstCm, double secondCm,
+            string firstDirection, bool flipped)
+        {
+            return DirectedTwoSidesExtent(firstCm, secondCm, firstDirection,
+                FlipDirection(firstDirection), flipped);
+        }
+
+        public static object ExtrusionProperty(Func<string, object> read, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                try { object value = read(name); if (value != null) return value; }
+                catch (Exception) { }
+            }
+            throw new InvalidOperationException("Extrusion: could not read any of " + String.Join(", ", names));
+        }
+
+        public static JObj ParallelPlaneExtent(double fromCm, double toCm)
+        {
+            if (Double.IsNaN(fromCm) || Double.IsInfinity(fromCm) ||
+                Double.IsNaN(toCm) || Double.IsInfinity(toCm))
+                throw new InvalidOperationException("Extrusion: non-finite plane offset");
+            return DistanceExtent(toCm - fromCm, toCm > fromCm ? "positive" : "negative");
+        }
+
         public static JObj TwoSidesExtent(double distanceCm, double distance2Cm)
         {
             double a = Units.CmToMm(Math.Abs(distanceCm)), b = Units.CmToMm(Math.Abs(distance2Cm));
             if (a <= 0 || b <= 0) throw new InvalidOperationException("a distance is zero");
             return new JObj().Add("type", "two_sides").Add("distance_mm", a).Add("distance2_mm", b);
+        }
+
+        public static JObj DirectedTwoSidesExtent(double firstCm, double secondCm,
+            string firstDirection, string secondDirection, bool flipped)
+        {
+            if ((firstDirection != "positive" && firstDirection != "negative") ||
+                (secondDirection != "positive" && secondDirection != "negative") ||
+                firstDirection == secondDirection)
+                throw new InvalidOperationException("two-sided extrusion extents must have opposite directions");
+            bool firstPositive = (firstDirection == "positive") != flipped;
+            return TwoSidesExtent(firstPositive ? firstCm : secondCm, firstPositive ? secondCm : firstCm);
         }
 
         public static JObj ThroughAllExtent(string direction)
@@ -103,18 +487,104 @@ namespace Dutchman.Export
         public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg)
         {
             return new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
-                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("operation", operation)
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("operation", operation)
                 .Add("extent", extent).Add("taper_deg", Units.Clean(taperDeg));
         }
 
         public static JObj Revolve(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string axisEntityId, double angleRad, string operation)
         {
             double deg = Units.RadToDeg(angleRad);
-            if (deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
+            if (double.IsNaN(deg) || double.IsInfinity(deg) || deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "revolve").Add("suppressed", suppressed)
-                .Add("sketch", sketchId).Add("profiles", Profiles(regions))
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount))
                 .Add("axis", new JObj().Add("type", "sketch_line").Add("entity", axisEntityId))
                 .Add("angle_deg", deg).Add("operation", operation);
+        }
+
+        public static JObj Coil(string id, string name, bool suppressed, string sketch,
+            IList<Region> regions, string axis, double pitchCm, double turns, bool clockwise,
+            bool reversed, double taperRad, string operation)
+        {
+            if (double.IsNaN(pitchCm) || double.IsInfinity(pitchCm) || pitchCm <= 0 ||
+                double.IsNaN(turns) || double.IsInfinity(turns) || turns <= 0)
+                throw new InvalidOperationException("coil pitch and revolutions must be finite and positive");
+            if (double.IsNaN(taperRad) || Math.Abs(taperRad) > 1e-12)
+                throw new InvalidOperationException("coil taper has no exact SolidCraft command");
+            if (regions.Count != 1 || regions[0].Loops.Count != 1)
+                throw new InvalidOperationException("coil requires one profile without holes");
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "coil").Add("suppressed", suppressed)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("axis", axis)
+                .Add("pitch_mm", Units.CmToMm(pitchCm)).Add("revolutions", turns)
+                .Add("clockwise", clockwise).Add("reversed", reversed).Add("operation", operation);
+        }
+
+        public static JObj Sweep(string id, string name, bool suppressed, string sketch,
+            IList<Region> regions, string pathSketch, IList<string> path, string orientation, string operation)
+        {
+            if (orientation != "perpendicular" && orientation != "parallel")
+                throw new InvalidOperationException("sweep orientation has no exact translation");
+            if (path.Count == 0) throw new InvalidOperationException("sweep path is empty");
+            JArr curves = new JArr();
+            foreach (string curve in path) curves.Add(curve);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "sweep").Add("suppressed", suppressed)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("path_sketch", pathSketch)
+                .Add("path", curves).Add("orientation", orientation).Add("operation", operation);
+        }
+
+        // Keep COM read failures tied to the feature and property, rather than the
+        // runtime's unhelpful InvokeDispMethod/ForwardCallToInvokeMember frame.
+        public static T RequiredEdgeValue<T>(string feature, string property, Func<T> read)
+        {
+            try
+            {
+                T value = read();
+                if (object.Equals(value, null)) throw new InvalidOperationException("null value");
+                return value;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(feature + "_read: " + property + ": " + ex.Message, ex);
+            }
+        }
+
+        public static JObj Chamfer(string id, string name, bool suppressed, string type,
+            double distanceCm, IList<double[]> pointsCm, double? second = null, bool? referenceFlip = null)
+        {
+            bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
+            if (type != "kEqualDistanceChamfer" && !two && !angle)
+                throw new InvalidOperationException("Chamfer_definition: " + type + ": reference face for unequal-distance or distance-angle chamfer is not mapped exactly");
+            if (two || angle)
+            {
+                if (!referenceFlip.HasValue || !second.HasValue || double.IsNaN(second.Value) || double.IsInfinity(second.Value) || second.Value <= 0 || (angle && second.Value >= Math.PI))
+                    throw new InvalidOperationException("Chamfer_definition: " + type + ": valid size and exact reference face required");
+            }
+            if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
+                throw new InvalidOperationException("Chamfer_distance: expected finite positive distance");
+            if (pointsCm == null || pointsCm.Count == 0)
+                throw new InvalidOperationException("Chamfer_edges: no readable edges");
+            JArr points = new JArr();
+            foreach (double[] p in pointsCm)
+            {
+                ValidateEdgePoint(p, "Chamfer");
+                points.Add(Units.Point3Mm(p[0], p[1], p[2]));
+            }
+            JObj result = new JObj().Add("id", id).Add("name", name).Add("kind", "chamfer")
+                .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distanceCm)).Add("edges", points);
+            if (two || angle) result.Add("reference_flip", referenceFlip.Value).Add(two ? "distance2_mm" : "angle_deg", two ? Units.CmToMm(second.Value) : Units.RadToDeg(second.Value));
+            return result;
+        }
+
+        public static bool ChamferReferenceFlip(double referenceZ, double otherZ)
+        {
+            if (double.IsNaN(referenceZ) || double.IsInfinity(referenceZ) || double.IsNaN(otherZ) || double.IsInfinity(otherZ) || Math.Abs(referenceZ - otherZ) < 1e-8)
+                throw new InvalidOperationException("Chamfer_reference_face: ambiguous upward face ordering");
+            return referenceZ < otherZ;
+        }
+
+        private static void ValidateEdgePoint(double[] point, string feature)
+        {
+            if (point == null || point.Length != 3 || point.Any(v => double.IsNaN(v) || double.IsInfinity(v)))
+                throw new InvalidOperationException(feature + "_edges: expected finite model-space point");
         }
 
         /// <summary>A fillet: each set is a radius (cm) and points (cm, model space), one on each edge.</summary>
@@ -124,12 +594,18 @@ namespace Dutchman.Export
             JArr edgeSets = new JArr();
             foreach (KeyValuePair<double, List<double[]>> s in sets)
             {
-                if (s.Value.Count == 0) throw new InvalidOperationException("a fillet with no readable edges");
+                if (double.IsNaN(s.Key) || double.IsInfinity(s.Key) || s.Key <= 0)
+                    throw new InvalidOperationException("Fillet_radius: expected finite positive radius");
+                if (s.Value == null || s.Value.Count == 0) throw new InvalidOperationException("a fillet with no readable edges");
                 JArr edges = new JArr();
-                foreach (double[] p in s.Value) edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
+                foreach (double[] p in s.Value)
+                {
+                    ValidateEdgePoint(p, "Fillet");
+                    edges.Add(new JObj().Add("point", Units.Point3Mm(p[0], p[1], p[2])));
+                }
                 edgeSets.Add(new JObj().Add("radius_mm", Units.CmToMm(s.Key)).Add("edges", edges));
             }
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "fillet").Add("suppressed", suppressed).Add("edge_sets", edgeSets).Add("tangent_chain", false);
         }
 
         public static JObj Hole(string id, string name, bool suppressed, string holeType, IList<double[]> positionsCm, double[] direction,
@@ -155,10 +631,97 @@ namespace Dutchman.Export
             return o;
         }
 
+        public static string MirrorPrincipalPlane(double[] origin, double[] normal)
+        {
+            double[] n = Geo.Normalize(normal);
+            for (int axis = 0; axis < 3; axis++)
+                if (Math.Abs(Math.Abs(n[axis]) - 1) < 1e-12 &&
+                    Math.Abs(n[(axis+1)%3]) < 1e-12 && Math.Abs(n[(axis+2)%3]) < 1e-12 &&
+                    Math.Abs(origin[axis]) < 1e-12)
+                    return new[] { "YZ", "XZ", "XY" }[axis];
+            throw new InvalidOperationException("Mirror_plane: offset and oblique planes have no verified exact mapping");
+        }
+
+        public static JObj MirrorPlane(double[] origin, double[] normal)
+        {
+            if (origin == null || origin.Length != 3 || normal == null || normal.Length != 3)
+                throw new InvalidOperationException("Mirror_plane: expected three coordinates");
+            foreach (double value in origin)
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                    throw new InvalidOperationException("Mirror_plane: nonfinite origin");
+            double[] n = Geo.Normalize(normal);
+            return new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
+                .Add("normal", Units.Vector3(n[0], n[1], n[2]));
+        }
+
+        public static JArr PatternSkips(bool[] suppressed, int count, int secondCount)
+        {
+            var skip = new JArr();
+            bool any = Array.Exists(suppressed, delegate(bool value) { return value; });
+            if (!any) return skip;
+            if (secondCount != 1)
+                throw new InvalidOperationException("pattern_skipped_instances: two-direction element ordering is unverified");
+            // Inventor collections may include the seed or only the generated copies.
+            int first = suppressed.Length == count ? 1 : suppressed.Length == count - 1 ? 2 : 0;
+            if (first == 0)
+                throw new InvalidOperationException("pattern_skipped_instances: element count differs from placement count");
+            for (int i = 0; i < suppressed.Length; i++)
+                if (suppressed[i])
+                {
+                    if (i + first == 1)
+                        throw new InvalidOperationException("pattern_skipped_instances: seed suppression is not representable");
+                    skip.Add(i + first);
+                }
+            return skip;
+        }
+
+        public static JObj PatternDirection(double[] vector, double count, double distanceCm,
+            bool extent, bool natural)
+        {
+            if (count < 1 || count != Math.Truncate(count) || count > 10000)
+                throw new InvalidOperationException("pattern_count: expected an integer from 1 to 10000");
+            if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
+                throw new InvalidOperationException("pattern_distance: expected a positive distance");
+            double[] d = Geo.Normalize(vector);
+            double sign = natural ? 1 : -1;
+            return new JObj().Add("dir", Units.Vector3(sign*d[0], sign*d[1], sign*d[2]))
+                .Add("count", (int)count).Add("distance", extent ? "count_extent" : "count_spacing")
+                .Add(extent ? "extent" : "spacing", Units.CmToMm(distanceCm));
+        }
+
+        public static JObj Pattern(string id, string name, bool suppressed, bool circular,
+            bool bodies, JArr parents, JObj parameters)
+        {
+            if (parents.Count == 0) throw new InvalidOperationException("pattern_parents: no readable parents");
+            parameters.Add(bodies ? "bodies" : "features", parents).Add("name", name);
+            return new JObj().Add("id", id).Add("name", name).Add("suppressed", suppressed)
+                .Add("kind", circular ? "circular_pattern" : "rectangular_pattern").Add("parameters", parameters);
+        }
+
         /// <summary>
         /// A feature the neutral model has no kind for. The schema's own name for the field is fusion_type; it holds the
         /// source application's type name, here Inventor's. source_type repeats it under a neutral name.
         /// </summary>
+        public static string UnsupportedReason(string type)
+        {
+            switch (type)
+            {
+                case "FaceFeature": return "sheet-metal face thickness, side, bend radius, and unfold rule are not translated";
+                case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction, and relief are not translated exactly";
+                case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief, and unfold rule are not translated exactly";
+                case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
+                case "CoilFeature": return "coil axis, pitch, turns, taper, and end conditions are not translated";
+                case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count, and suppressed instances are not translated";
+                case "CircularPatternFeature": return "circular pattern axis, angular spacing, and suppressed instances are not translated";
+                case "SweepFeature": return "sweep path, orientation, and twist are not translated";
+                case "SplitFeature": return "split tool and retained sides are not translated";
+                case "ShellFeature": return "shell removed faces, thickness, and direction are not translated";
+                case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
+                case "LoftFeature": return "loft sections, rails, and end conditions are not translated";
+                default: return "no exact geometry translation for " + type;
+            }
+        }
+
         public static JObj Unsupported(string id, string name, bool suppressed, string inventorType, string why)
         {
             JObj o = new JObj().Add("id", id).Add("name", name).Add("kind", "unsupported").Add("suppressed", suppressed)
@@ -205,8 +768,9 @@ namespace Dutchman.Export
 
         public static JObj Body(string name, double volumeCm3, double areaCm2, double[] centerCm)
         {
-            return new JObj().Add("name", name).Add("volume_mm3", Units.Cm3ToMm3(volumeCm3)).Add("area_mm2", Units.Cm2ToMm2(areaCm2))
-                .Add("center_of_mass_mm", Units.Point3Mm(centerCm[0], centerCm[1], centerCm[2]));
+            JObj body = new JObj().Add("name", name).Add("volume_mm3", Units.Cm3ToMm3(volumeCm3)).Add("area_mm2", Units.Cm2ToMm2(areaCm2));
+            if (centerCm != null) body.Add("center_of_mass_mm", Units.Point3Mm(centerCm[0], centerCm[1], centerCm[2]));
+            return body;
         }
 
         public static JObj Root(string appVersion, string document, JArr parameters, JArr timeline, JArr bodies, IList<string> warnings, JArr workGeometry)

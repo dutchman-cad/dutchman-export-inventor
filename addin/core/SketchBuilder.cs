@@ -31,7 +31,8 @@ namespace Dutchman.Export
 
         private static string R(double cm)
         {
-            return Math.Round(cm, 5).ToString("0.#####", CultureInfo.InvariantCulture).Replace("-0", "0");
+            // Preserve the sign and full precision: a rounded key can select a different curve.
+            return cm == 0 ? "0" : cm.ToString("R", CultureInfo.InvariantCulture);
         }
 
         private static string PointKey(double x, double y) { return R(x) + "," + R(y); }
