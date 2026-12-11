@@ -959,3 +959,37 @@ fn assembly_volume_mismatch_refuses_before_emission() {
     let error = emit(&model).unwrap_err();
     assert!(error.contains("assembly volume mismatch") && error.contains("999999999.000000"));
 }
+
+#[test]
+fn assembly_sketch_names_match_golden() {
+    check("assembly_sketch_names");
+    let model = read(repo_root().join("tests/models/assembly_sketch_names.json"));
+    let emitted = emit(&model).unwrap();
+    let commands = emitted.script["commands"].as_array().unwrap();
+    for (command, sketch) in [
+        ("solid.extrude", "Sketch1__component_1"),
+        ("solid.revolve", "Sketch1__component_2"),
+    ] {
+        let feature = commands.iter().find(|c| c["command"] == command).unwrap();
+        assert_eq!(feature["params"]["sketch"], sketch);
+    }
+}
+
+#[test]
+fn assembly_optional_placement_metadata_is_validated() {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let volume: f64 = model["assembly"]["documents"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["bodies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["volume_mm3"].as_f64().unwrap())
+        .sum::<f64>()
+        * 2.0;
+    model["bodies"] = json!([{"volume_mm3": volume, "center_of_mass_mm": [0, 0]}]);
+    assert!(emit(&model).unwrap_err().contains("placement metadata"));
+}

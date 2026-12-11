@@ -1098,6 +1098,74 @@ fn assembly_volume(assembly: &Value, items: &[Value], depth: usize) -> Result<f6
     Ok(total)
 }
 
+// SolidCraft owns geometry in the active component, but name lookup can still
+// encounter another component's sketch. Qualify definitions and all name references.
+fn qualify_commands(commands: &[Value], id: u64) -> Vec<Value> {
+    let mut names = HashMap::new();
+    let mut parameters = HashMap::new();
+    for command in commands {
+        for key in ["name", "body_name"] {
+            if let Some(name) = command["params"][key].as_str() {
+                let qualified = format!("{name}__component_{id}");
+                names.insert(name.to_string(), qualified.clone());
+                if command["command"] == "parameters.add" {
+                    parameters.insert(name.to_string(), qualified);
+                }
+            }
+        }
+    }
+    fn rewrite(
+        value: &mut Value,
+        names: &HashMap<String, String>,
+        parameters: &HashMap<String, String>,
+    ) {
+        match value {
+            Value::String(text) => {
+                if let Some(name) = names.get(text) {
+                    *text = name.clone();
+                } else {
+                    // Parameter expressions use identifiers, not substring replacement
+                    // (L must not rewrite Length or the mm unit).
+                    *text = text
+                        .split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .map(|part| {
+                            let end =
+                                part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+                            format!(
+                                "{}{}",
+                                parameters.get(end).map(String::as_str).unwrap_or(end),
+                                &part[end.len()..]
+                            )
+                        })
+                        .collect();
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    rewrite(value, names, parameters);
+                }
+            }
+            Value::Object(values) => {
+                for (key, value) in values {
+                    if !["command", "operation", "type", "unit", "quantity"].contains(&key.as_str())
+                    {
+                        rewrite(value, names, parameters);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    commands
+        .iter()
+        .cloned()
+        .map(|mut command| {
+            rewrite(&mut command, &names, &parameters);
+            command
+        })
+        .collect()
+}
+
 fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     if !refusals.is_empty() {
@@ -1173,7 +1241,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                             "component.create",
                             json!({"name":component,"parent":parent,"grounded":false}),
                         ));
-                        for command in arr_of(&emitted.script, "commands") {
+                        for command in &qualify_commands(arr_of(&emitted.script, "commands"), id) {
                             if command["command"] == "parameters.add" {
                                 let key = command["params"]["name"]
                                     .as_str()
@@ -1374,6 +1442,46 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             let mut expected = 0.0;
             for body in bodies {
                 expected += need_num(body, "volume_mm3", "assembly volume")?;
+                if let Some(bounds) = body.get("range_box_mm") {
+                    for key in ["min", "max"] {
+                        if bounds.get(key).is_none() {
+                            return Err(
+                                "assembly placement metadata: range box requires min and max"
+                                    .into(),
+                            );
+                        }
+                    }
+                    let min = bounds["min"].as_array();
+                    let max = bounds["max"].as_array();
+                    if let (Some(min), Some(max)) = (min, max) {
+                        if min
+                            .iter()
+                            .zip(max)
+                            .any(|(a, b)| a.as_f64().zip(b.as_f64()).map_or(false, |(a, b)| a > b))
+                        {
+                            return Err("assembly placement metadata: inverted range box".into());
+                        }
+                    }
+                }
+                for point in [
+                    body.get("center_of_mass_mm"),
+                    body.pointer("/range_box_mm/min"),
+                    body.pointer("/range_box_mm/max"),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if point.as_array().map_or(true, |p| {
+                        p.len() != 3
+                            || p.iter()
+                                .any(|v| v.as_f64().map_or(true, |n| !n.is_finite()))
+                    }) {
+                        return Err(
+                            "assembly placement metadata: expected three finite mm coordinates"
+                                .into(),
+                        );
+                    }
+                }
             }
             let actual = assembly_volume(assembly, arr_of(assembly, "occurrences"), 0)?;
             if !expected.is_finite()
