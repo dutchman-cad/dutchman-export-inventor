@@ -332,6 +332,8 @@ namespace Dutchman.Export.Tests
             public int XCount { get { return 5; } }
         }
         public sealed class ModernPatternDefinition { public int XCount { get { return 6; } } }
+        // Inventor 2016 rectangular patterns spell the spacing mode XDirectionSpacingType.
+        public sealed class LegacyRectInput { public string XDirectionSpacingType { get { return "kFitted"; } } }
         public sealed class ModernPatternInput
         {
             public object Definition { get { return new ModernPatternDefinition(); } }
@@ -1228,6 +1230,10 @@ namespace Dutchman.Export.Tests
             try { PathCompatibility.SweepOptions("kPathAndGuideRailSweepType", 0, 0); Check(false, "rail refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kPathAndGuideRailSweepType"), "rail mode named"); }
             PathCompatibility.SweepOptions("kPathSweepType", 0, 0);
+            Check((string)PathCompatibility.Read(new LegacyRectInput(), "RectangularPatternFeature",
+                "XDirectionSpacingType", "XSpacingType") == "kFitted", "2016 rectangular spacing type member read");
+            try { PathCompatibility.Read(new LegacyRectInput(), "RectangularPatternFeature", "YDirectionSpacingType", "YSpacingType"); Check(false, "missing Y spacing refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("YDirectionSpacingType") && ex.Message.Contains("YSpacingType"), "both spacing spellings named"); }
             Check((int)PathCompatibility.Read(new ModernPatternInput(), "SweepFeature", "Definition.XCount") == 6,
                 "path reader accepts definition members");
             Check(W(PathCompatibility.RevolveAngles(new JObj(), Math.PI, 0, true)).Contains("\"symmetric\":true"), "symmetric revolve direction retained");
