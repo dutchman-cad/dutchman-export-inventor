@@ -27,6 +27,7 @@ namespace Dutchman.Export
     {
         public List<Loop> Loops = new List<Loop>();
         public double[] Point;
+        public int SourceRegionCount;
     }
 
     /// <summary>Builds the neutral model (dutchman-export.model/1) from plain numbers in Inventor's units (cm, radians).</summary>
@@ -115,6 +116,8 @@ namespace Dutchman.Export
             JArr result = new JArr();
             foreach (Region region in regions)
             {
+                if (region.SourceRegionCount > regions.Count)
+                    throw new InvalidOperationException("profile_region_selection_mismatch: fewer regions than the source profile");
                 if (region.Point != null) { result.Add(new JObj().Add("point", Units.Point2Mm(region.Point[0], region.Point[1]))); continue; }
                 JArr loops = new JArr();
                 foreach (Loop l in region.Loops)
@@ -126,6 +129,27 @@ namespace Dutchman.Export
                 result.Add(new JObj().Add("loops", loops));
             }
             return result;
+        }
+
+        public static IList<Region> SelectLineRegions(IList<Region> source,
+            IList<double[]> lines, IDictionary<string, double[]> boundary, bool trimmed)
+        {
+            IList<Region> cells = ExactLineRegions(source, lines, boundary);
+            if (cells.Count < source.Count)
+                throw new InvalidOperationException("profile_region_selection_mismatch: fewer cells than the source profile");
+            bool splitBoundary = false;
+            foreach (double[] a in boundary.Values) foreach (double[] b in lines)
+            {
+                double dx = a[2]-a[0], dy = a[3]-a[1], ex = b[2]-b[0], ey = b[3]-b[1];
+                double den = dx*ey-dy*ex;
+                if (den == 0) continue;
+                double t = ((b[0]-a[0])*ey-(b[1]-a[1])*ex)/den;
+                double u = ((b[0]-a[0])*dy-(b[1]-a[1])*dx)/den;
+                if (t > 0 && t < 1 && u >= 0 && u <= 1) splitBoundary = true;
+            }
+            IList<Region> selected = trimmed || splitBoundary || cells.Count != source.Count ? cells : source;
+            foreach (Region region in selected) region.SourceRegionCount = source.Count;
+            return selected;
         }
 
         // Vertical slabs through the complete line arrangement. Between consecutive
@@ -319,7 +343,7 @@ namespace Dutchman.Export
         public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg)
         {
             return new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
-                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("operation", operation)
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("operation", operation)
                 .Add("extent", extent).Add("taper_deg", Units.Clean(taperDeg));
         }
 
@@ -328,7 +352,7 @@ namespace Dutchman.Export
             double deg = Units.RadToDeg(angleRad);
             if (deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "revolve").Add("suppressed", suppressed)
-                .Add("sketch", sketchId).Add("profiles", Profiles(regions))
+                .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount))
                 .Add("axis", new JObj().Add("type", "sketch_line").Add("entity", axisEntityId))
                 .Add("angle_deg", deg).Add("operation", operation);
         }
@@ -345,7 +369,7 @@ namespace Dutchman.Export
             if (regions.Count != 1 || regions[0].Loops.Count != 1)
                 throw new InvalidOperationException("coil requires one profile without holes");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "coil").Add("suppressed", suppressed)
-                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("axis", axis)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("axis", axis)
                 .Add("pitch_mm", Units.CmToMm(pitchCm)).Add("revolutions", turns)
                 .Add("clockwise", clockwise).Add("reversed", reversed).Add("operation", operation);
         }
@@ -359,7 +383,7 @@ namespace Dutchman.Export
             JArr curves = new JArr();
             foreach (string curve in path) curves.Add(curve);
             return new JObj().Add("id", id).Add("name", name).Add("kind", "sweep").Add("suppressed", suppressed)
-                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("path_sketch", pathSketch)
+                .Add("sketch", sketch).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("path_sketch", pathSketch)
                 .Add("path", curves).Add("orientation", orientation).Add("operation", operation);
         }
 

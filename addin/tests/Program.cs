@@ -302,6 +302,23 @@ namespace Dutchman.Export.Tests
             rectangle.Loops.Add(border);
             IList<Region> cells = ModelBuilder.ExactLineRegions(new Region[] {rectangle}, arrangement, edges);
             Check(cells.Count == 2, "crossed rectangle has two exact cells");
+            Check(ModelBuilder.SelectLineRegions(new[] {rectangle}, arrangement, edges, false)[0].Point != null,
+                "whole parent curves still select crossed cells exactly");
+            Check(ModelBuilder.SelectLineRegions(new[] {rectangle}, new List<double[]>(edges.Values), edges, false)[0].Point == null,
+                "plain rectangle remains a loop");
+            Region annulus = new Region();
+            annulus.Loops.Add(border);
+            Loop hole = new Loop(false);
+            hole.Curves.Add("circle");
+            annulus.Loops.Add(hole);
+            Check(W(ModelBuilder.Profiles(new[] {annulus})).Contains("\"outer\":false,\"curves\":[\"circle\"]"), "inner circle hole retained");
+            rectangle.SourceRegionCount = 2;
+            bool collapsed = false;
+            try { ModelBuilder.Profiles(new[] {rectangle}); }
+            catch (InvalidOperationException ex) { collapsed = ex.Message.StartsWith("profile_region_selection_mismatch:"); }
+            Check(collapsed, "collapsed regions refuse by name");
+            rectangle.SourceRegionCount = 0;
+
             Near(cells[0].Point[0], 2, "cell interior x");
             Near(cells[0].Point[1], 1, "lower cell interior y");
             Near(cells[1].Point[1], 3, "upper cell interior y");
