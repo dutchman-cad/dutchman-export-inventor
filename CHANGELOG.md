@@ -15,6 +15,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export full-edge Inventor single hems with their outer length, clear gap, and direction; refuse double, teardrop, rolled, and partial-width hems by name. See docs/inventor-hem.md.
+
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.

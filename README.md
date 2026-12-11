@@ -81,7 +81,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
+Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
@@ -125,3 +125,5 @@ model's mass properties.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+Inventor hem coverage and dimension conversion: [single hems](docs/inventor-hem.md). Double, teardrop, rolled, and partial-width hems are refused.

@@ -142,6 +142,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "HemFeature")
+                return ReadHem((HemFeature)f, name, suppressed);
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
@@ -751,6 +753,38 @@ namespace Dutchman.Export.Inv
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
                 .Add("suppressed", suppressed).Add("parameters", parameters).Add("relief_rule", reliefRule);
+        }
+
+        private JObj ReadHem(HemFeature feature, string name, bool suppressed)
+        {
+            HemDefinition definition = feature.Definition;
+            try
+            {
+                HemCompatibility.RequireSingle((long)definition.HemType);
+                HemCompatibility.RequireFullEdge(definition.WidthExtentType.ToString());
+                object single = definition.HemTypeDefinition;
+                JObj parameters = HemCompatibility.Dimensions(
+                    ParameterValue(EdgeCompatibility.Property(single, "Length")),
+                    ParameterValue(EdgeCompatibility.Property(single, "Gap")), definition.IsOnEdgeSide);
+                JArr points = EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                        EdgeCollection edges = definition.Edges;
+                        if (edges.Count == 0) throw new UnsupportedException("hem Edges is empty");
+                        JArr found = new JArr();
+                        for (int i = 1; i <= edges.Count; i++)
+                        {
+                            Edge edge = (Edge)edges[i];
+                            if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("hem curved attachment edge");
+                            double[] point = PointOn(edge);
+                            found.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                        }
+                        return found;
+                    });
+                parameters.Add("edges", points).Add("name", name);
+                return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_hem")
+                    .Add("suppressed", suppressed).Add("parameters", parameters);
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
         private static object Indexed(object source, int index)

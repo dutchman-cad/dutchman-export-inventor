@@ -1017,6 +1017,7 @@ namespace Dutchman.Export.Tests
             PathFeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            HemTests();
             LoftWallTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
@@ -1116,6 +1117,35 @@ namespace Dutchman.Export.Tests
             Check(angle.Contains("\"angle_deg\":30") && angle.Contains("\"reference_flip\":true"), "angle reference and units");
             try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
+        }
+
+        private static void HemTests()
+        {
+            HemCompatibility.RequireSingle(75265);
+            HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
+            HemCompatibility.RequireFullEdge("20751");
+            foreach (double gap in new[] { 0.1, 0.15, 0.0 })
+            {
+                JObj p = HemCompatibility.Dimensions(0.8, gap, false);
+                Near((double)p.Get("length"), 8, "hem outer length mm");
+                Near((double)p.Get("gap"), gap * 10, "hem gap mm, twice inner radius");
+                Check(!(bool)p.Get("flip"), "hem negative side");
+            }
+            JObj flipped = HemCompatibility.Dimensions(1.2, 0.1, true);
+            Near((double)flipped.Get("length"), 12, "hem longer leg");
+            Check((bool)flipped.Get("flip"), "hem positive side");
+            long[] types = { 75268, 75266, 75267 };
+            string[] names = { "double", "teardrop", "rolled" };
+            for (int i = 0; i < types.Length; i++)
+            {
+                long type = types[i];
+                string reason = Refusal(delegate { HemCompatibility.RequireSingle(type); });
+                Check(reason.Contains(names[i]) && reason.Contains("single only"), "hem named type refusal");
+            }
+            foreach (string width in new[] { "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "kCutAcrossBendsExtent", "unknown" })
+                Check(Refusal(delegate { HemCompatibility.RequireFullEdge(width); }).Contains(width), "hem named width refusal");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0, 0.1, false); }) != null, "hem invalid length");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0.8, -0.1, false); }) != null, "hem invalid gap");
         }
 
         private static void FlangeRefusalTests()
