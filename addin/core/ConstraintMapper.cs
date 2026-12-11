@@ -65,8 +65,8 @@ namespace Dutchman.Export
             switch (r.Type)
             {
                 case "Mate": case "Flush": case "Insert": return null;
-                case "Angle": return r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none";
-                case "Tangent": return r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint";
+                case "Angle": return r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none; suppress this constraint in an export copy with the desired stored placements";
+                case "Tangent": return r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                 default: return r.Name + ": " + r.Type + " assembly constraint is not supported";
             }
         }
@@ -124,10 +124,10 @@ namespace Dutchman.Export
                     refusal = r.Name + ": Insert operands are not coaxial circular edges (" + KindsOf(r) + ")";
                     return null;
                 case "Angle":
-                    refusal = r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none";
+                    refusal = r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 case "Tangent":
-                    refusal = r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint";
+                    refusal = r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 default:
                     refusal = r.Name + ": " + r.Type + " assembly constraint is not supported";

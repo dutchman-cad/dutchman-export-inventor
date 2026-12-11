@@ -24,6 +24,7 @@ namespace Dutchman.Export.Inv
                 operation = "AssemblyComponentDefinition.MassProperties"; Progress.Report(operation);
                 var mass = definition.MassProperties;
                 operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
+                AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume));
                 var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
                 return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
                     .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
@@ -192,6 +193,10 @@ namespace Dutchman.Export.Inv
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
+                operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
+                // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
+                if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
+                    refusals.Add(occ.Name + ": reference occurrence cannot preserve assembly mass; exclude it or use a normal BOM structure before exporting");
                 // Inventor 2016 throws E_FAIL reading these on some occurrences; both only add a
                 // refusal when set, so an unreadable value is treated as not set.
                 operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType"; Progress.Report(operation);
@@ -212,6 +217,7 @@ namespace Dutchman.Export.Inv
                 operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
                 if (type == DocumentTypeEnum.kAssemblyDocumentObject)
                 {
+                    refusals.Add(occ.Name + ": nested subassembly transform composition is not verified against the target; flatten an export copy before exporting");
                     item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
                     continue;
                 }

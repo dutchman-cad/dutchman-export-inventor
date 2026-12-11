@@ -1038,6 +1038,40 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
 ///
 /// Suppressed timeline items are skipped with warnings. Unsupported or
 /// incomplete active items are skipped with named warnings.
+// Independently check the included definition volumes before emitting any commands.
+fn assembly_volume(assembly: &Value, items: &[Value], depth: usize) -> Result<f64, String> {
+    if depth > 60 {
+        return Err("assembly nesting exceeds 60".into());
+    }
+    let mut total = 0.0;
+    for item in items {
+        if item["suppressed"].as_bool() == Some(true) {
+            continue;
+        }
+        if let Some(doc) = item["document"].as_str() {
+            let source = assembly["documents"]
+                .get(doc)
+                .ok_or("assembly volume: missing document")?;
+            let bodies = source["bodies"]
+                .as_array()
+                .ok_or("assembly volume: missing bodies")?;
+            for body in bodies {
+                let volume = need_num(body, "volume_mm3", "assembly volume")?;
+                if !volume.is_finite() || volume < 0.0 {
+                    return Err("assembly volume: invalid part volume".into());
+                }
+                total += volume;
+            }
+        } else {
+            total += assembly_volume(assembly, arr_of(item, "children"), depth + 1)?;
+        }
+    }
+    if !total.is_finite() {
+        return Err("assembly volume: non-finite total".into());
+    }
+    Ok(total)
+}
+
 fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     if !refusals.is_empty() {
@@ -1088,7 +1122,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 let mut occurrence = format!("{component}:1");
                 if !visible {
                     return Err(format!(
-                        "{name}: hidden occurrence requires resolved numeric visibility path"
+                        "{name}: hidden occurrence cannot preserve assembly mass with the current visibility mapping; show it in Inventor and export again"
                     ));
                 }
                 if let Some(doc) = item["document"].as_str() {
@@ -1308,6 +1342,21 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         ));
     }
     if let Some(assembly) = model.get("assembly") {
+        // Older synthetic models have no assembly mass record.
+        let bodies = arr_of(model, "bodies");
+        if !bodies.is_empty() {
+            let mut expected = 0.0;
+            for body in bodies {
+                expected += need_num(body, "volume_mm3", "assembly volume")?;
+            }
+            let actual = assembly_volume(assembly, arr_of(assembly, "occurrences"), 0)?;
+            if !expected.is_finite()
+                || expected < 0.0
+                || (actual - expected).abs() > 1e-4 * expected.abs().max(1e-12)
+            {
+                return Err(format!("assembly volume mismatch: exported {actual:.6} mm3, Inventor {expected:.6} mm3 (relative tolerance 0.0001)"));
+            }
+        }
         return emit_assembly(assembly);
     }
     let mut commands: Vec<Value> = Vec::new();
