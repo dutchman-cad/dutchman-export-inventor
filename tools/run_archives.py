@@ -11,6 +11,15 @@ def build(ids, inputs, have, runner, output, limit=LIMIT):
     expected = [(name, (inputs / name).stat().st_size) for name in ids]
     files = [(inputs / name, name) for name, size in expected
              if have.get(name) != size]
+    # an iPart factory's members live in a folder named after it (A26a-block/A26a-block-02.ipt) and the
+    # assemblies reference the member: send those folders too, under their folder name (not as recipes)
+    for name in ids:
+        folder = inputs / pathlib.Path(name).stem
+        if name.endswith('.ipt') and folder.is_dir():
+            for member in sorted(folder.glob('*.ipt')):
+                rel = folder.name + '/' + member.name
+                expected.append((rel, member.stat().st_size))
+                files.append((member, rel))
     manifest = output / 'ids.txt'
     manifest.write_text('\n'.join(ids) + '\n')
     files += [(manifest, 'ids.txt'), (pathlib.Path(runner), 'run-parts.ps1')]
