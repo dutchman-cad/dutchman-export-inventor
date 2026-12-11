@@ -750,12 +750,7 @@ namespace Dutchman.Export.Inv
         private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
         {
             string compute = EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
-            if (circular)
-            {
-                if (compute != "kIdenticalCompute")
-                    throw new UnsupportedException("pattern_compute_type: " + compute);
-            }
-            else ModelBuilder.RectangularPatternOptions(compute, false);
+            PatternCompatibility.Compute(compute);
             object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
             JArr parents = new JArr();
             bool? bodies = null;
@@ -778,6 +773,8 @@ namespace Dutchman.Export.Inv
             double[] origin;
             if (circular)
             {
+                if (Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "MidPlanePattern")))
+                    throw new UnsupportedException("pattern_midplane: circular centered placement is not mapped");
                 double[] axis = PatternVector(EdgeCompatibility.FeatureInput(feature, "AxisEntity"), out origin);
                 double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, "Count"));
                 if (count < 2 || count != Math.Truncate(count) || count > 10000)
@@ -798,6 +795,8 @@ namespace Dutchman.Export.Inv
             }
             else
             {
+                if (EnumName(EdgeCompatibility.FeatureInput(feature, "OrientationMethod"), "PatternOrientationEnum") != "kIdentical")
+                    throw new UnsupportedException("pattern_orientation: only identical orientation is mapped");
                 foreach (string axis in new string[] { "X", "Y" })
                 {
                     double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Count"));
@@ -816,6 +815,25 @@ namespace Dutchman.Export.Inv
                         parameters.Add(pair.Key + suffix, pair.Value);
                 }
             }
+            // Parent bounds enclose all selected seed geometry. Work in emitted millimetres.
+            double[] seedMin = { double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity };
+            double[] seedMax = { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
+            try
+            {
+                for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+                {
+                    object box = Property(Indexed(collection, i), "RangeBox");
+                    Point lo = (Point)Property(box, "MinPoint"), hi = (Point)Property(box, "MaxPoint");
+                    double[] low = Coordinates(lo), high = Coordinates(hi);
+                    for (int a = 0; a < 3; a++)
+                    {
+                        seedMin[a] = Math.Min(seedMin[a], Units.CmToMm(low[a]));
+                        seedMax[a] = Math.Max(seedMax[a], Units.CmToMm(high[a]));
+                    }
+                }
+            }
+            catch (Exception ex) { throw new UnsupportedException("pattern_geometry: seed RangeBox unavailable: " + ex.Message); }
+            PatternCompatibility.Separate(seedMin, seedMax, parameters, circular);
             JArr skip = ModelBuilder.PatternSkips(skipped,
                 Convert.ToInt32(parameters.Get(circular ? "count" : "count1")),
                 circular || parameters.Get("count2") == null ? 1 : Convert.ToInt32(parameters.Get("count2")));

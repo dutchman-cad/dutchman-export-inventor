@@ -890,6 +890,32 @@ namespace Dutchman.Export.Tests
         private static void PatternTests()
         {
             foreach (string compute in new[] { "kOptimizedCompute", "kIdenticalCompute" })
+                PatternCompatibility.Compute(compute);
+            try { PatternCompatibility.Compute("kAdjustToModelCompute"); Check(false, "adjusted compute refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("pattern_compute_type"), "adjusted refusal named"); }
+            JObj grid = new JObj().Add("count1", 3).Add("dir1", new JArr(1.0, 0.0, 0.0))
+                .Add("distance1", "count_spacing").Add("spacing1", 2.0);
+            PatternCompatibility.Separate(new[] {0.0,0,0}, new[] {1.0,1,1}, grid, false);
+            grid.Add("spacing1", 1.0);
+            try { PatternCompatibility.Separate(new[] {0.0,0,0}, new[] {1.0,1,1}, grid, false); Check(false, "touch refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("pattern_geometry_overlap"), "overlap named"); }
+            grid.Add("spacing1", 0.5);
+            try { PatternCompatibility.Separate(new[] {0.0,0,0}, new[] {1.0,1,1}, grid, false); Check(false, "overlap refused"); }
+            catch (InvalidOperationException) { }
+            grid.Add("distance1", "count_extent").Add("extent1", 6.0)
+                .Add("count2", 2).Add("dir2", new JArr(0.0, -1.0, 0.0))
+                .Add("distance2", "count_spacing").Add("spacing2", 3.0);
+            PatternCompatibility.Separate(new[] {0.0,0,0}, new[] {1.0,1,1}, grid, false);
+            JObj ring = new JObj().Add("count", 4).Add("angle", 360.0).Add("reversed", true)
+                .Add("axis", new JObj().Add("origin", new JArr(0.0,0.0,0.0)).Add("dir", new JArr(0.0,0.0,1.0)));
+            PatternCompatibility.Separate(new[] {9.0,0,0}, new[] {10.0,1,1}, ring, true);
+            ring.Add("angle", 180.0);
+            PatternCompatibility.Separate(new[] {9.0,0,0}, new[] {10.0,1,1}, ring, true);
+            try { PatternCompatibility.Separate(new[] {-1.0,-1,-1}, new[] {1.0,1,1}, ring, true); Check(false, "axis overlap refused"); }
+            catch (InvalidOperationException) { }
+            try { PatternCompatibility.Separate(new[] {double.NaN,0,0}, new[] {1.0,1,1}, grid, false); Check(false, "invalid bounds refused"); }
+            catch (InvalidOperationException) { }
+            foreach (string compute in new[] { "kOptimizedCompute", "kIdenticalCompute" })
                 ModelBuilder.RectangularPatternOptions(compute, false);
             foreach (string compute in new[] { "kAdjustToModelCompute", "unknown" })
             {
