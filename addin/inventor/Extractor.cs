@@ -1396,17 +1396,11 @@ namespace Dutchman.Export.Inv
             if (circle == null || !(profile[1][1].Curve is Circle2d))
                 throw new UnsupportedException("CoilFeature: Profile is not a complete circle");
             double[] origin;
-            double[] axis = PatternVector(CoilCompatibility.Read(f, "AxisEntity"), out origin);
+            double[] axis;
+            try { axis = PatternVector(CoilCompatibility.Read(f, "AxisEntity"), out origin); }
+            catch (Exception ex) { throw new UnsupportedException("CoilFeature: unreadable AxisEntity: " + ex.Message); }
             Point center = sk.SketchToModelSpace(circle.CenterSketchPoint.Geometry);
-            // Native coil has a fixed start frame. Refuse phases/frames we cannot preserve.
-            if (Math.Abs(axis[0]) > 1e-9 || Math.Abs(axis[1]) > 1e-9 || Math.Abs(axis[2] - 1) > 1e-9 ||
-                Math.Abs(center.Y - origin[1]) > 1e-8 || center.X <= origin[0])
-                throw new UnsupportedException("CoilFeature: AxisEntity/Profile start frame must be +Z with +X radial offset");
-            Point normal0 = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
-            Point normalX = sk.SketchToModelSpace(_tg.CreatePoint2d(1, 0));
-            Point normalY = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 1));
-            if (Math.Abs(normalX.Y - normal0.Y) > 1e-8 || Math.Abs(normalY.Y - normal0.Y) > 1e-8)
-                throw new UnsupportedException("CoilFeature: Profile plane must contain the radial offset and AxisEntity direction");
+            double[] frame = CoilCompatibility.Frame(origin, axis, new[] { center.X, center.Y, center.Z });
             object extent = CoilCompatibility.Read(f, "Extent");
             double[] dimensions = CoilCompatibility.Dimensions(Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType")),
                 delegate(string member) {
@@ -1416,13 +1410,14 @@ namespace Dutchman.Export.Inv
                     return ParameterValue(value);
                 });
             JObj item = CoilCompatibility.Native(_ctx.NextId(), name, suppressed,
-                center.X - origin[0], circle.Radius, new[] { origin[0], origin[1], center.Z },
+                frame[6], circle.Radius, new[] { frame[0], frame[1], frame[2] },
                 dimensions[0], dimensions[1], Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")),
                 ParameterValue(CoilCompatibility.Taper(f)),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatStartType", "FlatStart")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")),
                 Operation((PartFeatureOperationEnum)CoilCompatibility.Read(f, "Operation")));
+            CoilCompatibility.Placed(item, frame, sb.Name);
             if (!suppressed) _hasBody = true;
             return item;
         }

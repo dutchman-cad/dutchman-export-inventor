@@ -511,6 +511,34 @@ namespace Dutchman.Export.Tests
             Check(model.Contains("\"kind\":\"coil_native\"") && model.Contains("\"diameter\":30") &&
                 model.Contains("\"section_size\":4") && model.Contains("\"pitch\":7"), "coil native dimensions convert to mm");
             Check(model.Contains("\"base\":[10,20,30]") && model.Contains("\"clockwise\":true") && model.Contains("\"reversed\":true"), "coil native frame and flags");
+            // Axis roots may slide along the line; phase lives in the profile,
+            // including negative radial offsets and tilted section planes.
+            double[] tilted = CoilCompatibility.Frame(new[] { 1.0, 2.0, 3.0 },
+                new[] { 0.0, 3.0, 4.0 }, new[] { -1.0, 5.0, 7.0 });
+            Near(tilted[0], 1, "coil tilted base x");
+            Near(tilted[1], 5, "coil tilted base y");
+            Near(tilted[2], 7, "coil tilted base z");
+            Near(tilted[4], 0.6, "coil normalized y");
+            Near(tilted[5], 0.8, "coil normalized z");
+            Near(tilted[6], 2, "coil negative radial radius");
+            double[] shifted = CoilCompatibility.Frame(new[] { 1.0, 8.0, 11.0 },
+                new[] { 0.0, 6.0, 8.0 }, new[] { -1.0, 5.0, 7.0 });
+            for (int i = 0; i < 7; i++) Near(shifted[i], tilted[i], "coil axis root invariance");
+            double[] negative = CoilCompatibility.Frame(new double[3], new[] { 0.0, 0.0, -1.0 },
+                new[] { 0.0, -2.0, 3.0 });
+            Near(negative[2], 3, "coil negative axis base");
+            Near(negative[5], -1, "coil negative axis direction");
+            Near(negative[6], 2, "coil arbitrary phase radius");
+            string placed = W(CoilCompatibility.Placed(CoilCompatibility.Native("c", "Coil", false,
+                tilted[6], 0.2, new[] { tilted[0], tilted[1], tilted[2] },
+                0.7, 3.5, true, true, 0, false, false, "cut"), tilted, "Section"));
+            Check(placed.Contains("\"origin\":[10,50,70]") && placed.Contains("\"dir\":[0,0.6,0.8]") &&
+                placed.Contains("\"sketch\":\"Section\"") && placed.Contains("\"operation\":\"cut\""), "coil placed profile and operation");
+            foreach (double[] invalidAxis in new[] { new double[3], new[] { double.NaN, 0.0, 1.0 }, new[] { 0.0, double.PositiveInfinity, 1.0 } })
+            {
+                try { CoilCompatibility.Frame(new double[3], invalidAxis, new[] { 2.0, 0.0, 0.0 }); Check(false, "unreadable coil axis refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("AxisEntity"), "coil axis refusal named"); }
+            }
             foreach (double taper in new[] { 0.1, double.NaN, double.PositiveInfinity })
             {
                 try { CoilCompatibility.Native("c", "Coil", false, 1.5, 0.2, new double[3], 1, 2, false, false, taper, false, false, "new"); Check(false, "taper refused"); }
