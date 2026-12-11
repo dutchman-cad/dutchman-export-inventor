@@ -10,24 +10,20 @@ widths are also refused. Curved attachment edges are refused.
 The release registry (`solidcraft-cli commands --id sheet.hem`) defines `length`
 as the hem length to its outer face and `gap` as the distance between the return
 leg and the face it folds over, equal to twice the bend's inner radius.
-Inventor's single-hem Length is the overall folded length, from the return
-leg's free end to the outside of the bend, rather than just the straight part
-ending at the bend tangent. Its Gap is the clear face-to-face distance.
+Inventor's single-hem Length runs past SolidCraft's length by the outer bend
+radius. Its Gap is the clear face-to-face distance, the same as SolidCraft's.
 
-Let L be Inventor Length, G its Gap, and t the sheet thickness. In cross section,
-the inner radius is r = G/2 and the outer radius is R = G/2 + t. The straight
-return leg is L - R. SolidCraft asks for that straight length plus R, so its
-length is (L - R) + R = L. Its gap is 2r = G. Thus neither thickness nor radius
-is added to Length, and Gap is not doubled again. Convert both database lengths
-from cm to mm:
+Let L be Inventor Length, G its Gap, and t the sheet thickness. The inner bend
+radius is r = G/2 and the outer radius is R = G/2 + t. SolidCraft's length is
+L - R = L - t - G/2, and its gap is G. Convert from cm to mm:
 
-- `length = 10 * Length.Value`
+- `length = 10 * (Length.Value - Thickness.Value - Gap.Value / 2)`
 - `gap = 10 * Gap.Value`
 - `flip = IsOnEdgeSide`
 
-For the measured 2 mm sheet, S04a yields length 8 mm, gap 1 mm, r 0.5 mm,
-R 2.5 mm, and a 5.5 mm straight return. S04b changes only the gap to 1.5 mm.
-S04f keeps the S04a dimensions and flips the hem. S04g changes length to 12 mm.
+A hem whose Length is not longer than its outer bend radius is refused by name.
+For a 2 mm sheet with an 8 mm hem and a 1 mm gap, SolidCraft gets length 5.5 mm
+and gap 1 mm; the rebuilt part's volume matches Inventor's.
 The definition dump establishes parameter values and side flags; it is not a
 geometric comparison of the two kernels. Live Inventor versus SolidCraft shape
 comparison remains a follow-up validation.

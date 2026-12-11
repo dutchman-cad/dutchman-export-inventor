@@ -23,7 +23,7 @@ namespace Dutchman.Export
             if (Double.IsNaN(length) || Double.IsInfinity(length) || length <= 0
                 || Double.IsNaN(gap) || Double.IsInfinity(gap) || gap < 0
                 || Double.IsNaN(thickness) || Double.IsInfinity(thickness) || thickness <= 0)
-                throw new InvalidOperationException("hem length, gap or thickness is invalid");
+                throw new InvalidOperationException("hem length, gap, or thickness is invalid");
             // Inventor's single-hem Length runs past SolidCraft's by the outer bend radius
             // (thickness + gap/2); both gaps are face-to-face.
             double leg = length - thickness - gap / 2;
