@@ -6,10 +6,10 @@ All notable changes to this project are listed here.
 
 ### Formats
 
-- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
-- Export Inventor coils using their placed sketch section, preserving the section plane, axis and rotation; refuse spiral, taper and start/end transitions by name.
+- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
+- Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
-- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs, preserving curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
+- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs; curve order and local planes are kept. Refuse fitted splines and loft topology options without an exact command equivalent.
 
 - Export Inventor face splits by work plane or planar sketch as a face split; record cosmetic threads as a named loss instead of refusing the export, keep refusing modeled threads, and reference a coil's profile sketch by its exported id.
 

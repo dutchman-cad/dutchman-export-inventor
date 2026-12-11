@@ -1736,7 +1736,7 @@ namespace Dutchman.Export.Inv
                             break;
                         }
                     if (anchor == null)
-                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline and 3D map points have no verified parameter mapping)");
+                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline, and 3D map points have no verified parameter mapping)");
                     connector.Add(anchor);
                 }
                 result.Add(connector);
