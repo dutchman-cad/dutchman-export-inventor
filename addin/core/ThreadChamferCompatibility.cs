@@ -46,20 +46,14 @@ namespace Dutchman.Export
             bool modeled, string body, double[] pointCm)
         {
             if (modeled)
-                throw new InvalidOperationException(name + ": ThreadFeature.Modeled: modeled thread profile, handedness and limits are not mapped exactly");
+                throw new InvalidOperationException(name + ": ThreadFeature.Modeled: modeled thread profile, handedness, and limits are not mapped exactly");
             if (string.IsNullOrWhiteSpace(designation) || string.IsNullOrWhiteSpace(body)
                 || pointCm == null || pointCm.Length != 3)
                 throw new InvalidOperationException(name + ": ThreadFeature: designation and unique cylindrical face required");
             foreach (double v in pointCm)
                 if (double.IsNaN(v) || double.IsInfinity(v))
                     throw new InvalidOperationException(name + ": ThreadFeature.ThreadedFace: non-finite point");
-            JArr faces = new JArr();
-            faces.Add(new JObj().Add("body", body)
-                .Add("point", Units.Point3Mm(pointCm[0], pointCm[1], pointCm[2])));
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "thread")
-                .Add("suppressed", suppressed).Add("parameters", new JObj()
-                    .Add("faces", faces)
-                    .Add("designation", designation).Add("modeled", false));
+            throw new InvalidOperationException(name + ": ThreadFeature.CosmeticReplay: cosmetic thread replay changes mass in P17e; exact designation, handedness, and depth mapping is not verified");
         }
     }
 }

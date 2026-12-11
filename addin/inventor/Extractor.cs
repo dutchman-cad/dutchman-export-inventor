@@ -498,7 +498,7 @@ namespace Dutchman.Export.Inv
             return regions;
         }
 
-        private string Operation(PartFeatureOperationEnum op)
+        private string Operation(PartFeatureOperationEnum op, bool scopeVerified = false)
         {
             string o = null;
             switch (op)
@@ -511,7 +511,7 @@ namespace Dutchman.Export.Inv
             if (o == null) throw new UnsupportedException("a surface operation");
             if (!_hasBody && o == "join") o = "new"; // the first feature has nothing to join to
             if (o == "new") _newBodyOperations++;
-            CheckBooleanBodyScope(o);
+            if (!scopeVerified) CheckBooleanBodyScope(o);
             return o;
         }
 
@@ -523,6 +523,27 @@ namespace Dutchman.Export.Inv
             foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
                 if (body.IsSolid) solids++;
             SolidFeatureCompatibility.CheckBooleanBodyScope(operation, Math.Max(solids, _newBodyOperations));
+        }
+
+        // Compare at the input history position: final bodies and a count of new-body
+        // operations cannot describe the targets of an earlier boolean.
+        private bool ExtrudeAffectsAllBodies(ExtrudeFeature feature, PartFeatureOperationEnum operation)
+        {
+            if (operation == PartFeatureOperationEnum.kNewBodyOperation || (!_hasBody && operation == PartFeatureOperationEnum.kJoinOperation)) return true;
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    object affected;
+                    try { affected = SolidFeatureCompatibility.RequiredInput(feature, "AffectedBodies"); }
+                    catch (Exception ex) { throw new InvalidOperationException("BooleanBodyScope: AffectedBodies: " + ex.Message); }
+                    var selected = new List<object>();
+                    int count = Convert.ToInt32(Property(affected, "Count"));
+                    for (int i = 1; i <= count; i++) selected.Add(Indexed(affected, i));
+                    var solids = new List<object>();
+                    foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+                        if (body.IsSolid) solids.Add(body);
+                    SolidFeatureCompatibility.CheckAffectedBodies(selected, solids);
+                    return true;
+                });
         }
 
         private static string Direction(PartFeatureExtentDirectionEnum d)
@@ -1288,7 +1309,7 @@ namespace Dutchman.Export.Inv
             PartFeatureOperationEnum sourceOperation = (PartFeatureOperationEnum)Convert.ToInt32(
                 Property(definition, "Operation"), System.Globalization.CultureInfo.InvariantCulture);
             string op;
-            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation), sourceRegions); }
+            try { op = ModelBuilder.CheckedExtrudeOperation(Operation(sourceOperation, ExtrudeAffectsAllBodies(f, sourceOperation)), sourceRegions); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 
