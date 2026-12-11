@@ -443,6 +443,40 @@ fn sheet_flange_matches_golden() {
 }
 
 #[test]
+fn flange_relief_rule_preserves_dimensions() {
+    let mut model = read(repo_root().join("tests/models/sheet_flange.json"));
+    let flange = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    flange["parameters"]["bend_relief_shape"] = json!("rectangular");
+    flange["relief_rule"] = json!({"thickness":1.0,"bend_radius":1.0,
+        "k_factor":0.44,"unfold_method":"k_factor","bend_relief_shape":"rectangular",
+        "relief_width":1.25,"relief_depth":2.5});
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let commands = emitted.script["commands"].as_array().unwrap();
+    let rule = commands
+        .iter()
+        .filter(|c| c["command"] == "sheet.manage_rules")
+        .last()
+        .unwrap();
+    assert_eq!(rule["params"]["relief_width"], json!(1.25));
+    assert_eq!(rule["params"]["relief_depth"], json!(2.5));
+    model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["relief_rule"]["relief_depth"] = json!(-1);
+    assert!(emit(&model)
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|w| w.contains("relief dimensions")));
+}
+
+#[test]
 fn flange_unknown_override_is_refused() {
     let mut model = read(repo_root().join("tests/models/sheet_flange.json"));
     model["timeline"]

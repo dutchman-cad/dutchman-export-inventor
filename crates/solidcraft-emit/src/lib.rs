@@ -416,8 +416,10 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     ) || !matches!(
         str_of(p, "height_from"),
         Some("outer" | "inner" | "tangent")
-    ) || str_of(p, "bend_relief_shape") != Some("tear")
-        || p.get("flip").and_then(Value::as_bool).is_none()
+    ) || !matches!(
+        str_of(p, "bend_relief_shape"),
+        Some("tear" | "rectangular" | "obround")
+    ) || p.get("flip").and_then(Value::as_bool).is_none()
     {
         return Err("flange: unrecognized position, height datum, direction, or relief".into());
     }
@@ -439,6 +441,30 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         .any(|k| !allowed.contains(&k.as_str()))
     {
         return Err("flange: unrecognized parameter override".into());
+    }
+    let mut p = p.clone();
+    if let Some(rule) = item.get("relief_rule") {
+        let mut rule = rule.clone();
+        let name = format!("Dutchman flange {}", need_str(item, "id", "flange")?);
+        for key in ["thickness", "bend_radius", "k_factor"] {
+            need_num(&rule, key, "flange relief rule")?;
+        }
+        let shape = need_str(&rule, "bend_relief_shape", "flange relief rule")?;
+        if shape != str_of(&p, "bend_relief_shape").unwrap_or("") {
+            return Err("flange relief shape differs from rule".into());
+        }
+        if shape != "tear" {
+            let w = need_num(&rule, "relief_width", "flange relief")?;
+            let d = need_num(&rule, "relief_depth", "flange relief")?;
+            if w <= 0.0 || d <= 0.0 || (shape == "obround" && d < w / 2.0) {
+                return Err("flange relief dimensions cannot be expressed exactly".into());
+            }
+        }
+        rule["name"] = json!(name);
+        out.push(cmd("sheet.manage_rules", rule));
+        p["rule"] = json!(name);
+    } else if str_of(&p, "bend_relief_shape") != Some("tear") {
+        return Err("flange relief requires explicit rule dimensions".into());
     }
     out.push(cmd("sheet.flange", p.clone()));
     Ok(())

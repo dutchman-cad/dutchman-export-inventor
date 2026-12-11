@@ -1234,6 +1234,7 @@ namespace Dutchman.Export.Tests
             {
                 string id = prefix+i;
                 loop.Curves.Add(id);
+                loop.Boundary.Add(new[] { points[i][0], points[i][1], points[(i+1)%4][0], points[(i+1)%4][1] });
                 loop.Pieces.Add(new BoundaryPiece { Parent = id, Min = 0, Max = 1,
                     Start = points[i], End = points[(i+1)%4] });
             }
@@ -1243,6 +1244,19 @@ namespace Dutchman.Export.Tests
 
         private static void ConnectivityTests()
         {
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(-20,-15,40,30,"outer"), Rectangle(-5,-5,10,10,"inner") }) == "new", "X02c nested filled profiles");
+            Region disk = new Region();
+            Loop diskLoop = new Loop(true);
+            ModelBuilder.AddArcBoundary(diskLoop,0,0,5,0,2*Math.PI);
+            disk.Loops.Add(diskLoop);
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(-20,-15,40,30,"box"), disk }) == "new", "X02c circle nested inside rectangle");
+            foreach (string selection in new[] { "X03b", "X03c" })
+                Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(0,0,30,20,"first"), Rectangle(20,10,30,20,"second") }) == "new", selection + " overlapping rectangles");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(0,0,2,2,"long"), Rectangle(2,0.5,1,1,"split") }) == "new", "partial shared edge with different curve ids");
+            Check((string)ModelBuilder.FlangeRelief("kStraightBendReliefShape",0.1,0.2).Get("bend_relief_shape") == "rectangular", "straight relief shape");
+            Near((double)ModelBuilder.FlangeRelief("kStraightBendReliefShape",0.1,0.2).Get("relief_depth"),2,"relief depth mm");
+            Check((string)ModelBuilder.FlangeRelief("kRoundBendReliefShape",0.1,0.2).Get("bend_relief_shape") == "obround", "round relief");
+            Check(Refusal(delegate { ModelBuilder.FlangeRelief("kRoundBendReliefShape",1,0.1); }).Contains("relief"), "short obround refused");
             Region a = Rectangle(0,0,1,1,"a");
             Region b = Rectangle(3,0,1,1,"b");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a}) == "new", "one region new body passes");
@@ -1261,7 +1275,7 @@ namespace Dutchman.Export.Tests
             Region edge = Rectangle(1,0,1,1,"edge");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge}) == "new", "rectangles sharing edge");
             Region corner = Rectangle(1,1,1,1,"corner");
-            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,corner}) == "new", "shared point");
+            Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,corner}); }).Contains("MultiRegionNewBody"), "point-only contact refused");
             // Opposite cells of a rectangle crossed by its diagonals share the center.
             Region lower = new Region(), upper = new Region();
             Loop l = new Loop(true), u = new Loop(true);
@@ -1280,7 +1294,7 @@ namespace Dutchman.Export.Tests
             u.Pieces.Add(new BoundaryPiece { Parent="top", Min=0, Max=2,
                 Start=new[] {0.0,2.0}, End=new[] {2.0,2.0} });
             lower.Loops.Add(l); upper.Loops.Add(u);
-            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}) == "new", "crossed rectangle cells");
+            Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}); }).Contains("MultiRegionNewBody"), "opposite crossed cells share only a vertex");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge,Rectangle(2,0,1,1,"third")}) == "new", "transitive graph connectivity");
             // Overlap of trimmed ranges connects even without common endpoints.
             u.Pieces[0].Min = 0.25;
