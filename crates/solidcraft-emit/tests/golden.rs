@@ -1307,5 +1307,36 @@ fn mirror_combine_requires_body_selection_and_boolean() {
 fn selected_feature_mirror_command_goldens() {
     for name in ["mirror_hole", "mirror_fillet", "mirror_edge_flange"] {
         check(name);
+}
+
+#[test]
+fn standalone_contour_directions_match_goldens() {
+    for name in [
+        "sheet_contour_positive",
+        "sheet_contour_negative",
+        "sheet_contour_symmetric",
+    ] {
+        check_script(name);
+    }
+}
+
+#[test]
+fn contour_rejects_invalid_inputs() {
+    let original = read(repo_root().join("tests/models/sheet_contour_positive.json"));
+    for (key, value) in [
+        ("distance_mm", json!(0)),
+        ("curves", json!([])),
+        ("reverse", json!(null)),
+        ("rule", json!({})),
+    ] {
+        let mut model = original.clone();
+        model["timeline"][1][key] = value;
+        let emitted = emit(&model).expect("invalid feature is skipped");
+        assert!(!emitted.warnings.is_empty(), "accepted invalid {key}");
+        assert!(!emitted.script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["command"] == "sheet.flange"));
     }
 }
