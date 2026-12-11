@@ -16,7 +16,7 @@ def bodies_match(model, evaluated, tolerance=1e-4):
     expected = sorted(model.get('bodies', []), key=lambda b: b['volume_mm3'])
     actual = sorted(evaluated.get('bodies', []), key=lambda b: b['volume_mm3'])
     whole = expected[0].get('name') == 'Part' or 'assembly' in model if len(expected) == 1 else False
-    if whole and len(actual) > 1:
+    if whole and actual:
         if 'assembly' in model and not assembly_centre_matches(expected[0], actual, tolerance):
             return False  # totals of volume and area do not see a misplaced component; the centre of mass does
         actual = [{k: sum(b[k] for b in actual) for k in keys}]
