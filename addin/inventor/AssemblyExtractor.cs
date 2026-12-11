@@ -113,7 +113,7 @@ namespace Dutchman.Export.Inv
                 string name = (string)pattern.Name;
                 try
                 {
-                    if ((bool)pattern.Suppressed) continue;
+                    if (ElementSuppressed(pattern)) continue;
                     string type = pattern.Type.ToString();
                     if (!OccurrencePatternCompatibility.Supported(type))
                         throw new InvalidOperationException(name + ": unsupported occurrence pattern " + type);
@@ -234,8 +234,8 @@ namespace Dutchman.Export.Inv
             return result;
         }
 
-        // Inventor 2016's occurrence pattern elements have no Suppressed property; an element
-        // without one is not suppressed.
+        // Inventor 2016's occurrence patterns and their elements have no Suppressed property
+        // through late binding; one without it is not suppressed.
         static bool ElementSuppressed(dynamic element)
         {
             try { return (bool)element.Suppressed; }
