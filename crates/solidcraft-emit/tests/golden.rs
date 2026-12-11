@@ -730,3 +730,8 @@ fn inventor_extrusion_options_match_goldens() {
         check(name);
     }
 }
+
+#[test]
+fn sheet_flange_reverse_matches_golden() {
+    check("sheet_flange_reverse");
+}

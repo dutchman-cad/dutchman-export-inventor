@@ -354,6 +354,20 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            var attempts = new List<string>();
+            object height = ModelBuilder.FlangeRead("height", delegate(string path) {
+                attempts.Add(path);
+                if (path == "Distance.Value") throw new InvalidOperationException();
+                return path == "Height.Value" ? (object)2.5 : null;
+            }, "Distance.Value", "Distance", "Height.Value");
+            Near((double)height, 2.5, "height fallback returns source value");
+            Check(attempts.Count == 3, "null and missing flange fields advance fallback");
+            try {
+                ModelBuilder.FlangeRead("edges", delegate(string path) { return null; }, "Edges", "FlangeEdges");
+                Check(false, "missing edge selection refused");
+            } catch (InvalidOperationException ex) {
+                Check(ex.Message.Contains("Edges, FlangeEdges"), "refusal lists every spelling tried");
+            }
             var reads = new List<string>();
             string audit = ModelBuilder.FlangeAudit(true, delegate(string path) {
                 reads.Add(path);
