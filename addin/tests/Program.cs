@@ -493,6 +493,21 @@ namespace Dutchman.Export.Tests
             try { ModelBuilder.DirectedTwoSidesExtent(1, 2, "positive", "positive", false); }
             catch (InvalidOperationException) { invalidSides = true; }
             Check(invalidSides, "same-direction extents are refused");
+            Check(W(ModelBuilder.InventorTwoSidesExtent(1, 2, "negative", false)) ==
+                W(ModelBuilder.TwoSidesExtent(2, 1)), "Inventor implicit opposite second side");
+            Check(W(ModelBuilder.InventorTwoSidesExtent(1, 2, "negative", true)) ==
+                W(ModelBuilder.TwoSidesExtent(1, 2)), "Inventor second side with flipped sketch");
+            Check(W(ModelBuilder.ParallelPlaneExtent(2, -1)) ==
+                W(ModelBuilder.DistanceExtent(3, "negative")), "from/to signed span");
+            var tried = new List<string>();
+            object recovered = ModelBuilder.ExtrusionProperty(delegate(string n) {
+                tried.Add(n); if (n == "FromFace") return new object(); throw new Exception();
+            }, "FromEntity", "FromFace", "FromPlane");
+            Check(recovered != null && String.Join(",", tried) == "FromEntity,FromFace", "extrusion fallback order");
+            bool missingExtent = false;
+            try { ModelBuilder.ExtrusionProperty(delegate(string n) { return null; }, "ToEntity", "ToFace", "ToPlane"); }
+            catch (InvalidOperationException ex) { missingExtent = ex.Message.Contains("ToEntity, ToFace, ToPlane"); }
+            Check(missingExtent, "missing extrusion properties list every attempted name");
             SketchBuilder sb = new SketchBuilder("t1", "Sketch1", false);
             sb.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
             string l1 = sb.AddLine(0, 0, 4, 0, false);
