@@ -4,6 +4,14 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Assemblies
+
+- Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
+
+### Docs
+
+- Document assembly name scoping, placement metadata, and the collision replay fixture in docs/assembly-name-scoping.md.
+
 - A new-body extrude of several profile regions is refused (`MultiRegionNewBody`) only when
   the regions form disconnected groups; touching or nested regions form one lump and export.
 - Shell (inside, outside, both sides, any removed faces including none), Thicken/Offset on

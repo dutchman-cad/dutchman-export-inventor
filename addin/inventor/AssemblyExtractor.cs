@@ -25,7 +25,18 @@ namespace Dutchman.Export.Inv
                 var mass = definition.MassProperties;
                 operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
                 AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume));
-                var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
+                var body = ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null);
+                try
+                {
+                    var center = mass.CenterOfMass;
+                    body.Add("center_of_mass_mm", Units.Point3Mm(center.X, center.Y, center.Z));
+                    var box = definition.RangeBox;
+                    body.Add("range_box_mm", new JObj()
+                        .Add("min", Units.Point3Mm(box.MinPoint.X, box.MinPoint.Y, box.MinPoint.Z))
+                        .Add("max", Units.Point3Mm(box.MaxPoint.X, box.MaxPoint.Y, box.MaxPoint.Z)));
+                }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                var bodies = new JArr(body);
                 return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
                     .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
             }
