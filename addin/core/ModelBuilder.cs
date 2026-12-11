@@ -489,11 +489,24 @@ namespace Dutchman.Export
             return direction;
         }
 
-        public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg)
+        public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg, double? taperTwoDeg = null, bool reverseTaperSides = false)
         {
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
+            if (double.IsNaN(taperDeg) || double.IsInfinity(taperDeg))
+                throw new InvalidOperationException(TaperRefusal(taperDeg, "first side"));
+            if (taperTwoDeg.HasValue && (double.IsNaN(taperTwoDeg.Value) || double.IsInfinity(taperTwoDeg.Value)))
+                throw new InvalidOperationException(TaperRefusal(taperTwoDeg.Value, "second side"));
+            if (taperTwoDeg.HasValue && reverseTaperSides)
+            {
+                double first = taperDeg;
+                taperDeg = taperTwoDeg.Value;
+                taperTwoDeg = first;
+            }
+            JObj item = new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
                 .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("operation", operation)
                 .Add("extent", extent).Add("taper_deg", Units.Clean(taperDeg));
+            // An explicit zero prevents the emitter inheriting the first side angle.
+            if (taperTwoDeg.HasValue) item.Add("taper2_deg", Units.Clean(taperTwoDeg.Value));
+            return item;
         }
 
         public static JObj Revolve(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string axisEntityId, double angleRad, string operation)

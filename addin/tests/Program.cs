@@ -33,6 +33,43 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("ThreadedFace"), "invalid selector named"); }
         }
 
+        private static void ExtrudeTaperTests()
+        {
+            var regions = new List<Region>();
+            foreach (double degrees in new[] { -5.0, 0.0, 5.0 })
+            {
+                double angle = Units.RadToDeg(degrees * Math.PI / 180);
+                foreach (string direction in new[] { "positive", "negative", "symmetric" })
+                {
+                    string json = W(ModelBuilder.Extrude("e", "Taper", false, "s", regions, "new",
+                        ModelBuilder.DistanceExtent(1, direction), angle));
+                    Check(json.Contains("\"taper_deg\":" + degrees.ToString(System.Globalization.CultureInfo.InvariantCulture)), "signed taper " + direction);
+                    Check(!json.Contains("taper2_deg"), "single side has no inherited second angle");
+                }
+            }
+            foreach (string direction in new[] { "positive", "negative" })
+            foreach (bool flip in new[] { false, true })
+            foreach (double second in new[] { 0.0, 3.0 })
+            {
+                bool reverse = (direction == "positive") == flip;
+                string json = W(ModelBuilder.Extrude("e", "Taper", false, "s", regions, "new",
+                    ModelBuilder.InventorTwoSidesExtent(1, 2, direction, flip), -5, second, reverse));
+                Check(json.Contains("\"taper_deg\":" + (reverse ? second : -5)), "taper follows positive distance");
+                Check(json.Contains("\"taper2_deg\":" + (reverse ? -5 : second)), "second taper follows negative distance, including zero");
+            }
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            foreach (bool second in new[] { false, true })
+            {
+                try {
+                    ModelBuilder.Extrude("e", "Taper", false, "s", regions, "new",
+                        ModelBuilder.TwoSidesExtent(1, 2), second ? 0 : bad, second ? bad : 0);
+                    Check(false, "nonfinite taper refused");
+                } catch (InvalidOperationException ex) {
+                    Check(ex.Message.Contains(second ? "second side" : "first side"), "invalid source side named");
+                }
+            }
+        }
+
         private static void BooleanBodyScopeTests()
         {
             // P20b: two 2000 mm3 blocks, but only Solid2 participates in Extrusion3.
@@ -724,6 +761,7 @@ namespace Dutchman.Export.Tests
         public static int Main()
 
         {
+            ExtrudeTaperTests();
             BooleanBodyScopeTests();
             ThreadChamferTests();
             WorkGeometryTests();

@@ -1292,6 +1292,7 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 
+            bool reverseTaperSides = false;
             double startOffset = 0;
             JObj extent;
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
@@ -1302,6 +1303,7 @@ namespace Dutchman.Export.Inv
                 if (f.IsTwoDirectional)
                 {
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
+                    reverseTaperSides = (dir == "positive") == flip;
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
                     try { extent = ModelBuilder.InventorTwoSidesExtent(d, (double)d2.Distance.Value, dir, flip); }
                     catch (InvalidOperationException ex) { throw new UnsupportedException("two-sided extrusion: " + ex.Message); }
@@ -1368,18 +1370,21 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException("the extent type " + f.ExtentType + " is not supported");
             }
 
-            double taper = 0.0;
-            try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
-            catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
-            if (double.IsNaN(taper) || double.IsInfinity(taper) || Math.Abs(taper) > 1e-9) throw new UnsupportedException(ModelBuilder.TaperRefusal(taper, "first side"));
-            if (f.IsTwoDirectional)
+            double taper;
+            double? taperTwo = null;
+            try
             {
-                double taperTwo = Units.RadToDeg(ParameterValue(Property(f, "TaperAngleTwo")));
-                if (double.IsNaN(taperTwo) || double.IsInfinity(taperTwo) || Math.Abs(taperTwo) > 1e-9)
-                    throw new UnsupportedException(ModelBuilder.TaperRefusal(taperTwo, "second side"));
+                // Parameter.Value is radians. Keep the sign and side identity even
+                // when the sketch normal reverses the extrusion direction.
+                taper = Units.RadToDeg((double)f.TaperAngle.Value);
+                if (f.IsTwoDirectional)
+                    taperTwo = Units.RadToDeg((double)f.TaperAngleTwo.Value);
             }
+            catch (Exception ex) { throw new UnsupportedException("the extrusion side taper could not be read: " + ex.Message); }
 
-            JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
+            JObj item;
+            try { item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, taper, taperTwo, reverseTaperSides); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             if (startOffset != 0) item.Add("start_offset_mm", Units.CmToMm(startOffset));
             if (!suppressed) _hasBody = true;
             return item;
