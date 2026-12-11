@@ -25,29 +25,32 @@ if cmd == "emit":
     sys.exit(0)
 assert cmd == "validate" and sys.argv[4] == "--solidcraft-cli", sys.argv
 assert Path(sys.argv[3]).read_text() == x
+if "stepfail" in x:
+    print('{"ok": false, "problems": ["solidcraft-cli eval failed: error: step 19 (solid.revolve): unknown profile at [-25.0, 2.5] in Sketch1"]}')
+    sys.exit(1)
 if "replayfail" in x:
     sys.stderr.write("solidcraft-cli eval failed")
     sys.exit(2)
 print('{"ok": %s}' % ("true" if "match" in x else "false"))
 sys.exit(0 if "match" in x else 1)
 '''
-MODELS = dict(M='match', W='warn', S='silent', E='replayfail', F='emitfail', X='match')
+MODELS = dict(M='match', W='warn', S='silent', E='replayfail', F='emitfail', X='match', P='stepfail')
 class ValidationTests(unittest.TestCase):
     def test_set(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
             exe = p/'exporter'; exe.write_text(FAKE); exe.chmod(0o755)
             cli = p/'cli'; cli.write_text('')
-            (p/'ids.txt').write_text('M.ipt\nW.ipt\nS.ipt\nE.ipt\nF.ipt\nX.ipt\nA.iam\n')
+            (p/'ids.txt').write_text('M.ipt\nW.ipt\nS.ipt\nE.ipt\nF.ipt\nX.ipt\nA.iam\nP.iam\n')
             for n, text in MODELS.items():
                 (p/(n+'.model.json')).write_text(text)
                 (p/(n+'.status.json')).write_text('{"exit_code":%d}' % (3 if n == 'X' else 0))
             r = v.validate(p, exe, cli, 'test')
             self.assertEqual(set(r), set('program exporter run date source tolerance results'.split()))
             rows = r['results']
-            self.assertEqual([x['id'] for x in rows], list('MWSEFXA'))
+            self.assertEqual([x['id'] for x in rows], list('MWSEFXAP'))
             self.assertEqual([x['result'] for x in rows],
-                             ['match', 'mismatch', 'mismatch', 'error', 'error', 'error', 'error'])
+                             ['match', 'mismatch', 'mismatch', 'error', 'error', 'error', 'error', 'error'])
             for x in rows:
                 self.assertEqual(set(x), set('id result first_failing_feature reason'.split()))
             self.assertIn('silent=false', rows[0]['reason'])
@@ -59,6 +62,10 @@ class ValidationTests(unittest.TestCase):
             self.assertIn('emit failed: error: cannot emit', rows[4]['reason'])
             self.assertIn('export failed: 3', rows[5]['reason'])
             self.assertIn('A.status.json', rows[6]['reason'])  # assemblies are validated like parts
+            # A replay with a failed step is an error naming the step, never a silent mass mismatch.
+            self.assertIn('replay failed: step 19 (solid.revolve): unknown profile', rows[7]['reason'])
+            self.assertIn('silent=false', rows[7]['reason'])
+            self.assertNotIn('mass properties differ', rows[7]['reason'])
 
 
 class BodiesMatchTests(unittest.TestCase):

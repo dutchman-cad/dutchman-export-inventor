@@ -58,9 +58,15 @@ def validate(folder, exporter, cli, run):
                 report = json.loads(p.stdout)
             except ValueError:
                 raise ValueError('replay error: ' + (p.stderr.strip() or p.stdout.strip())[:500])
+            problems = [str(x) for x in report.get('problems') or []]
+            failed = next((x for x in problems if x.startswith('solidcraft-cli eval failed')), None)
+            if report.get('ok') is not True and failed:
+                # A replay with a failed step built only part of the model: that is an error naming the step, never a mass
+                # mismatch (12-11: 39 of 42 'silent' assembly mismatches were a revolve or extrude that never built).
+                raise ValueError('replay failed: ' + failed[len('solidcraft-cli eval failed'):].lstrip(': ').removeprefix('error: ')[:400])
             result = 'match' if report.get('ok') is True else 'mismatch'
-            reason = '' if result == 'match' else 'mass properties differ'
-            if result == 'mismatch' and not (report.get('problems') or [''])[0].startswith('solidcraft-cli eval failed'):
+            reason = '' if result == 'match' else 'mass properties differ' + (': ' + '; '.join(problems)[:300] if problems else '')
+            if result == 'mismatch':
                 # Second look, per body sorted by volume (or totals against an older whole-part entry).
                 evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
                 if bodies_match(json.loads(model.read_text()), evaluated):
