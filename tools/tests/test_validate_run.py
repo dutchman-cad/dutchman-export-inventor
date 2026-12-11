@@ -58,7 +58,7 @@ class ValidationTests(unittest.TestCase):
             self.assertIn('replay error: solidcraft-cli eval failed', rows[3]['reason'])
             self.assertIn('emit failed: error: cannot emit', rows[4]['reason'])
             self.assertIn('export failed: 3', rows[5]['reason'])
-            self.assertIn('assembly: not run', rows[6]['reason'])
+            self.assertIn('A.status.json', rows[6]['reason'])  # assemblies are validated like parts
 
 
 class BodiesMatchTests(unittest.TestCase):
