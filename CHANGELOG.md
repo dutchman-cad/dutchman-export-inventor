@@ -15,6 +15,7 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export Inventor lofts whose sections, rails, map points, and operation map exactly even when MergeTangentFaces is off. It only decides whether tangent faces are merged and leaves the solid unchanged, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, and section or rail conditions stay refused by name. See README.md.
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
