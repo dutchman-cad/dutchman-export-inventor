@@ -525,8 +525,17 @@ fn inventor_named_refusals_preserve_only_verified_geometry() {
     let model = read(repo_root().join("tests/models/inventor_named_refusals.json"));
     let emitted = emit(&model).unwrap();
     let golden = read(repo_root().join("tests/golden/inventor_named_refusals.solidcraft.json"));
-    assert_eq!(normalize_numbers(&emitted.script), normalize_numbers(&golden));
+    assert_eq!(
+        normalize_numbers(&emitted.script),
+        normalize_numbers(&golden)
+    );
     for name in ["Mirror1", "Loft1", "Taper1", "FromTo1"] {
-        assert!(emitted.warnings.iter().any(|warning| warning.contains(name)), "{name}");
+        assert!(
+            emitted
+                .warnings
+                .iter()
+                .any(|warning| warning.contains(name)),
+            "{name}"
+        );
     }
 }
