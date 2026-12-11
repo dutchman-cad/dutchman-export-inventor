@@ -1222,50 +1222,23 @@ namespace Dutchman.Export.Inv
             // Restoration must succeed even when a source member is unavailable.
             return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                object sets = null;
-                string setFailure = null;
-                try { sets = SourceAlias(f, "CornerRound edge sets",
-                    "Definition.CornerRoundEdgeSets", "CornerRoundDefinition.CornerRoundEdgeSets",
-                    "CornerRoundEdgeSets"); }
-                catch (UnsupportedException ex) { setFailure = ex.Message; }
-                var groups = new List<KeyValuePair<double, List<double[]>>>();
-                if (sets != null)
+                CornerRoundDefinition definition = ((CornerRoundFeature)f).Definition;
+                try
                 {
-                    int count = Convert.ToInt32(Property(sets, "Count"));
-                    if (count < 1) throw new UnsupportedException("CornerRound: empty CornerRoundEdgeSets");
-                    for (int i = 1; i <= count; i++)
-                        groups.Add(ReadCornerRoundSet(Indexed(sets, i), "CornerRoundEdgeSets[" + i + "]"));
+                    var groups = EdgeCompatibility.CornerRoundGroups(definition.EdgeSetCount,
+                        delegate(int index) {
+                            CornerRoundEdgeSet set = definition.EdgeSetItem[index];
+                            var points = new List<double[]>();
+                            EdgeCollection edges = set.Edges;
+                            for (int i = 1; i <= edges.Count; i++)
+                                points.Add(PointOn((Edge)edges[i]));
+                            return new KeyValuePair<double, List<double[]>>(
+                                ParameterValue(set.Radius), points);
+                        });
+                    return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, groups);
                 }
-                else
-                {
-                    try
-                    {
-                        object radius = SourceAlias(f, "CornerRound radius", "Definition.Radius",
-                            "CornerRoundDefinition.Radius", "Radius");
-                        object edges = SourceAlias(f, "CornerRound input edges", "Definition.Edges",
-                            "CornerRoundDefinition.Edges", "Edges");
-                        groups.Add(CornerRoundGroup(radius, edges));
-                    } catch (UnsupportedException ex) { throw new UnsupportedException(setFailure + "; " + ex.Message); }
-                }
-                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, groups);
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             });
-        }
-
-        private KeyValuePair<double, List<double[]>> ReadCornerRoundSet(object set, string label)
-        {
-            return CornerRoundGroup(SourceAlias(set, label + " radius", "Radius", "BendRadius"),
-                SourceAlias(set, label + " edges", "Edges", "EdgeCollection"));
-        }
-
-        private KeyValuePair<double, List<double[]>> CornerRoundGroup(object radiusValue, object edges)
-        {
-            double radius = ParameterValue(radiusValue);
-            var points = new List<double[]>();
-            int count = Convert.ToInt32(Property(edges, "Count"));
-            for (int i = 1; i <= count; i++) points.Add(PointOn((Edge)Indexed(edges, i)));
-            if (!(radius > 0) || Double.IsInfinity(radius) || points.Count == 0)
-                throw new UnsupportedException("CornerRound: requires finite positive radius and selected input edges");
-            return new KeyValuePair<double, List<double[]>>(radius, points);
         }
 
         private object ExtrusionInput(object extent, params string[] names)
