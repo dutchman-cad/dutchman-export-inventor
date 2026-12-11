@@ -40,6 +40,8 @@ All notable changes to this project are listed here.
 
 ### Assemblies
 
+- Map mates inside rigid nested Inventor subassemblies using world geometry and qualified occurrence paths; retain named flexible-subassembly refusals. See docs/nested-assembly-constraints.md.
+
 - Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
 
 - Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.
