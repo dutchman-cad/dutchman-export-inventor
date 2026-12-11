@@ -4,6 +4,10 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Formats
+
+- Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius and sheet relief rules. See docs/inventor-contour-flange.md.
+
 ### Command line and install
 
 - The installer runs on Windows PowerShell 4.0 and installs nothing when a step fails. The export button writes the file name you chose.

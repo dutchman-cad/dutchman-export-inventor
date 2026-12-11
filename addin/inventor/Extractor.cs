@@ -641,9 +641,65 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
         {
-            // Reading a contour flange's definition (its consumed edges and path) left
-            // Inventor 2016 unresponsive after the export, so the refusal is stated without it.
-            throw new UnsupportedException("contour flange: attachment edges, material side, width extent, and relief are not mapped exactly yet");
+            ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
+            if (d.Edges.Count != 0)
+                throw new UnsupportedException(d.ApplyAutoMitering
+                    ? "ContourFlange_auto_miter_edges: auto-mitering across attachment edges"
+                    : "ContourFlange_attached: edge-attached contour flange");
+            if (_hasBody || (d.Operation != PartFeatureOperationEnum.kNewBodyOperation &&
+                d.Operation != PartFeatureOperationEnum.kJoinOperation))
+                throw new UnsupportedException("ContourFlange_operation: only standalone sheet bodies are supported");
+            if (d.DefaultWidthExtentType != PartFeatureExtentEnum.kDistanceExtent)
+                throw new UnsupportedException("ContourFlange_extent: no exact equivalent for " + d.DefaultWidthExtentType);
+            DistanceExtent extent = (DistanceExtent)d.DefaultWidthExtent;
+            string direction = Direction(d.ExtentDirection);
+            if (extent.Direction != d.ExtentDirection)
+                throw new UnsupportedException("ContourFlange_direction: conflicting width directions");
+            SketchBuilder sb = null;
+            PlanarSketch sk = null;
+            JArr curves = new JArr();
+            for (int i = 1; i <= d.Path.Count; i++)
+            {
+                SketchEntity e = d.Path[i].SketchEntity as SketchEntity;
+                if (!(e is SketchLine) && !(e is SketchArc))
+                    throw new UnsupportedException("ContourFlange_path: only planar sketch lines and arcs");
+                PlanarSketch plane = e.Parent as PlanarSketch;
+                if (plane == null || (sk != null && plane.Name != sk.Name))
+                    throw new UnsupportedException("ContourFlange_path: one planar sketch required");
+                sk = plane;
+                sb = SketchFor(sk);
+                string curve = sb.Find(KeyOf(e));
+                if (curve == null) throw new UnsupportedException("ContourFlange_path: unreadable curve");
+                curves.Add(curve);
+            }
+            if (sb == null) throw new UnsupportedException("ContourFlange_path: empty path");
+            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
+            object unfold = d.IsUnfoldMethodOverridden ? (object)d.UnfoldMethod : Property(sheet, "UnfoldMethod");
+            if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
+            object bend = d.BendOptions;
+            object style = sheet.ActiveSheetMetalStyle;
+            JObj rule = FlangeCompatibility.ResolveRelief(
+                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
+                delegate(string field) { return Property(bend, field); },
+                delegate(string field) { return Property(style, field); },
+                delegate(object value) {
+                    string expression = value as string;
+                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
+                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                });
+            rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
+                .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
+                .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))
+                .Add("unfold_method", "k_factor");
+            JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name)
+                .Add("kind", "sheet_contour").Add("suppressed", suppressed)
+                .Add("sketch", sb.Id).Add("curves", curves).Add("rule", rule)
+                .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
+                .Add("symmetric", direction == "symmetric")
+                .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
+            if (!suppressed) _hasBody = true;
+            return item;
         }
 
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
