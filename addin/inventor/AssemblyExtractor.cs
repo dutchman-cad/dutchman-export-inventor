@@ -187,7 +187,16 @@ namespace Dutchman.Export.Inv
                 operation = "AssemblyComponentDefinition.Joints enumeration"; Progress.Report(operation);
                 dynamic d = def;
                 foreach (dynamic joint in d.Joints)
-                    if (!joint.Suppressed) refusals.Add((string)joint.Name + ": assembly joint has no verified frame mapping");
+                    {
+                    if (joint.Suppressed) continue;
+                    string name = (string)joint.Name;
+                    try
+                    {
+                        if (depth != 0) throw new InvalidOperationException("nested joint has no world placement context");
+                        joints.Add(ReadJoint(joint));
+                    }
+                    catch (Exception ex) { refusals.Add(name + ": assembly joint: " + ex.Message); }
+                }
             }
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
             var result = new JArr();
@@ -235,7 +244,7 @@ namespace Dutchman.Export.Inv
                 if (type != DocumentTypeEnum.kPartDocumentObject)
                     throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
                 operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)"; Progress.Report(operation);
-                var part = (PartDocument)occ.Definition.Document;
+                var part = ReadPartDocument(occ);
                 operation = "PartDocument.FullDocumentName"; Progress.Report(operation);
                 string identity = part.FullDocumentName;
                 string key;
@@ -249,6 +258,76 @@ namespace Dutchman.Export.Inv
                 item.Add("document", key);
             }
             return result;
+        }
+
+        private static PartDocument ReadPartDocument(ComponentOccurrence occ)
+        {
+            Exception descriptorError;
+            try
+            {
+                PartDocument part = occ.ReferencedDocumentDescriptor.ReferencedDocument as PartDocument;
+                if (part == null) throw new InvalidOperationException("not a PartDocument");
+                return part;
+            }
+            catch (Exception ex) { descriptorError = ex; }
+            try
+            {
+                PartDocument part = occ.Definition.Document as PartDocument;
+                if (part == null) throw new InvalidOperationException("not a PartDocument");
+                return part;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(occ.Name + ": ReferencedDocumentDescriptor.ReferencedDocument: "
+                    + descriptorError.Message + "; Definition.Document: " + ex.Message, ex);
+            }
+        }
+
+        private static JObj ReadJoint(dynamic joint)
+        {
+            dynamic d = joint.Definition;
+            // Cast the enum: late binding otherwise formats the raw COM integer in 2016.
+            string kind = JointCompatibility.Kind(((AssemblyJointTypeEnum)d.JointType).ToString());
+            JObj a = JointCompatibility.Frame(JointEntity(d.OriginOne), kind);
+            JObj b = JointCompatibility.Frame(JointEntity(d.OriginTwo), kind);
+            if ((string)a.Get("occurrence") == (string)b.Get("occurrence"))
+                throw new InvalidOperationException("joint joins an occurrence to itself");
+            var limits = new JArr();
+            if (kind == "revolute" || kind == "cylindrical") limits.Add(JointLimits(d, true));
+            if (kind == "slider" || kind == "cylindrical") limits.Add(JointLimits(d, false));
+            if (kind == "planar" || kind == "ball") { limits.Add(null); limits.Add(null); limits.Add(null); }
+            return new JObj().Add("name", (string)joint.Name).Add("type", kind)
+                .Add("as_built", true).Add("a", a).Add("b", b).Add("limits", limits);
+        }
+
+        private static JArr JointLimits(dynamic d, bool angular)
+        {
+            // A failed limit read is not an unbounded joint: let the caller refuse by name.
+            bool enabled = angular ? (bool)d.HasAngularPositionLimits : (bool)d.HasLinearPositionLimits;
+            if (!enabled) return null;
+            double low = angular ? (double)d.AngularPositionStartLimit.Value : (double)d.LinearPositionStartLimit.Value;
+            double high = angular ? (double)d.AngularPositionEndLimit.Value : (double)d.LinearPositionEndLimit.Value;
+            return JointCompatibility.Bounds(true, low, high, angular);
+        }
+
+        private static ConstraintEntity JointEntity(dynamic intent)
+        {
+            // GeometryIntent geometry is a proxy, hence already in assembly space. The
+            // intent's evaluated point matters for midpoints and points on curved geometry.
+            ConstraintEntity entity = Entity((object)intent.Geometry);
+            if (entity.Kind == "other") throw new InvalidOperationException("unsupported joint origin geometry " + entity.Description);
+            dynamic point;
+            try { point = intent.PointOnFace; }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { point = null; }
+            if (point == null)
+            {
+                try { point = intent.PointOnEdge; }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { point = null; }
+            }
+            if (point != null) entity.Point = Pt(point);
+            else if (entity.Kind != "point")
+                throw new InvalidOperationException("joint origin intent has no evaluated point (" + entity.Description + ")");
+            return entity;
         }
 
         // Late-bound Type comes back as the raw ObjectTypeEnum number in Inventor 2016, so the
