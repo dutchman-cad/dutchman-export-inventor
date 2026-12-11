@@ -128,7 +128,8 @@ namespace Dutchman.Export.Inv
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
             if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
-            if (typeName == "MirrorFeature" || typeName == "LoftFeature")
+            if (typeName == "MirrorFeature") return ReadMirror(f, name, suppressed);
+            if (typeName == "LoftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return FeatureProperty(f, path); }));
             switch (f.Type)
@@ -575,7 +576,10 @@ namespace Dutchman.Export.Inv
 
         private static double[] PatternVector(object entity, out double[] origin)
         {
-            object geometry = Property(entity, "Geometry");
+            WorkAxis workAxis = entity as WorkAxis;
+            SketchLine sketchLine = entity as SketchLine;
+            object geometry = workAxis != null ? (object)workAxis.Line :
+                sketchLine != null ? (object)sketchLine.Geometry3d : Property(entity, "Geometry");
             Line line = geometry as Line;
             LineSegment segment = geometry as LineSegment;
             UnitVector direction;
@@ -590,11 +594,10 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
         {
-            object definition = Property(feature, "Definition");
-            string compute = EnumName(Property(definition, "ComputeType"), "PatternComputeTypeEnum");
+            string compute = EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
             if (compute != "kIdenticalCompute")
                 throw new UnsupportedException("pattern_compute_type: " + compute);
-            object collection = Property(definition, "ParentFeatures");
+            object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
             JArr parents = new JArr();
             bool? bodies = null;
             for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
@@ -618,12 +621,12 @@ namespace Dutchman.Export.Inv
             double[] origin;
             if (circular)
             {
-                double[] axis = PatternVector(Property(definition, "AxisEntity"), out origin);
-                double count = ParameterValue(Property(definition, "Count"));
+                double[] axis = PatternVector(EdgeCompatibility.FeatureInput(feature, "AxisEntity"), out origin);
+                double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, "Count"));
                 if (count < 2 || count != Math.Truncate(count) || count > 10000)
                     throw new UnsupportedException("pattern_count: invalid circular count");
-                double angle = Units.RadToDeg(ParameterValue(Property(definition, "Angle")));
-                bool fit = Convert.ToBoolean(Property(definition, "FitWithinAngle"));
+                double angle = Units.RadToDeg(ParameterValue(EdgeCompatibility.FeatureInput(feature, "Angle")));
+                bool fit = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "FitWithinAngle"));
                 if (!fit)
                 {
                     // A full turn has no duplicate endpoint in SolidCraft.
@@ -634,21 +637,21 @@ namespace Dutchman.Export.Inv
                 parameters.Add("axis", new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
                     .Add("dir", Units.Vector3(axis[0], axis[1], axis[2])))
                     .Add("count", (int)count).Add("angle", angle)
-                    .Add("reversed", !Convert.ToBoolean(Property(definition, "NaturalAxisDirection")));
+                    .Add("reversed", !Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "NaturalAxisDirection")));
             }
             else
             {
                 foreach (string axis in new string[] { "X", "Y" })
                 {
-                    double count = ParameterValue(Property(definition, axis + "Count"));
+                    double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Count"));
                     if (axis == "Y" && count == 1) continue;
-                    string mode = EnumName(Property(definition, axis + "SpacingType"), "PatternSpacingTypeEnum");
+                    string mode = EnumName(EdgeCompatibility.FeatureInput(feature, axis + "SpacingType"), "PatternSpacingTypeEnum");
                     if (mode != "kDefault" && mode != "kFitToPathLength")
                         throw new UnsupportedException("pattern_spacing_type: " + mode);
-                    double[] vector = PatternVector(Property(definition, axis + "DirectionEntity"), out origin);
+                    double[] vector = PatternVector(EdgeCompatibility.FeatureInput(feature, axis + "DirectionEntity"), out origin);
                     JObj d = ModelBuilder.PatternDirection(vector, count,
-                        ParameterValue(Property(definition, axis + "Spacing")), mode == "kFitToPathLength",
-                        Convert.ToBoolean(Property(definition, "Natural" + axis + "Direction")));
+                        ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Spacing")), mode == "kFitToPathLength",
+                        Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "Natural" + axis + "Direction")));
                     string suffix = axis == "X" ? "1" : "2";
                     foreach (KeyValuePair<string, object> pair in d.Items)
                         parameters.Add(pair.Key + suffix, pair.Value);
@@ -656,6 +659,41 @@ namespace Dutchman.Export.Inv
             }
             return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
                 bodies.GetValueOrDefault(), parents, parameters);
+        }
+
+        private JObj ReadMirror(PartFeature feature, string name, bool suppressed)
+        {
+            object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlane");
+            WorkPlane work = entity as WorkPlane;
+            if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
+            Plane plane = work.Plane;
+            string mapped;
+            try { mapped = ModelBuilder.MirrorPrincipalPlane(
+                new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
+                new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z }); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
+            var parents = new JArr();
+            bool? bodies = null;
+            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+            {
+                object parent = Indexed(collection, i);
+                bool body = parent is SurfaceBody;
+                if (!(parent is PartFeature) && !body)
+                    throw new UnsupportedException("Mirror_parent_type: only features and solid bodies are supported");
+                if (bodies.HasValue && bodies.Value != body)
+                    throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
+                bodies = body;
+                parents.Add(Convert.ToString(Property(parent, "Name")));
+            }
+            if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
+            // The released kernel creates another body for feature mirrors. Inventor's
+            // joined feature mirror is not equivalent, even when mass totals agree.
+            if (!bodies.GetValueOrDefault())
+                throw new UnsupportedException("Mirror_features: joined feature replay has no verified exact mapping");
+            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
+                .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
+                .Add("plane", mapped);
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)

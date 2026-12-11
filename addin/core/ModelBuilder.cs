@@ -568,6 +568,17 @@ namespace Dutchman.Export
             return o;
         }
 
+        public static string MirrorPrincipalPlane(double[] origin, double[] normal)
+        {
+            double[] n = Geo.Normalize(normal);
+            for (int axis = 0; axis < 3; axis++)
+                if (Math.Abs(Math.Abs(n[axis]) - 1) < 1e-12 &&
+                    Math.Abs(n[(axis+1)%3]) < 1e-12 && Math.Abs(n[(axis+2)%3]) < 1e-12 &&
+                    Math.Abs(origin[axis]) < 1e-12)
+                    return new[] { "YZ", "XZ", "XY" }[axis];
+            throw new InvalidOperationException("Mirror_plane: offset and oblique planes have no verified exact mapping");
+        }
+
         public static JObj PatternDirection(double[] vector, double count, double distanceCm,
             bool extent, bool natural)
         {
