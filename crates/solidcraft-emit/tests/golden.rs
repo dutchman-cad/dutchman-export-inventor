@@ -865,3 +865,13 @@ fn extrude_two_tapers_match_golden() {
     check("extrude_two_tapers");
     check("extrude_two_tapers_zero");
 }
+
+#[test]
+fn rectangular_pattern_inventor_fitted_matches_golden() {
+    check("rectangular_pattern_inventor_fitted");
+}
+
+#[test]
+fn rectangular_pattern_inventor_bodies_matches_golden() {
+    check("rectangular_pattern_inventor_bodies");
+}
