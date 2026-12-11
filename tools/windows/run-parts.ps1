@@ -28,7 +28,9 @@ function Progress($message) {
 function Check-Documents {
   $names = Get-DocNamesBounded 30
   if ($null -eq $names -or @(Get-ForeignDocs $names $list).Count -gt 0) {
-    GLog 'foreign documents open: not closed'
+    # Name what stopped the run: an unreadable document list, or the documents not on the run's own list.
+    if ($null -eq $names) { GLog 'document list unreadable: not closed' }
+    else { GLog ('foreign documents open: ' + ((@(Get-ForeignDocs $names $list) | ForEach-Object { [IO.Path]::GetFileName([string]$_) }) -join ', ') + ': not closed') }
     Set-Content "$out\foreign-docs.alert" 'foreign documents open: not closed'
     throw 'foreign or unreadable documents'
   }
