@@ -13,6 +13,7 @@ namespace Dutchman.Export.Inv
         private readonly JArr _timeline = new JArr();
         private bool _hasBody;
         private bool _profileOnly;
+        private PartComponentDefinition _partDefinition;
         private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app)
@@ -27,6 +28,7 @@ namespace Dutchman.Export.Inv
         public JObj Extract(PartDocument doc)
         {
             PartComponentDefinition def = doc.ComponentDefinition;
+            _partDefinition = def;
             JArr parameters = new JArr();
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
@@ -126,6 +128,9 @@ namespace Dutchman.Export.Inv
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
             if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
+            if (typeName == "MirrorFeature" || typeName == "LoftFeature")
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return FeatureProperty(f, path); }));
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -303,7 +308,7 @@ namespace Dutchman.Export.Inv
             Region current = null;
             Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
             bool needsPoints = false;
-            bool straight = planar.SketchArcs.Count == 0 && planar.SketchCircles.Count == 0;
+            bool straight = true;
             for (int i = 1; i <= profile.Count; i++)
             {
                 ProfilePath path = profile[i];
@@ -320,14 +325,14 @@ namespace Dutchman.Export.Inv
                     SketchEntity se = pe.SketchEntity;
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
-                    if (id == null) throw new UnsupportedException("a profile curve is not a line, arc or circle of its sketch");
-                    if (straight)
+                    if (id == null) throw new UnsupportedException("a profile curve is not a line, arc, or circle of its sketch");
+                    if (pe.Curve is LineSegment2d)
                     {
                         try
                         {
                             LineSegment2d piece = pe.Curve as LineSegment2d;
                             if (piece == null) throw new InvalidOperationException("not an exact line segment");
-                            Point2d a = piece.StartPoint, b = piece.EndPoint;
+                            Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
                             // Each occurrence can be a different trimmed piece of one parent.
                             if (SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key) needsPoints = true;
                             // Keep the original curve id for ordinary loops.
@@ -337,22 +342,21 @@ namespace Dutchman.Export.Inv
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
-                    if (!straight)
+                    else
                     {
+                        straight = false;
                         try
                         {
                             LineSegment2d line = pe.Curve as LineSegment2d;
                             Arc2d arc = pe.Curve as Arc2d;
                             string trimmed = null;
                             if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
-                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, pe.StartSketchPoint.Geometry.X, pe.StartSketchPoint.Geometry.Y, pe.EndSketchPoint.Geometry.X, pe.EndSketchPoint.Geometry.Y);
                             else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
-                                if (line != null) id = sketch.AddLine(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y, false);
-                                else id = sketch.AddArc(arc.Center.X, arc.Center.Y, arc.StartPoint.X, arc.StartPoint.Y,
-                                    arc.EndPoint.X, arc.EndPoint.Y, arc.Radius, arc.SweepAngle, false);
+                                needsPoints = true;
                             }
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
@@ -362,7 +366,7 @@ namespace Dutchman.Export.Inv
                     Arc2d arcPiece = pe.Curve as Arc2d;
                     if (segment != null)
                     {
-                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
                         bool useX = Math.Abs(b.X-a.X) >= Math.Abs(b.Y-a.Y);
                         double u = useX ? a.X : a.Y, v = useX ? b.X : b.Y;
                         loop.Pieces.Add(new BoundaryPiece { Parent = key, Min = Math.Min(u,v), Max = Math.Max(u,v),
@@ -380,13 +384,26 @@ namespace Dutchman.Export.Inv
                                 Min = lo + shift*2*Math.PI, Max = hi + shift*2*Math.PI,
                                 Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
                     }
+                    if (segment != null)
+                    {
+                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        loop.Boundary.Add(new[] { a.X,a.Y,b.X,b.Y });
+                    }
+                    else if (arcPiece != null)
+                        ModelBuilder.AddArcBoundary(loop, arcPiece.Center.X, arcPiece.Center.Y, arcPiece.Radius,
+                            Math.Atan2(arcPiece.StartPoint.Y-arcPiece.Center.Y, arcPiece.StartPoint.X-arcPiece.Center.X), arcPiece.SweepAngle);
+                    else
+                    {
+                        Circle2d circle = (Circle2d)pe.Curve;
+                        ModelBuilder.AddArcBoundary(loop, circle.Center.X, circle.Center.Y, circle.Radius, 0, 2*Math.PI);
+                    }
                     loop.Curves.Add(id);
                 }
                 current.Loops.Add(loop);
             }
             sourceRegions = regions;
             if (regions.Count == 0) throw new UnsupportedException("no profile");
-            if (straight && needsPoints)
+            if (straight)
             {
                 List<double[]> lines = new List<double[]>(boundary.Values);
                 foreach (SketchLine line in planar.SketchLines)
@@ -395,9 +412,12 @@ namespace Dutchman.Export.Inv
                     Point2d a = line.StartSketchPoint.Geometry, b = line.EndSketchPoint.Geometry;
                     lines.Add(new double[] { a.X, a.Y, b.X, b.Y });
                 }
-                try { return ModelBuilder.ExactLineRegions(regions, lines, boundary); }
+                try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
                 catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
             }
+            if (needsPoints || _profileOnly)
+                foreach (Region region in regions) region.Point = ModelBuilder.InteriorPoint(region);
+            foreach (Region region in regions) region.SourceRegionCount = regions.Count;
             return regions;
         }
 
@@ -433,8 +453,13 @@ namespace Dutchman.Export.Inv
         // A missing property fails the whole feature; never substitute a style default.
         private static object Property(object source, string name)
         {
-            return source.GetType().InvokeMember(name,
-                System.Reflection.BindingFlags.GetProperty, null, source, null);
+            return EdgeCompatibility.Property(source, name);
+        }
+
+        private static object FeatureProperty(object source, string path)
+        {
+            foreach (string member in path.Split('.')) source = Property(source, member);
+            return source;
         }
 
         private static string EnumName(object value, string typeName)
@@ -651,7 +676,7 @@ namespace Dutchman.Export.Inv
             if (method != "kLinearUnfoldMethod") throw new UnsupportedException("sheet-metal unfold rule is not a linear K-factor: " + method);
             double k = Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture);
             if (!(thickness > 0) || radius < 0 || !(k >= 0 && k <= 1))
-                throw new UnsupportedException("invalid sheet-metal thickness, bend radius or K-factor");
+                throw new UnsupportedException("invalid sheet-metal thickness, bend radius, or K-factor");
             bool flip = (direction == "negative") != InventorNormalFlipped(sk);
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_face")
                 .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
@@ -663,21 +688,71 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
-            object definition = Property(f, "Definition");
-            string type = EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum");
-            if (type != "kEqualDistanceChamfer") throw new UnsupportedException("distance-angle or two-distance chamfer reference face is not mapped exactly");
-            double distance = ParameterValue(Property(definition, "Distance"));
-            if (!(distance > 0)) throw new UnsupportedException("chamfer distance must be positive");
-            EdgeCollection edges = (EdgeCollection)Property(definition, "Edges");
-            if (edges.Count == 0) throw new UnsupportedException("chamfer has no readable edges");
-            JArr points = new JArr();
-            for (int i = 1; i <= edges.Count; i++)
+            object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
+            var failures = new List<string>();
+            string type = EdgeRead("Chamfer", "type fallback chain", delegate {
+                return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
+                    return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
+            foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
+            if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
+            bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
+            if (!two && !angle && type != "kEqualDistanceChamfer")
+                throw new UnsupportedException("Chamfer_definition: " + type);
+            double distance = EdgeRead("Chamfer", "Definition first distance", delegate {
+                return ParameterValue(Property(definition, two ? "Distance1" : "Distance")); });
+            double? second = null;
+            object reference = null;
+            if (two || angle)
             {
-                double[] point = PointOn((Edge)edges[i]);
-                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                second = EdgeRead("Chamfer", "Definition second size", delegate {
+                    return ParameterValue(Property(definition, two ? "Distance2" : "Angle")); });
+                reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return Property(definition, "Face1"); });
             }
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "chamfer")
-                .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distance)).Add("edges", points);
+            bool? flip = null;
+            EdgeCollection edges = EdgeRead("Chamfer", "Definition.Edges", delegate {
+                return (EdgeCollection)Property(definition, "Edges"); });
+            var points = new List<double[]>();
+            int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return edges.Count; });
+            for (int i = 1; i <= count; i++)
+            {
+                Edge edge = (Edge)edges[i];
+                points.Add(EdgeRead("Chamfer", "Definition.Edges.PointOnEdge", delegate { return PointOn(edge); }));
+                if (reference != null)
+                {
+                    bool selectedFlip = EdgeRead("Chamfer", "reference face ordering", delegate {
+                        object faces = Property(edge, "Faces");
+                        if (Convert.ToInt32(Property(faces, "Count")) != 2)
+                            throw new UnsupportedException("Chamfer_reference_face: edge must have two adjacent faces");
+                        object first = Indexed(faces, 1), other = Indexed(faces, 2);
+                        object key = Property(reference, "TransientKey");
+                        if (!Equals(Property(first, "TransientKey"), key))
+                        {
+                            if (!Equals(Property(other, "TransientKey"), key))
+                                throw new UnsupportedException("Chamfer_reference_face: Face1 is not adjacent to every selected edge");
+                            object swap = first; first = other; other = swap;
+                        }
+                        return ModelBuilder.ChamferReferenceFlip(ChamferFaceNormalZ(first), ChamferFaceNormalZ(other));
+                    });
+                    if (flip.HasValue && flip.Value != selectedFlip)
+                        throw new UnsupportedException("Chamfer_reference_face: mixed face ordering requires different flip values");
+                    flip = selectedFlip;
+                }
+            }
+            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points, second, flip); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static double ChamferFaceNormalZ(object face)
+        {
+            Plane plane = Property(face, "Geometry") as Plane;
+            if (plane == null) throw new UnsupportedException("Chamfer_reference_face: non-planar adjacent faces are not mapped exactly");
+            return plane.Normal.Z * (Convert.ToBoolean(Property(face, "IsParamReversed")) ? -1 : 1);
+        }
+
+        private static T EdgeRead<T>(string feature, string path, Func<T> read)
+        {
+            try { return ModelBuilder.RequiredEdgeValue(feature, path, read); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
         private static JArr FacePoints(object collection)
@@ -788,6 +863,12 @@ namespace Dutchman.Export.Inv
                     .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
                     .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
             }
+            else if (f.ExtentType.ToString() == "kFromToExtent")
+            {
+                object fromTo = f.Extent;
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal("FromToExtent",
+                    delegate(string path) { return FeatureProperty(fromTo, path); }));
+            }
             else
             {
                 throw new UnsupportedException("the extent type " + f.ExtentType + " is not supported");
@@ -796,12 +877,12 @@ namespace Dutchman.Export.Inv
             double taper = 0.0;
             try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
             catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
-            if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
+            if (double.IsNaN(taper) || double.IsInfinity(taper) || Math.Abs(taper) > 1e-9) throw new UnsupportedException(ModelBuilder.TaperRefusal(taper, "first side"));
             if (f.IsTwoDirectional)
             {
                 double taperTwo = Units.RadToDeg(ParameterValue(Property(f, "TaperAngleTwo")));
-                if (Math.Abs(taperTwo) > 1e-9)
-                    throw new UnsupportedException("the second extrusion side is tapered");
+                if (double.IsNaN(taperTwo) || double.IsInfinity(taperTwo) || Math.Abs(taperTwo) > 1e-9)
+                    throw new UnsupportedException(ModelBuilder.TaperRefusal(taperTwo, "second side"));
             }
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
@@ -828,7 +909,7 @@ namespace Dutchman.Export.Inv
             double turns = ParameterValue(Property(d, "Revolutions"));
             double height = ParameterValue(Property(d, "Height"));
             if (Math.Abs(height - pitch * turns) > 1e-8 * Math.Max(1, Math.Abs(height)))
-                throw new UnsupportedException("coil height, pitch and revolutions are inconsistent");
+                throw new UnsupportedException("coil height, pitch, and revolutions are inconsistent");
             double taper = ParameterValue(Property(d, "TaperAngle"));
             bool clockwise = Convert.ToBoolean(Property(d, "ClockwiseRotation"));
             bool reversed = !Convert.ToBoolean(Property(d, "AxisDirection"));
@@ -868,7 +949,7 @@ namespace Dutchman.Export.Inv
                 pathBuilder = current;
                 string key = KeyOf(entity);
                 string curve = key == null ? null : current.Find(key);
-                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc or circle");
+                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc, or circle");
                 curves.Add(curve);
             }
             if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
@@ -884,8 +965,11 @@ namespace Dutchman.Export.Inv
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions;
             _profileOnly = true;
+            // f.Profile enumerates only the feature-selected ProfilePaths.
             try { regions = ReadProfile(profile, out sb, out sk); }
             finally { _profileOnly = false; }
+            foreach (Region region in regions)
+                if (region.Point == null) region.Point = ModelBuilder.InteriorPoint(region);
             string op = Operation(f.Operation);
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");
@@ -909,22 +993,94 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
-            FilletDefinition fd = f.FilletDefinition;
-            if (fd.FilletType != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
-            List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
-            for (int i = 1; i <= fd.EdgeSetCount; i++)
+            var failures = new List<string>();
+            // Capture both neighbours before changing the marker, preserving a middle-of-tree position.
+            PartFeature before = null, after = null;
+            bool captured = false;
+            try
             {
-                FilletConstantRadiusEdgeSet es = fd.EdgeSetItem[i] as FilletConstantRadiusEdgeSet;
+                EdgeRead("Fillet", "GetEndOfPartPosition (capture)", delegate {
+                    object[] neighbours = new object[] { null, null };
+                    var modifier = new System.Reflection.ParameterModifier(2);
+                    modifier[0] = true; modifier[1] = true;
+                    _partDefinition.GetType().InvokeMember("GetEndOfPartPosition",
+                        System.Reflection.BindingFlags.InvokeMethod, null, _partDefinition, neighbours,
+                        new[] { modifier }, null, null);
+                    before = neighbours[0] as PartFeature;
+                    after = neighbours[1] as PartFeature;
+                    if ((neighbours[0] != null && before == null) || (neighbours[1] != null && after == null))
+                        throw new InvalidOperationException("marker neighbours are not PartFeature objects");
+                    return true; });
+                captured = true;
+            }
+            catch (Exception ex) { failures.Add(ex.Message); }
+            if (captured)
+            {
+                // A restoration failure must escape: do not continue exporting a modified history.
+                bool restored = false;
+                try { return EdgeCompatibility.WithRollback(delegate {
+                    EdgeRead("Fillet", "SetEndOfPart(true) (rollback)", delegate { f.SetEndOfPart(true); return true; });
+                }, delegate {
+                    EdgeRead("Fillet", "SetEndOfPart (restore original marker)", delegate {
+                        if (before != null) before.SetEndOfPart(false);
+                        else if (after != null) after.SetEndOfPart(true);
+                        else _partDefinition.SetEndOfPartToTopOrBottom(false);
+                        return true;
+                    });
+                    restored = true;
+                }, delegate {
+                    return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, ReadFilletSets(f));
+                }); }
+                catch (Exception ex)
+                {
+                    if (!restored) throw;
+                    failures.Add(ex.Message);
+                }
+            }
+            // Feature input edges are safe only for a single constant-radius set.
+            try
+            {
+                FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition (input fallback)", delegate { return f.FilletDefinition; });
+                int count = EdgeRead("Fillet", "EdgeSetCount (input fallback)", delegate { return fd.EdgeSetCount; });
+                if (count != 1) throw new UnsupportedException("FilletFeature.Edges fallback requires one constant-radius EdgeSet");
+                var es = EdgeRead("Fillet", "EdgeSetItem[1] (input fallback)", delegate { return fd.EdgeSetItem[1]; }) as FilletConstantRadiusEdgeSet;
+                if (es == null) throw new UnsupportedException("Fillet EdgeSetItem[1]: variable radius input fallback unsupported");
+                var edges = EdgeRead("Fillet", "FilletFeature.Edges (input fallback)", delegate { return (EdgeCollection)Property(f, "Edges"); });
+                var points = new List<double[]>();
+                int n = EdgeRead("Fillet", "FilletFeature.Edges.Count (input fallback)", delegate { return edges.Count; });
+                for (int i = 1; i <= n; i++)
+                    points.Add(EdgeRead("Fillet", "FilletFeature.Edges.PointOnEdge (input fallback)", delegate { return PointOn((Edge)edges[i]); }));
+                double radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; });
+                foreach (string failure in failures) _ctx.Warn(name + ": " + failure);
+                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+            }
+            catch (Exception ex)
+            {
+                throw new UnsupportedException(string.Join("; ", failures) + "; " + ex.Message +
+                    "; FilletFeature.Faces fallback refused: generated face boundaries do not identify consumed input edges exactly");
+            }
+        }
+
+        private List<KeyValuePair<double, List<double[]>>> ReadFilletSets(FilletFeature f)
+        {
+            FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition", delegate { return f.FilletDefinition; });
+            if (EdgeRead("Fillet", "FilletDefinition.FilletType", delegate { return fd.FilletType; }) != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
+            List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
+            for (int i = 1; i <= EdgeRead("Fillet", "FilletDefinition.EdgeSetCount", delegate { return fd.EdgeSetCount; }); i++)
+            {
+                FilletConstantRadiusEdgeSet es = EdgeRead("Fillet", "FilletDefinition.EdgeSetItem[" + i + "]", delegate { return fd.EdgeSetItem[i]; }) as FilletConstantRadiusEdgeSet;
                 if (es == null) throw new UnsupportedException("Variable-radius fillet: Inventor radius interpolation and edge orientation are not mapped exactly to SolidCraft variable/spline laws");
                 List<double[]> pts = new List<double[]>();
-                EdgeCollection edges = es.Edges;
-                for (int k = 1; k <= edges.Count; k++)
+                EdgeCollection edges = EdgeRead("Fillet", "EdgeSet.Edges", delegate { return es.Edges; });
+                int count = EdgeRead("Fillet", "EdgeSet.Edges.Count", delegate { return edges.Count; });
+                for (int k = 1; k <= count; k++)
                 {
-                    pts.Add(PointOn((Edge)edges[k]));
+                    pts.Add(EdgeRead("Fillet", "EdgeSet.Edges[" + k + "].PointOnEdge", delegate { return PointOn((Edge)edges[k]); }));
                 }
-                sets.Add(new KeyValuePair<double, List<double[]>>((double)es.Radius.Value, pts));
+                sets.Add(new KeyValuePair<double, List<double[]>>(EdgeRead("Fillet", "EdgeSet.Radius.Value", delegate { return (double)es.Radius.Value; }), pts));
             }
-            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+            return sets;
         }
 
         /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>

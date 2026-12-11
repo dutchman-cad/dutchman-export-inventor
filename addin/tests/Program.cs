@@ -24,14 +24,79 @@ namespace Dutchman.Export.Tests
 
         private static string W(object v) { return Json.Write(v, false); }
 
+        private static void CurvedRegionTests()
+        {
+            var cap = new Region(); var outer = new Loop(true); cap.Loops.Add(outer);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 1, 0, Math.PI);
+            outer.Boundary.Add(new[] { -1.0,0,1,0 });
+            double[] p = ModelBuilder.InteriorPoint(cap);
+            Check(p[1] > 1e-6 && p[0]*p[0]+p[1]*p[1] < 1-1e-6, "circle with chord interior");
+            var lens = new Region(); outer = new Loop(true); lens.Loops.Add(outer);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 1, -Math.PI/3, 2*Math.PI/3);
+            ModelBuilder.AddArcBoundary(outer, 1, 0, 1, 2*Math.PI/3, 2*Math.PI/3);
+            p = ModelBuilder.InteriorPoint(lens);
+            Check(p[0]*p[0]+p[1]*p[1] < 1 && (p[0]-1)*(p[0]-1)+p[1]*p[1] < 1, "crossed arcs interior");
+            var ring = new Region(); outer = new Loop(true); var hole = new Loop(false);
+            ring.Loops.Add(outer); ring.Loops.Add(hole);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 2, 0, 2*Math.PI);
+            ModelBuilder.AddArcBoundary(hole, 0, 0, 1, 0, 2*Math.PI);
+            p = ModelBuilder.InteriorPoint(ring);
+            double r = p[0]*p[0]+p[1]*p[1];
+            Check(r > 1+1e-6 && r < 4-1e-6, "annulus avoids hole and boundaries");
+        }
+
+        public sealed class OldChamfer { public double Distance { get { return 0.2; } } }
+        public sealed class NewChamfer { public string ChamferType { get { return "new-kind"; } } }
+        public sealed class FeatureChamfer { public string DefinitionType { get { return "feature-kind"; } } }
+        public sealed class TwoChamfer
+        {
+            public double Distance1 { get { return 1; } }
+            public double Distance2 { get { return 2; } }
+        }
+        public sealed class AngleChamfer { public double Angle { get { return 0.5; } } }
+        public sealed class RollbackEdgeSet
+        {
+            public bool RolledBack;
+            public int Edges { get { if (!RolledBack) throw new InvalidOperationException("consumed"); return 3; } }
+        }
+        private static void CompatibilityTests()
+        {
+            var failures = new List<string>();
+            Func<object, string> name = delegate(object value) { return (string)value; };
+            Check(EdgeCompatibility.ChamferKind(new FeatureChamfer(), new NewChamfer(), name, failures) == "new-kind" && failures.Count == 0, "definition type takes priority");
+            Check(EdgeCompatibility.ChamferKind(new FeatureChamfer(), new OldChamfer(), name, failures) == "feature-kind", "feature type fallback");
+            failures.Clear();
+            Check(EdgeCompatibility.ChamferKind(new object(), new OldChamfer(), name, failures) == "kEqualDistanceChamfer", "2016 Distance signature");
+            Check(failures[0].Contains("Definition.ChamferType"), "failed property and step retained");
+            Check(EdgeCompatibility.ChamferKind(new object(), new TwoChamfer(), name, failures) == "kTwoDistancesChamfer", "two distance signature");
+            Check(EdgeCompatibility.ChamferKind(new object(), new AngleChamfer(), name, failures) == "kDistanceAndAngleChamfer", "angle signature");
+            try { EdgeCompatibility.ChamferKind(new object(), new object(), name, failures); Check(false, "missing kind refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.Distance"), "missing kind names probes"); }
+            var edges = new RollbackEdgeSet();
+            try { int unused = edges.Edges; Check(unused < 0, "final edges should fail"); }
+            catch (InvalidOperationException) { Check(true, "consumed edges fail before rollback"); }
+            int count = EdgeCompatibility.WithRollback(delegate { edges.RolledBack = true; },
+                delegate { edges.RolledBack = false; }, delegate { return edges.Edges; });
+            Check(count == 3 && !edges.RolledBack, "rollback reads edges and restores");
+            try { EdgeCompatibility.WithRollback<int>(delegate { edges.RolledBack = true; },
+                delegate { edges.RolledBack = false; }, delegate { throw new InvalidOperationException("read"); }); }
+            catch (InvalidOperationException) { Check(!edges.RolledBack, "failed read restores"); }
+            try { EdgeCompatibility.WithRollback<int>(delegate { edges.RolledBack = true; throw new InvalidOperationException("move"); },
+                delegate { edges.RolledBack = false; }, delegate { return 0; }); }
+            catch (InvalidOperationException) { Check(!edges.RolledBack, "failed marker move restores"); }
+        }
+
         public static int Main()
         {
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
+            CurvedRegionTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
+            EdgeReaderTests();
+            CompatibilityTests();
             PatternTests();
             UnitTests();
             JsonTests();
@@ -41,6 +106,21 @@ namespace Dutchman.Export.Tests
             PathFeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
+            {
+                int attempts = 0;
+                string reason = ModelBuilder.FeatureReadRefusal(feature, delegate(string path) {
+                    attempts++;
+                    if (attempts == 1) throw new InvalidOperationException("private source");
+                    return attempts == 2 ? null : new object();
+                });
+                Check(attempts == 4, feature + " attempts every source field");
+                Check(reason.Contains(feature) && reason.Contains("=unavailable") && reason.Contains("=null")
+                    && reason.Contains("=read") && !reason.Contains("private source"), feature + " safe named refusal");
+            }
+            Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
+            Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
+
             Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
             Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("height"), 20, "flange height mm");
@@ -51,6 +131,63 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { Check(true, "invalid flange refused"); }
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void EdgeReaderTests()
+        {
+            foreach (string feature in new[] { "Chamfer", "Fillet" })
+            {
+                Check(ModelBuilder.RequiredEdgeValue(feature, "Count", delegate { return 2; }) == 2,
+                    feature + " readable value retained");
+                try
+                {
+                    ModelBuilder.RequiredEdgeValue<object>(feature, "Definition", delegate {
+                        throw new InvalidOperationException("COM read failed"); });
+                    Check(false, "read failure refused");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    Check(ex.Message.Contains(feature + "_read: Definition"), "named property refusal");
+                    Check(ex.InnerException != null, "read cause retained");
+                }
+                try
+                {
+                    ModelBuilder.RequiredEdgeValue<object>(feature, "Edges", delegate { return null; });
+                    Check(false, "null refused");
+                }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Edges"), "null property named"); }
+            }
+            var points = new List<double[]> { new double[] { 1, 2, 3 } };
+            string chamfer = W(ModelBuilder.Chamfer("c", "Chamfer1", false, "kEqualDistanceChamfer", 0.2, points));
+            Check(chamfer.Contains("\"distance_mm\":2"), "chamfer distance converted to mm");
+            Check(chamfer.Contains("[10,20,30]"), "chamfer points converted to mm");
+            foreach (double bad in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+            {
+                try { ModelBuilder.Chamfer("c", "C", false, "kEqualDistanceChamfer", bad, points); Check(false, "bad distance refused"); }
+                catch (InvalidOperationException) { Check(true, "bad distance refused"); }
+                try { ModelBuilder.Fillet("f", "F", false, new[] { new KeyValuePair<double, List<double[]>>(bad, points) }); Check(false, "bad radius refused"); }
+                catch (InvalidOperationException) { Check(true, "bad radius refused"); }
+            }
+            Check(!ModelBuilder.ChamferReferenceFlip(1, 0), "top reference is first");
+            Check(ModelBuilder.ChamferReferenceFlip(0, 1), "side reference flips first face");
+            try { ModelBuilder.ChamferReferenceFlip(0, 0); Check(false, "tie refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer_reference_face"), "tie named"); }
+            foreach (string kind in new[] { "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" })
+            {
+                foreach (double bad in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+                {
+                    try { ModelBuilder.Chamfer("c", "C", false, kind, 0.1, points, bad, false); Check(false, "bad second size refused"); }
+                    catch (InvalidOperationException) { Check(true, "bad second size refused"); }
+                }
+                try { ModelBuilder.Chamfer("c", "C", false, kind, 0.1, points, 0.2); Check(false, "missing reference refused"); }
+                catch (InvalidOperationException) { Check(true, "missing reference refused"); }
+            }
+            string two = W(ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 0.1, points, 0.2, false));
+            Check(two.Contains("\"distance2_mm\":2") && two.Contains("\"reference_flip\":false"), "two distances reference and units");
+            string angle = W(ModelBuilder.Chamfer("c", "C", false, "kDistanceAndAngleChamfer", 0.1, points, Math.PI / 6, true));
+            Check(angle.Contains("\"angle_deg\":30") && angle.Contains("\"reference_flip\":true"), "angle reference and units");
+            try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
         }
 
         private static void FlangeRefusalTests()
@@ -262,6 +399,23 @@ namespace Dutchman.Export.Tests
             rectangle.Loops.Add(border);
             IList<Region> cells = ModelBuilder.ExactLineRegions(new Region[] {rectangle}, arrangement, edges);
             Check(cells.Count == 2, "crossed rectangle has two exact cells");
+            Check(ModelBuilder.SelectLineRegions(new[] {rectangle}, arrangement, edges, false)[0].Point != null,
+                "whole parent curves still select crossed cells exactly");
+            Check(ModelBuilder.SelectLineRegions(new[] {rectangle}, new List<double[]>(edges.Values), edges, false)[0].Point == null,
+                "plain rectangle remains a loop");
+            Region annulus = new Region();
+            annulus.Loops.Add(border);
+            Loop hole = new Loop(false);
+            hole.Curves.Add("circle");
+            annulus.Loops.Add(hole);
+            Check(W(ModelBuilder.Profiles(new[] {annulus})).Contains("\"outer\":false,\"curves\":[\"circle\"]"), "inner circle hole retained");
+            rectangle.SourceRegionCount = 2;
+            bool collapsed = false;
+            try { ModelBuilder.Profiles(new[] {rectangle}); }
+            catch (InvalidOperationException ex) { collapsed = ex.Message.StartsWith("profile_region_selection_mismatch:"); }
+            Check(collapsed, "collapsed regions refuse by name");
+            rectangle.SourceRegionCount = 0;
+
             Near(cells[0].Point[0], 2, "cell interior x");
             Near(cells[0].Point[1], 1, "lower cell interior y");
             Near(cells[1].Point[1], 3, "upper cell interior y");
