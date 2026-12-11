@@ -505,6 +505,7 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
         {
+            if (contour) return ReadContourFlange(f, name, suppressed);
             object definition = FlangeProperty(f, "Definition");
             string audit = ModelBuilder.FlangeAudit(contour,
                 delegate(string path) { return FlangePath(definition, path); });
@@ -523,6 +524,31 @@ namespace Dutchman.Export.Inv
             try { return ModelBuilder.FlangeRead(field,
                 delegate(string path) { return FlangePath(definition, path); }, paths); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
+        {
+            object definition = SourceAlias(f, "ContourFlange definition", "Definition", "ContourFlangeDefinition");
+            // Each category is independent: a missing profile must not hide the
+            // extent or attachment candidates needed by the next property dump.
+            var results = new List<string>();
+            string[][] categories = {
+                new[] { "Profile", "Path", "ContourFlangePath", "Sketch" },
+                new[] { "Extent", "DistanceExtent", "WidthExtent", "Distance" },
+                new[] { "Edge", "Edges", "AttachmentEdge", "EdgeSet.Edges" },
+                new[] { "ThicknessDirection", "MaterialSide", "Direction" },
+                new[] { "BendOptions.ReliefShape", "BendReliefShape", "ReliefShape" }
+            };
+            foreach (string[] paths in categories)
+            {
+                try {
+                    SourceAlias(definition, "ContourFlange " + paths[0], paths);
+                    results.Add(String.Join("/", paths) + "=read (exact mapping unverified)");
+                }
+                catch (UnsupportedException ex) { results.Add(ex.Message); }
+            }
+            throw new UnsupportedException("ContourFlange: attachment, material side, extent and relief require verified source mapping; "
+                + String.Join("; ", results.ToArray()));
         }
 
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
@@ -876,31 +902,63 @@ namespace Dutchman.Export.Inv
                     .Add("normal", new JArr(plane.Normal.X, plane.Normal.Y, plane.Normal.Z)));
         }
 
+        private static object SourceAlias(object source, string feature, params string[] paths)
+        {
+            try { return ModelBuilder.ReadAlias(feature,
+                delegate(string path) { return FeatureProperty(source, path); }, paths); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
         private JObj ReadCornerRound(PartFeature f, string name, bool suppressed)
         {
-            // Collect every independent source probe even if this Inventor release
-            // exposes a different definition shape. Never replace a missing edge set
-            // with all body edges or an assumed radius.
-            string audit = ModelBuilder.FeatureReadRefusal("CornerRoundFeature",
-                delegate(string path) { return FeatureProperty(f, path); });
-            try
-            {
-                object d = EdgeRead("CornerRound", "Definition", delegate { return Property(f, "Definition"); });
-                double radius = EdgeRead("CornerRound", "Definition.Radius", delegate { return ParameterValue(Property(d, "Radius")); });
-                object edges = EdgeRead("CornerRound", "Definition.Edges", delegate { return Property(d, "Edges"); });
-                List<double[]> points = new List<double[]>();
-                int count = EdgeRead("CornerRound", "Definition.Edges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
-                for (int i = 1; i <= count; i++)
+            // Resolve the input selections with the feature rolled back, as for fillets.
+            // Restoration must succeed even when a source member is unavailable.
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                object sets = null;
+                string setFailure = null;
+                try { sets = SourceAlias(f, "CornerRound edge sets",
+                    "Definition.CornerRoundEdgeSets", "CornerRoundDefinition.CornerRoundEdgeSets",
+                    "CornerRoundEdgeSets"); }
+                catch (UnsupportedException ex) { setFailure = ex.Message; }
+                var groups = new List<KeyValuePair<double, List<double[]>>>();
+                if (sets != null)
                 {
-                    int index = i;
-                    Edge edge = EdgeRead("CornerRound", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, index); });
-                    points.Add(PointOn(edge));
+                    int count = Convert.ToInt32(Property(sets, "Count"));
+                    if (count < 1) throw new UnsupportedException("CornerRound: empty CornerRoundEdgeSets");
+                    for (int i = 1; i <= count; i++)
+                        groups.Add(ReadCornerRoundSet(Indexed(sets, i), "CornerRoundEdgeSets[" + i + "]"));
                 }
-                if (!(radius > 0) || points.Count == 0) throw new UnsupportedException("CornerRound: no positive radius and selected edges");
-                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
-                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
-            }
-            catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; " + audit); }
+                else
+                {
+                    try
+                    {
+                        object radius = SourceAlias(f, "CornerRound radius", "Definition.Radius",
+                            "CornerRoundDefinition.Radius", "Radius");
+                        object edges = SourceAlias(f, "CornerRound input edges", "Definition.Edges",
+                            "CornerRoundDefinition.Edges", "Edges");
+                        groups.Add(CornerRoundGroup(radius, edges));
+                    } catch (UnsupportedException ex) { throw new UnsupportedException(setFailure + "; " + ex.Message); }
+                }
+                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, groups);
+            });
+        }
+
+        private KeyValuePair<double, List<double[]>> ReadCornerRoundSet(object set, string label)
+        {
+            return CornerRoundGroup(SourceAlias(set, label + " radius", "Radius", "BendRadius"),
+                SourceAlias(set, label + " edges", "Edges", "EdgeCollection"));
+        }
+
+        private KeyValuePair<double, List<double[]>> CornerRoundGroup(object radiusValue, object edges)
+        {
+            double radius = ParameterValue(radiusValue);
+            var points = new List<double[]>();
+            int count = Convert.ToInt32(Property(edges, "Count"));
+            for (int i = 1; i <= count; i++) points.Add(PointOn((Edge)Indexed(edges, i)));
+            if (!(radius > 0) || Double.IsInfinity(radius) || points.Count == 0)
+                throw new UnsupportedException("CornerRound: requires finite positive radius and selected input edges");
+            return new KeyValuePair<double, List<double[]>>(radius, points);
         }
 
         private object ExtrusionInput(object extent, params string[] names)
