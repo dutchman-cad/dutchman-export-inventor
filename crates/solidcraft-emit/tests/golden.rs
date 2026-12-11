@@ -865,3 +865,13 @@ fn extrude_two_tapers_match_golden() {
     check("extrude_two_tapers");
     check("extrude_two_tapers_zero");
 }
+
+#[test]
+fn inventor_disconnected_extrude_matches_golden() {
+    check("extrude_disconnected");
+}
+
+#[test]
+fn inventor_to_body_face_matches_golden() {
+    check("extrude_to_body_face");
+}

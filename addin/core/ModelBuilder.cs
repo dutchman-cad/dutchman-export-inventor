@@ -374,48 +374,22 @@ namespace Dutchman.Export
             }
         }
 
-        // Use the source loops, before profile selection is converted to interior points.
+        // All selected regions belong to one source feature. Keep them together in
+        // one solid.extrude; body/lump partitioning is the engine's responsibility.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
-            if (operation != "new" || regions.Count < 2) return operation;
-            // Crossed-curve cells selected by interior points carry no closed loops.
-            // Only reject disconnection when every selected region has loop evidence.
-            if (regions.Any(region => region.Point != null && region.Loops.Count == 0)) return operation;
-            bool[] reached = new bool[regions.Count];
-            reached[0] = true;
-            Queue<int> pending = new Queue<int>();
-            pending.Enqueue(0);
-            while (pending.Count > 0)
-            {
-                int i = pending.Dequeue();
-                for (int j = 0; j < regions.Count; j++)
-                    if (!reached[j] && RegionsTouch(regions[i], regions[j]))
-                    { reached[j] = true; pending.Enqueue(j); }
-            }
-            if (reached.Any(value => !value))
-                throw new InvalidOperationException("extrude_disconnected_regions_one_body: Inventor keeps separate regions of one new-body extrude as one body with several lumps; SolidCraft would build one body per region");
             return operation;
         }
 
-        private static bool SamePoint(double[] a, double[] b)
+        public static JObj ToFaceExtent(double[] pointMm, bool extend, string direction)
         {
-            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
-        }
-
-        private static bool RegionsTouch(Region a, Region b)
-        {
-            foreach (Loop x in a.Loops) foreach (Loop y in b.Loops)
-            {
-                if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
-                foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
-                {
-                    if (p.Parent != null && p.Parent == q.Parent &&
-                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
-                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
-                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
-                }
-            }
-            return false;
+            if (pointMm == null || pointMm.Length != 3 ||
+                pointMm.Any(v => Double.IsNaN(v) || Double.IsInfinity(v)))
+                throw new InvalidOperationException("kToExtent: target point must have three finite coordinates");
+            if (direction != "positive" && direction != "negative")
+                throw new InvalidOperationException("kToExtent: unsupported direction " + direction);
+            return new JObj().Add("type", "to").Add("to", pointMm)
+                .Add("extend_to_face", extend).Add("direction", direction);
         }
 
         /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>

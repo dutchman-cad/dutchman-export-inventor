@@ -698,11 +698,13 @@ namespace Dutchman.Export.Tests
         {
             Region a = Rectangle(0,0,1,1,"a");
             Region b = Rectangle(3,0,1,1,"b");
-            bool refused = false;
-            try { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}); }
-            catch (InvalidOperationException ex)
-            { refused = ex.Message.StartsWith("extrude_disconnected_regions_one_body:"); }
-            Check(refused, "two disjoint rectangles refused by name");
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}) == "new", "disjoint rectangles stay in one extrude");
+            Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
+            string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
+            Check(multi.Contains("a0") && multi.Contains("b0"), "both disconnected loop selections serialized");
+            Check(W(ModelBuilder.ToFaceExtent(new[] {1.0,2.0,3.0}, true, "negative")).Contains("\"extend_to_face\":true"), "To face extension retained");
+            try { ModelBuilder.ToFaceExtent(new[] {Double.NaN,0.0,0.0}, false, "positive"); Check(false, "invalid To point"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kToExtent"), "invalid To target named"); }
             var picked = new[] { new Region { Point = new[] { 0.5, 0.25 } }, new Region { Point = new[] { 0.5, 0.75 } } };
             Check(ModelBuilder.CheckedExtrudeOperation("new", picked) == "new", "point-picked crossed cells are not falsely disconnected");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { a, picked[0] }) == "new", "mixed loop and point selection defers disconnection");
