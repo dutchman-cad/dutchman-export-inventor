@@ -75,19 +75,21 @@ namespace Dutchman.Export.Inv
         }
 
         /// <summary>Read the part and write only the model file.</summary>
-        public static ExportResult ExportModel(Inventor.Application app, PartDocument doc, string scriptPath)
+        public static ExportResult ExportModel(Inventor.Application app, Document doc, string scriptPath)
         {
             ExportResult r = new ExportResult();
             r.ScriptPath = scriptPath;
             r.ModelPath = ModelPathFor(scriptPath);
             Extractor x = new Extractor(app);
-            r.Model = x.Extract(doc);
+            r.Model = doc is AssemblyDocument
+                ? new AssemblyExtractor(app).Extract((AssemblyDocument)doc)
+                : x.Extract((PartDocument)doc);
             File.WriteAllText(r.ModelPath, Json.Write(r.Model, true) + "\n", new UTF8Encoding(false));
             return r;
         }
 
         /// <summary>Read the part, write the model, emit the script and, when solidcraft-cli is found, check it.</summary>
-        public static ExportResult Export(Inventor.Application app, PartDocument doc, string scriptPath)
+        public static ExportResult Export(Inventor.Application app, Document doc, string scriptPath)
         {
             ExportResult r = ExportModel(app, doc, scriptPath);
             string program = FindProgram();

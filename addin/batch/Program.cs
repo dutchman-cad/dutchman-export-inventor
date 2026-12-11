@@ -8,7 +8,7 @@ namespace Dutchman.Export.Inv
     /// <summary>
     /// A command-line entry point for tests: attach to the Inventor that is already running, open one part (hidden),
     /// export it, and close only that document.
-    ///   dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
+    ///   dutchman-export-inventor-batch.exe DOCUMENT.ipt|DOCUMENT.iam OUT-BASE [--emit]
     /// writes OUT-BASE.model.json (and with --emit the script via the module program).
     /// It never starts or quits Inventor and never closes a document it did not open.
     /// </summary>
@@ -18,7 +18,7 @@ namespace Dutchman.Export.Inv
         {
             if (args.Length < 2)
             {
-                Console.Error.WriteLine("usage: dutchman-export-inventor-batch PART.ipt OUT-BASE [--emit]");
+                Console.Error.WriteLine("usage: dutchman-export-inventor-batch DOCUMENT.ipt|DOCUMENT.iam OUT-BASE [--emit]");
                 return 2;
             }
             string part = Path.GetFullPath(args[0]);
@@ -48,17 +48,17 @@ namespace Dutchman.Export.Inv
                     weOpened = true;
                 }
                 PartDocument pd = doc as PartDocument;
-                if (pd == null)
+                if (pd == null && !(doc is AssemblyDocument))
                 {
-                    Console.Error.WriteLine("error: not a part document");
+                    Console.Error.WriteLine("error: not a part or assembly document");
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;
-                ExportResult r = emit ? ExportService.Export(app, pd, script) : ExportService.ExportModel(app, pd, script);
+                ExportResult r = emit ? ExportService.Export(app, doc, script) : ExportService.ExportModel(app, doc, script);
                 Console.WriteLine("model " + r.ModelPath);
                 foreach (string m in r.Messages) Console.WriteLine("note " + m);
                 if (r.Validated.HasValue) Console.WriteLine("validated " + (r.Validated.Value ? "true" : "false"));
-                return 0;
+                return emit && !r.Emitted ? 5 : 0;
             }
             catch (Exception ex)
             {
