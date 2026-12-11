@@ -143,9 +143,10 @@ namespace Dutchman.Export
         {
             switch (option + ":" + value)
             {
-                case "bend position:kBendFromAdjacentFace": return "outside";
-                case "bend position:kBendInsideFace": return "inside";
-                case "bend position:kBendOutsideFace": return "material_outside";
+                // Inventor BendPositionEnum. Only the two base-face placements have a
+                // sheet.flange position; every other value is refused by its own name.
+                case "bend position:kBendPositionOutsideBaseFace": return "outside";
+                case "bend position:kBendPositionInsideBaseFace": return "inside";
                 case "height datum:kHeightDatumOuter": return "outer";
                 case "height datum:kHeightDatumInner": return "inner";
                 case "height datum:kHeightDatumTangent": return "tangent";
