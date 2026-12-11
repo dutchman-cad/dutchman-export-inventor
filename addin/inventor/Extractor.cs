@@ -1543,37 +1543,29 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadLoft(PartFeature f, string name, bool suppressed)
         {
-            string type = Label(Maybe(f, "Type", "LoftType"), "LoftTypeEnum");
-            if (type.IndexOf("Area", StringComparison.OrdinalIgnoreCase) >= 0)
-                throw new UnsupportedException("LoftFeature: area loft (Type " + type + ") has no exact mapping");
-            object solid = Maybe(f, "IsSolid", "Solid");
-            if (solid != null && !IsTrue(solid)) throw new UnsupportedException("LoftFeature: a surface loft is not translated");
-            bool closed = IsTrue(Need("LoftFeature", f, "Closed", "IsClosed", "ClosedLoop"));
-            object sections = Need("LoftFeature", f, "Sections");
+            object definition = Property(f, "Definition");
+            LoftWallCompatibility.RegularLoftOptions(
+                Label(Property(definition, "LoftType"), "LoftTypeEnum"),
+                Label(Property(definition, "FirstSectionCondition"), "LoftConditionEnum"),
+                Label(Property(definition, "LastSectionCondition"), "LoftConditionEnum"),
+                Convert.ToBoolean(Property(definition, "Closed")),
+                Property(definition, "MapPointCurves"), Property(definition, "Centerline"),
+                Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
+            object sections = Property(definition, "Sections");
             int count = CountOf(sections);
             List<JObj> outSections = new List<JObj>();
             for (int i = 1; i <= count; i++)
             {
                 object section = Indexed(sections, i);
-                Profile profile = Maybe(section, "Profile") as Profile;
+                Profile profile = section as Profile;
                 if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
-                RequireFreeCondition("section " + i, section);
                 SketchBuilder sb;
                 IList<Region> regions = ReadSelectedProfile(profile, out sb);
                 outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
             }
-            List<JObj> rails = new List<JObj>();
-            object railSource = Maybe(f, "LoftRails", "Rails");
-            if (railSource != null)
-            {
-                int n = CountOf(railSource);
-                for (int i = 1; i <= n; i++) rails.Add(ReadLoftPath(Indexed(railSource, i), "rail " + i));
-            }
-            JObj center = null;
-            object centerSource = Maybe(f, "CenterLine", "Centerline", "CenterLinePath", "CenterlinePath");
-            if (centerSource != null) center = ReadLoftPath(centerSource, "center line");
-            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections, rails, center, closed,
-                Operation((PartFeatureOperationEnum)Convert.ToInt32(Need("LoftFeature", f, "Operation"))));
+            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections,
+                new List<JObj>(), null, false,
+                Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"))));
             if (!suppressed) _hasBody = true;
             return item;
         }
