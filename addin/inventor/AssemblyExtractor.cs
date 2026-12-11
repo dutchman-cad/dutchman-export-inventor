@@ -7,10 +7,11 @@ namespace Dutchman.Export.Inv
     public sealed class AssemblyExtractor
     {
         private readonly Inventor.Application app;
+        private readonly string snapshotFolder;
         private readonly JObj documents = new JObj();
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
-        public AssemblyExtractor(Inventor.Application application) { app = application; }
+        public AssemblyExtractor(Inventor.Application application, string folder = null) { app = application; snapshotFolder = folder; }
         public JObj Extract(AssemblyDocument doc)
         {
             var occurrences = Walk(doc.ComponentDefinition, 0);
@@ -21,6 +22,19 @@ namespace Dutchman.Export.Inv
         }
         private JArr Walk(AssemblyComponentDefinition def, int depth)
         {
+            dynamic memberDefinition = def;
+            bool isMember;
+            try { isMember = memberDefinition.IsiAssemblyMember; }
+            catch (Exception ex)
+            {
+                refusals.Add("iAssembly member detection: tried IsiAssemblyMember: " + ex.Message);
+                return new JArr();
+            }
+            if (isMember)
+            {
+                refusals.Add((string)memberDefinition.Document.DisplayName + ": iAssembly member: stored assembly BRep unavailable; tried IsiAssemblyMember; SurfaceBodies; occurrence traversal refused to avoid linked files");
+                return new JArr();
+            }
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
             foreach (AssemblyConstraint constraint in def.Constraints)
                 if (!constraint.Suppressed) refusals.Add(constraint.Name + ": " + constraint.Type + " requires verified face/edge joint frames");
@@ -53,7 +67,7 @@ namespace Dutchman.Export.Inv
                 {
                     key = "part" + keys.Count;
                     keys.Add(identity, key);
-                    documents.Add(key, new Extractor(app).Extract(part));
+                    documents.Add(key, new Extractor(app, snapshotFolder).Extract(part));
                 }
                 item.Add("document", key);
             }

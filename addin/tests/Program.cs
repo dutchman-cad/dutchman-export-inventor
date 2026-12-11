@@ -7,6 +7,23 @@ namespace Dutchman.Export.Tests
     /// <summary>A tiny test runner, so CI and the Windows test machine need no test framework.</summary>
     public static class Program
     {
+        private static void StoredShapeTests()
+        {
+            string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
+            string result = W(StoredShapeCompatibility.Snapshot("t0", "Derived1", "Member's body", step));
+            Check(result.Contains("base_step"), "stored shape uses exact STEP kind");
+            Check(result.Contains("Member''s body"), "STEP body identity escapes apostrophe");
+            Check(!result.Contains("'translator'"), "translator root name replaced");
+            foreach (string invalid in new[] { "", step.Replace("END-ISO-10303-21;", ""),
+                step + "#3=MANIFOLD_SOLID_BREP('second',#4);" })
+            {
+                bool refused = false;
+                try { StoredShapeCompatibility.Snapshot("t0", "Derived1", "Body", invalid); }
+                catch (InvalidOperationException ex) { refused = ex.Message.Contains("Derived1"); }
+                Check(refused, "invalid stored shape refuses by name");
+            }
+        }
+
         private static void AssemblyPlacementTests()
         {
             double[,] m = { {0,-1,0,4}, {1,0,0,2}, {0,0,1,3}, {0,0,0,1} };
@@ -302,6 +319,7 @@ namespace Dutchman.Export.Tests
             FilletVariantTests();
             SharedKindTests();
             AssemblyPlacementTests();
+            StoredShapeTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");

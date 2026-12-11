@@ -80,9 +80,9 @@ namespace Dutchman.Export.Inv
             ExportResult r = new ExportResult();
             r.ScriptPath = scriptPath;
             r.ModelPath = ModelPathFor(scriptPath);
-            Extractor x = new Extractor(app);
+            Extractor x = new Extractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath)));
             r.Model = doc is AssemblyDocument
-                ? new AssemblyExtractor(app).Extract((AssemblyDocument)doc)
+                ? new AssemblyExtractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath))).Extract((AssemblyDocument)doc)
                 : x.Extract((PartDocument)doc);
             File.WriteAllText(r.ModelPath, Json.Write(r.Model, true) + "\n", new UTF8Encoding(false));
             return r;

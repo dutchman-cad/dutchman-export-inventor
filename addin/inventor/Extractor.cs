@@ -11,14 +11,16 @@ namespace Dutchman.Export.Inv
         private readonly TransientGeometry _tg;
         private readonly ExportContext _ctx = new ExportContext();
         private readonly JArr _timeline = new JArr();
+        private readonly string _snapshotFolder;
         private bool _hasBody;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
         private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
-        public Extractor(Inventor.Application app)
+        public Extractor(Inventor.Application app, string snapshotFolder = null)
         {
             _app = app;
+            _snapshotFolder = snapshotFolder;
             _tg = app.TransientGeometry;
         }
 
@@ -33,7 +35,25 @@ namespace Dutchman.Export.Inv
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
 
-            WalkFeatures(def);
+            string storedKind = null;
+            try { storedKind = StoredShape.Kind(def); }
+            catch (Exception ex)
+            {
+                storedKind = "derived/member detection";
+                _ctx.Warn("IsiPartMember; ReferenceComponents.DerivedPartComponents; DerivedAssemblyComponents: " + ex.Message);
+            }
+            if (storedKind == null) WalkFeatures(def);
+            else
+            {
+                string name = doc.DisplayName + " (" + storedKind + ")";
+                try
+                {
+                    if (storedKind == "derived/member detection")
+                        throw new InvalidOperationException(name + ": cannot identify stored shape; tried IsiPartMember; ReferenceComponents.DerivedPartComponents; ReferenceComponents.DerivedAssemblyComponents");
+                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder));
+                }
+                catch (Exception ex) { _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, false, storedKind, ex.Message)); }
+            }
 
             JArr bodies = new JArr();
             try { ReadBodies(def, bodies); }
