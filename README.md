@@ -79,9 +79,10 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Parameters**: user and model parameters with expression, value, and unit.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name.
+- **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
+Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
@@ -122,6 +123,18 @@ cargo test --workspace
 Set `SOLIDCRAFT_CLI` to a `solidcraft-cli` binary to also check that each emitted script builds to the
 model's mass properties.
 
+Assembly relationship coverage for SolidCraft 0.61: slider and cylindrical joints
+use separate Inventor start/end limit switches. Distances convert from cm to mm;
+angles convert from radians to degrees. Disabled endpoints produce an unbounded channel; unreadable limits
+and one-sided limits are refused by joint name. Angle constraints remain refused
+because the target tilt relation cannot preserve Inventor's angle solution and
+reference-vector semantics. Tangent constraints have no exact target relation.
+Hidden occurrences retain their stored placement and geometry, with a named
+visibility-loss warning because the target has no occurrence visibility command.
+See [assembly capability evidence](docs/assembly-relation-capabilities.md).
+
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+Inventor hem coverage and dimension conversion: [single hems](docs/inventor-hem.md). Double, teardrop, rolled, and partial-width hems are refused.
