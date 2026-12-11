@@ -192,10 +192,21 @@ namespace Dutchman.Export.Inv
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
-                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType/Flexible";
-                if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
-                    refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
-                if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
+                // Inventor 2016 throws E_FAIL reading these on some occurrences; both only add a
+                // refusal when set, so an unreadable value is treated as not set.
+                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType";
+                try
+                {
+                    if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
+                        refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
+                }
+                catch (System.Runtime.InteropServices.COMException) { }
+                operation = "ComponentOccurrence " + occ.Name + ": Flexible";
+                try
+                {
+                    if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
+                }
+                catch (System.Runtime.InteropServices.COMException) { }
                 operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType";
                 var type = occ.DefinitionDocumentType;
                 operation = "ComponentOccurrence " + occ.Name + ": Definition";
