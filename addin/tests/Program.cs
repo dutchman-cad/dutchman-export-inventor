@@ -194,8 +194,58 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Modeled"), "missing flag named"); }
         }
 
+        public sealed class Coil2016
+        {
+            public int ExtentType { get { return 20744; } }
+            public bool FlatStartType { get { return false; } }
+        }
+        public sealed class CoilAlternate { public bool FlatStart { get { return true; } } }
+        private static void CoilNativeTests()
+        {
+            Check((int)CoilCompatibility.Read(new Coil2016(), "ExtentType") == 20744, "coil feature-level 2016 input");
+            Check((bool)CoilCompatibility.Read(new CoilAlternate(), "FlatStartType", "FlatStart"), "coil end fallback");
+            try { CoilCompatibility.Read(new object(), "FlatStartType", "FlatStart"); Check(false, "coil missing end refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.FlatStartType") && ex.Message.Contains("Definition.FlatStart"), "coil all attempted names retained"); }
+            foreach (int mode in new[] { 20744, 20745, 20746 })
+            {
+                double[] d = CoilCompatibility.Dimensions(mode, delegate(string key) {
+                    if (key == "Pitch") return 0.7;
+                    if (key == "Height") return 2.45;
+                    return 3.5;
+                });
+                Near(d[0], 0.7, "coil derived pitch " + mode);
+                Near(d[1], 3.5, "coil derived turns " + mode);
+            }
+            foreach (int mode in new[] { 20747, -1 })
+            {
+                try { CoilCompatibility.Dimensions(mode, delegate(string key) { return 1; }); Check(false, "spiral refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("ExtentType"), "unknown coil mode named"); }
+            }
+            string model = W(CoilCompatibility.Native("c", "Coil", false, 1.5, 0.2,
+                new[] { 1.0, 2.0, 3.0 }, 0.7, 3.5, true, true, 0, false, false, "new"));
+            Check(model.Contains("\"kind\":\"coil_native\"") && model.Contains("\"diameter\":30") &&
+                model.Contains("\"section_size\":4") && model.Contains("\"pitch\":7"), "coil native dimensions convert to mm");
+            Check(model.Contains("\"base\":[10,20,30]") && model.Contains("\"clockwise\":true") && model.Contains("\"reversed\":true"), "coil native frame and flags");
+            foreach (double taper in new[] { 0.1, double.NaN, double.PositiveInfinity })
+            {
+                try { CoilCompatibility.Native("c", "Coil", false, 1.5, 0.2, new double[3], 1, 2, false, false, taper, false, false, "new"); Check(false, "taper refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("TaperAngle"), "taper named"); }
+            }
+            for (int end = 0; end < 2; end++)
+            {
+                try { CoilCompatibility.Native("c", "Coil", false, 1.5, 0.2, new double[3], 1, 2, false, false, 0, end == 0, end == 1, "new"); Check(false, "flat end refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlatStartType/FlatEndType"), "flat end named"); }
+            }
+            foreach (double invalid in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity })
+            {
+                try { CoilCompatibility.Dimensions(20744, delegate(string key) { return invalid; }); Check(false, "invalid coil dimensions refused"); }
+                catch (InvalidOperationException) { Check(true, "invalid coil dimensions refused"); }
+            }
+        }
+
         public static int Main()
         {
+            CoilNativeTests();
             SharedKindTests();
             AssemblyPlacementTests();
             var one = new List<Region> { new Region() };

@@ -1,0 +1,71 @@
+using System;
+using System.Collections.Generic;
+
+namespace Dutchman.Export
+{
+    public static class CoilCompatibility
+    {
+        // Feature-level names first (DE-13 / Inventor 2016). Never default a missing input.
+        public static object Read(object feature, params string[] names)
+        {
+            var failures = new List<string>();
+            foreach (string name in names)
+            {
+                foreach (string path in new[] { name, "Definition." + name })
+                {
+                    try
+                    {
+                        object value = feature;
+                        foreach (string member in path.Split('.')) value = EdgeCompatibility.Property(value, member);
+                        if (value == null) throw new InvalidOperationException("null");
+                        return value;
+                    }
+                    catch (Exception) { failures.Add(path); }
+                }
+            }
+            throw new InvalidOperationException("CoilFeature: could not read " + String.Join(", ", failures.ToArray()));
+        }
+
+        // Numeric enum values are evidenced by DE-13; unknown modes are closed failures.
+        public static double[] Dimensions(int mode, Func<string, double> read)
+        {
+            double pitch, turns;
+            switch (mode)
+            {
+                case 20744: pitch = read("Pitch"); turns = read("Revolutions"); break;
+                case 20745: turns = read("Revolutions"); pitch = read("Height") / turns; break;
+                case 20746: pitch = read("Pitch"); turns = read("Height") / pitch; break;
+                default: throw new InvalidOperationException("CoilFeature: ExtentType " + mode + " (spiral/unknown) has no exact mapping");
+            }
+            if (!(pitch > 0) || Double.IsInfinity(pitch) || !(turns > 0) || Double.IsInfinity(turns))
+                throw new InvalidOperationException("CoilFeature: Extent pitch/revolutions/height must be finite and positive");
+            return new[] { pitch, turns };
+        }
+
+        public static JObj Native(string id, string name, bool suppressed, double radiusCm,
+            double sectionRadiusCm, double[] baseCm, double pitchCm, double turns,
+            bool clockwise, bool reversed, double taper, bool flatStart, bool flatEnd, string operation)
+        {
+            if (Double.IsNaN(taper) || Double.IsInfinity(taper) || Math.Abs(taper) > 1e-12)
+                throw new InvalidOperationException("CoilFeature: TaperAngle has no verified exact mapping");
+            if (flatStart || flatEnd)
+                throw new InvalidOperationException("CoilFeature: FlatStartType/FlatEndType transitions have no exact mapping");
+            Dimensions(20744, delegate(string key) { return key == "Pitch" ? pitchCm : turns; });
+            if (!(radiusCm > sectionRadiusCm) || !(sectionRadiusCm > 0) || Double.IsInfinity(radiusCm))
+                throw new InvalidOperationException("CoilFeature: Profile radius/section is invalid or intersects AxisEntity");
+            if (baseCm == null || baseCm.Length != 3)
+                throw new InvalidOperationException("CoilFeature: AxisEntity base requires three coordinates");
+            foreach (double coordinate in baseCm)
+                if (Double.IsNaN(coordinate) || Double.IsInfinity(coordinate))
+                    throw new InvalidOperationException("CoilFeature: AxisEntity base is not finite");
+            if (operation != "new" && operation != "join" && operation != "cut" && operation != "intersect")
+                throw new InvalidOperationException("CoilFeature: Operation " + operation);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "coil_native").Add("suppressed", suppressed)
+                .Add("parameters", new JObj().Add("diameter", Units.CmToMm(2 * radiusCm))
+                    .Add("section_size", Units.CmToMm(2 * sectionRadiusCm)).Add("section", "circular")
+                    .Add("section_position", "center").Add("base", Units.Point3Mm(baseCm[0], baseCm[1], baseCm[2]))
+                    .Add("axis", new JArr(0, 0, 1)).Add("pitch", Units.CmToMm(pitchCm)).Add("revolutions", turns)
+                    .Add("clockwise", clockwise).Add("reversed", reversed).Add("operation", operation));
+        }
+    }
+}
