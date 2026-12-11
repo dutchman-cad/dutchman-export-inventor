@@ -71,7 +71,8 @@ namespace Dutchman.Export
                 "Extent", "Extent.Distance", "Extent.Direction" });
             else paths.AddRange(new[] { "Edges", "HeightExtent", "HeightExtent.Type",
                 "HeightExtent.Distance", "HeightExtent.Distance.Value", "HeightExtent.Direction",
-                "FlangeAngle", "BendPosition", "HeightDatum" });
+                "FlangeAngle", "BendPosition", "HeightDatum", "HeightDatumType",
+                "HeightExtent.HeightDatumType", "HeightExtentDirection" });
             var results = new List<string>();
             foreach (string path in paths)
             {
@@ -95,10 +96,13 @@ namespace Dutchman.Export
             switch (feature)
             {
                 case "ThreadFeature": paths = new[] { "ThreadInfo", "ThreadInfo.ThreadDesignation", "ThreadInfo.Internal", "ThreadedFace", "FullDepth", "ThreadDepth", "Modeled" }; break;
+                case "MoveFaceFeature": paths = new[] { "Definition.MoveType", "MoveType", "Definition.MoveFaceType", "MoveFaceType", "Definition.Faces", "Faces", "Definition.Distance", "Distance", "Definition.DirectionReversed", "DirectionReversed", "Definition.Transformation", "Transformation" }; break;
+                case "DeleteFaceFeature": paths = new[] { "Definition.Faces", "Faces", "Definition.Heal", "Heal", "Definition.DeleteAll" }; break;
+                case "ReplaceFaceFeature": paths = new[] { "Definition.Faces", "Faces", "Definition.ReplacementFace", "ReplacementFace", "Definition.TargetFace" }; break;
                 case "FaceDraftFeature": paths = new[] { "Faces", "PullDirection", "DraftAngle", "NeutralPlane", "Direction" }; break;
                 case "RibFeature": paths = new[] { "Profile", "Thickness", "ThicknessDirection", "Extent", "Direction", "IsWeb" }; break;
                 case "EmbossFeature": paths = new[] { "Profile", "Depth", "EmbossType", "Face", "WrapFace" }; break;
-                case "CornerRoundFeature": paths = new[] { "Definition.Radius", "Definition.Edges", "Definition.CornerRoundEdgeSets", "Definition.CornerRoundEdgeSets.Count" }; break;
+                case "CornerRoundFeature": paths = new[] { "Definition", "Definition.EdgeSetCount" }; break;
                 case "CoilFeature": paths = new[] { "ExtentType", "Profile", "AxisEntity", "Extent", "ClockwiseRotation", "AxisDirectionReversed", "FlatStartType", "FlatEndType", "TaperAngle", "Operation" }; break;
                 case "SweepFeature": paths = new[] { "Definition.Profile", "Definition.Path", "Definition.SweepType", "Definition.Orientation", "Definition.TwistAngle", "Definition.TaperAngle", "Definition.Operation" }; break;
                 case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;
@@ -139,9 +143,15 @@ namespace Dutchman.Export
         {
             switch (option + ":" + value)
             {
-                case "bend position:kBendFromAdjacentFace": return "outside";
-                case "bend position:kBendInsideFace": return "inside";
-                case "bend position:kBendOutsideFace": return "material_outside";
+                // Inventor BendPositionEnum. Outside of the base face puts the flange's inner
+                // face at the edge (SolidCraft setback R·tan(θ/2): material_outside); inside
+                // puts its outer face there (setback (R+T)·tan(θ/2): inside). Every other
+                // value is refused by its own name.
+                case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
+                case "bend position:kBendPositionInsideBaseFace": return "inside";
+                case "height datum:kHeightDatumOuter": return "outer";
+                case "height datum:kHeightDatumInner": return "inner";
+                case "height datum:kHeightDatumTangent": return "tangent";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
                 case "height datum:kTangent": return "tangent";
@@ -151,6 +161,32 @@ namespace Dutchman.Export
                 default: throw new InvalidOperationException("flange " + option + " has no exact mapping: " + value);
             }
         }
+
+        // HeightExtent.Type of an edge flange. Only a plain distance has a sheet.flange
+        // parameter (height + height_from); every other extent is refused by its own name.
+        public static void FlangeRequireDistanceExtent(string extentType)
+        {
+            if (extentType == "kFlangeDistanceExtent") return;
+            string what;
+            switch (extentType)
+            {
+                case "kFlangeLegacyDistanceExtent": what = "legacy distance, no readable height datum"; break;
+                case "kFlangeToExtent": what = "to-entity"; break;
+                case "kToNextExtent": what = "to-next"; break;
+                case "kToExtent": what = "to-face/to-entity (ToEntity)"; break;
+                case "kFromToExtent": what = "from-to"; break;
+                case "kThroughAllExtent": what = "through-all"; break;
+                case "kToSurfaceExtent": what = "to-surface"; break;
+                default: what = "unrecognised"; break;
+            }
+            throw new InvalidOperationException("flange height extent type " + extentType + " (" + what
+                + ") has no sheet.flange equivalent; only kFlangeDistanceExtent maps to height + height datum");
+        }
+
+        // Inventor 2016 FlangeDefinition exposes no bend-position member (the fixture builder
+        // probes this: HeightDatumType is its only placement option), so the one bend
+        // behaviour Inventor has, starting at the adjacent face, is "outside".
+        public static string FlangeDefaultBendPosition() { return "outside"; }
 
         public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
         {
@@ -374,12 +410,15 @@ namespace Dutchman.Export
             }
         }
 
-        // Use the source loops, before profile selection is converted to interior points.
+        // All selected regions belong to one source feature and stay together in
+        // one solid.extrude. A new-body extrude is refused only when its regions
+        // form disconnected groups: Inventor then keeps one multi-lump body
+        // (X01a/X01b: one 2000 mm3 body from two separate squares) while SolidCraft
+        // makes one body per group. Regions that share an edge or filled area form a single lump in both applications.
+        // Regions selected by interior point carry no loops and cannot be judged here.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
-            if (operation != "new" || regions.Count < 2) return operation;
-            // Crossed-curve cells selected by interior points carry no closed loops.
-            // Only reject disconnection when every selected region has loop evidence.
+            if (operation != "new" || regions == null || regions.Count < 2) return operation;
             if (regions.Any(region => region.Point != null && region.Loops.Count == 0)) return operation;
             bool[] reached = new bool[regions.Count];
             reached[0] = true;
@@ -393,14 +432,42 @@ namespace Dutchman.Export
                     { reached[j] = true; pending.Enqueue(j); }
             }
             if (reached.Any(value => !value))
-                throw new InvalidOperationException("extrude_disconnected_regions_one_body: Inventor keeps separate regions of one new-body extrude as one body with several lumps; SolidCraft would build one body per region");
+                throw new InvalidOperationException("MultiRegionNewBody: a new-body extrude of " + regions.Count +
+                    " profile regions with disconnected groups is one multi-lump body in Inventor but one body per group in SolidCraft; skipped");
             return operation;
         }
 
-        private static bool SamePoint(double[] a, double[] b)
+        public static JObj FlangeRelief(string shape, double widthCm, double depthCm)
         {
-            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
+            string mapped = shape == "kStraightBendReliefShape" || shape == "kRectangularReliefShape" ? "rectangular" :
+                shape == "kRoundBendReliefShape" || shape == "kRoundReliefShape" ? "obround" :
+                shape == "kTearReliefShape" || shape == "kTearBendReliefShape" ? "tear" : null;
+            if (mapped == null) throw new InvalidOperationException("flange relief shape " + shape);
+            if (mapped != "tear" && (!(widthCm > 0) || !(depthCm > 0) ||
+                Double.IsInfinity(widthCm) || Double.IsInfinity(depthCm) ||
+                (mapped == "obround" && depthCm < widthCm/2)))
+                throw new InvalidOperationException("flange relief dimensions cannot be expressed exactly");
+            JObj result = new JObj().Add("bend_relief_shape", mapped);
+            if (mapped != "tear") result.Add("relief_width", Units.CmToMm(widthCm)).Add("relief_depth", Units.CmToMm(depthCm));
+            return result;
         }
+
+        // Filled-area containment uses all loops, so an island inside an unselected
+        // hole is still disconnected. Boundary is also available for circles.
+        private static bool Inside(Region r, double x, double y)
+        {
+            foreach (double[] e in r.Loops.SelectMany(l => l.Boundary))
+                if (Math.Abs(Cross(x-e[0],y-e[1],e[2]-e[0],e[3]-e[1])) < 1e-12 &&
+                    x >= Math.Min(e[0],e[2])-1e-9 && x <= Math.Max(e[0],e[2])+1e-9 &&
+                    y >= Math.Min(e[1],e[3])-1e-9 && y <= Math.Max(e[1],e[3])+1e-9) return false;
+            bool inside = false;
+            foreach (Loop loop in r.Loops) foreach (double[] e in loop.Boundary)
+                if ((e[1] > y) != (e[3] > y) &&
+                    x < e[0] + (y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+            return inside;
+        }
+
+        private static double Cross(double x, double y, double u, double v) { return x*v-y*u; }
 
         private static bool RegionsTouch(Region a, Region b)
         {
@@ -408,14 +475,40 @@ namespace Dutchman.Export
             {
                 if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
                 foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
-                {
                     if (p.Parent != null && p.Parent == q.Parent &&
-                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
-                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
-                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
+                        Math.Max(p.Min, q.Min) < Math.Min(p.Max, q.Max) - 1e-9) return true;
+                foreach (double[] p in x.Boundary) foreach (double[] q in y.Boundary)
+                {
+                    double dx=p[2]-p[0], dy=p[3]-p[1], ex=q[2]-q[0], ey=q[3]-q[1];
+                    double det=Cross(dx,dy,ex,ey), ux=q[0]-p[0], uy=q[1]-p[1];
+                    if (Math.Abs(det) > 1e-12)
+                    {
+                        double t=Cross(ux,uy,ex,ey)/det, u=Cross(ux,uy,dx,dy)/det;
+                        if (t>1e-9 && t<1-1e-9 && u>1e-9 && u<1-1e-9) return true;
+                    }
+                    else if (Math.Abs(Cross(ux,uy,dx,dy)) < 1e-12)
+                    {
+                        double length=dx*dx+dy*dy;
+                        if (length > 1e-18 && Math.Max(0,(ux*dx+uy*dy)/length) <
+                            Math.Min(1,((q[2]-p[0])*dx+(q[3]-p[1])*dy)/length)-1e-9) return true;
+                        if (length > 1e-18 && Math.Max(0,((q[2]-p[0])*dx+(q[3]-p[1])*dy)/length) <
+                            Math.Min(1,(ux*dx+uy*dy)/length)-1e-9) return true;
+                    }
                 }
             }
-            return false;
+            return a.Loops.SelectMany(l => l.Boundary).Any(e => Inside(b,e[0],e[1])) ||
+                b.Loops.SelectMany(l => l.Boundary).Any(e => Inside(a,e[0],e[1]));
+        }
+
+        public static JObj ToFaceExtent(double[] pointMm, bool extend, string direction)
+        {
+            if (pointMm == null || pointMm.Length != 3 ||
+                pointMm.Any(v => Double.IsNaN(v) || Double.IsInfinity(v)))
+                throw new InvalidOperationException("kToExtent: target point must have three finite coordinates");
+            if (direction != "positive" && direction != "negative")
+                throw new InvalidOperationException("kToExtent: unsupported direction " + direction);
+            return new JObj().Add("type", "to").Add("to", pointMm)
+                .Add("extend_to_face", extend).Add("direction", direction);
         }
 
         /// <summary>One distance, signed by direction: positive goes along the sketch normal.</summary>
@@ -484,17 +577,30 @@ namespace Dutchman.Export
             return direction;
         }
 
-        public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg)
+        public static JObj Extrude(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string operation, JObj extent, double taperDeg, double? taperTwoDeg = null, bool reverseTaperSides = false)
         {
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
+            if (double.IsNaN(taperDeg) || double.IsInfinity(taperDeg))
+                throw new InvalidOperationException(TaperRefusal(taperDeg, "first side"));
+            if (taperTwoDeg.HasValue && (double.IsNaN(taperTwoDeg.Value) || double.IsInfinity(taperTwoDeg.Value)))
+                throw new InvalidOperationException(TaperRefusal(taperTwoDeg.Value, "second side"));
+            if (taperTwoDeg.HasValue && reverseTaperSides)
+            {
+                double first = taperDeg;
+                taperDeg = taperTwoDeg.Value;
+                taperTwoDeg = first;
+            }
+            JObj item = new JObj().Add("id", id).Add("name", name).Add("kind", "extrude").Add("suppressed", suppressed)
                 .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount)).Add("operation", operation)
                 .Add("extent", extent).Add("taper_deg", Units.Clean(taperDeg));
+            // An explicit zero prevents the emitter inheriting the first side angle.
+            if (taperTwoDeg.HasValue) item.Add("taper2_deg", Units.Clean(taperTwoDeg.Value));
+            return item;
         }
 
         public static JObj Revolve(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string axisEntityId, double angleRad, string operation)
         {
             double deg = Units.RadToDeg(angleRad);
-            if (double.IsNaN(deg) || double.IsInfinity(deg) || deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
+            if (double.IsNaN(deg) || double.IsInfinity(deg) || deg == 0 || Math.Abs(deg) > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "revolve").Add("suppressed", suppressed)
                 .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount))
                 .Add("axis", new JObj().Add("type", "sketch_line").Add("entity", axisEntityId))
@@ -675,10 +781,28 @@ namespace Dutchman.Export
             return skip;
         }
 
+        // Optimized copies repeat the seed geometry; adjusted instances recompute
+        // termination against surrounding faces and cannot use rigid transforms.
+        public static void RectangularPatternOptions(string compute, bool midplane)
+        {
+            if (compute != "kOptimizedCompute" && compute != "kIdenticalCompute")
+                throw new InvalidOperationException("RectangularPatternFeature: pattern_compute_type: " + compute);
+            if (midplane)
+                throw new InvalidOperationException("RectangularPatternFeature: MidPlanePattern: centered instance placement is not mapped");
+        }
+
+        public static bool RectangularPatternExtent(string mode)
+        {
+            if (mode == "kDefault") return false;
+            if (mode == "kFitted") return true;
+            throw new InvalidOperationException("RectangularPatternFeature: pattern_spacing_type: " + mode +
+                ": path-length and unknown placement are not mapped");
+        }
+
         public static JObj PatternDirection(double[] vector, double count, double distanceCm,
             bool extent, bool natural)
         {
-            if (count < 1 || count != Math.Truncate(count) || count > 10000)
+            if (double.IsNaN(count) || double.IsInfinity(count) || count < 1 || count != Math.Truncate(count) || count > 10000)
                 throw new InvalidOperationException("pattern_count: expected an integer from 1 to 10000");
             if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
                 throw new InvalidOperationException("pattern_distance: expected a positive distance");
@@ -715,6 +839,7 @@ namespace Dutchman.Export
                 case "CircularPatternFeature": return "circular pattern axis, angular spacing, and suppressed instances are not translated";
                 case "SweepFeature": return "sweep path, orientation, and twist are not translated";
                 case "SplitFeature": return "split tool and retained sides are not translated";
+                case "ThickenFeature": return "thicken/offset direction, operation, distance, and input faces are not translated";
                 case "ShellFeature": return "shell removed faces, thickness, and direction are not translated";
                 case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
                 case "LoftFeature": return "loft sections, rails, and end conditions are not translated";
@@ -779,7 +904,7 @@ namespace Dutchman.Export
             foreach (string s in warnings) w.Add(s);
             JObj root = new JObj().Add("schema", Schema)
                 .Add("source", new JObj().Add("app", "inventor").Add("app_version", appVersion).Add("document", document).Add("up_axis", "Y"))
-                .Add("units", "mm").Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
+                .Add("units", "mm").Add("require_complete_timeline", true).Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
             if (workGeometry != null && workGeometry.Count > 0) root.Add("work_geometry", workGeometry);
             return root;
         }

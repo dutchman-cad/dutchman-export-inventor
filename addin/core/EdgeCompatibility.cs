@@ -20,17 +20,38 @@ namespace Dutchman.Export
 
         public static object SelectedEdges(object feature, object definition, IList<string> failures)
         {
-            object[] sources = { definition, feature };
-            for (int i = 0; i < sources.Length; i++)
-                foreach (string member in new[] { "Edges", "ChamferedEdges", "EdgeCollection" })
-                {
-                    object source = sources[i];
-                    string property = member;
-                    object edges = Attempt((i == 0 ? "Definition." : "Feature.") + property,
-                        delegate { return Property(source, property); }, failures);
-                    if (edges != null) return edges;
-                }
+            // Inventor 2016 exposes the original selection on the feature, not
+            // on ChamferDefinition. Read while the history marker is before it.
+            object edges = Attempt("Feature.ChamferedEdges", delegate {
+                return Property(feature, "ChamferedEdges"); }, failures);
+            if (edges != null) return edges;
             throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
+        }
+
+        public static bool ChamferReferenceFlip(object reference, object first, object other,
+            Func<object, object> key, Func<object, double> normalZ)
+        {
+            object referenceKey = key(reference);
+            if (!Equals(key(first), referenceKey))
+            {
+                if (!Equals(key(other), referenceKey))
+                    throw new InvalidOperationException("Chamfer_reference_face: Face is not adjacent to every selected edge");
+                object swap = first; first = other; other = swap;
+            }
+            return ModelBuilder.ChamferReferenceFlip(normalZ(first), normalZ(other));
+        }
+
+        // Names from Inventor 2016 ChamferDefinitionTypeEnum, mapped to the
+        // existing exporter vocabulary without depending on the interop assembly.
+        public static string ChamferDefinitionKind(string name)
+        {
+            switch (name)
+            {
+                case "kDistance": return "kEqualDistanceChamfer";
+                case "kDistanceAndAngle": return "kDistanceAndAngleChamfer";
+                case "kTwoDistances": return "kTwoDistancesChamfer";
+                default: return name;
+            }
         }
 
         public static string ChamferKind(object feature, object definition, Func<object, string> enumName,
@@ -51,9 +72,9 @@ namespace Dutchman.Export
                 return System.ComponentModel.TypeDescriptor.GetClassName(definition); }, failures);
             if (runtimeType != null)
             {
-                if (runtimeType.EndsWith("DistanceAndAngleChamferDefinition")) return "kDistanceAndAngleChamfer";
-                if (runtimeType.EndsWith("TwoDistancesChamferDefinition")) return "kTwoDistancesChamfer";
-                if (runtimeType.EndsWith("DistanceChamferDefinition")) return "kEqualDistanceChamfer";
+                if (runtimeType.EndsWith("DistanceAndAngleChamferDefinition") || runtimeType.EndsWith("DistanceAndAngleChamferDef")) return "kDistanceAndAngleChamfer";
+                if (runtimeType.EndsWith("TwoDistancesChamferDefinition") || runtimeType.EndsWith("TwoDistancesChamferDef")) return "kTwoDistancesChamfer";
+                if (runtimeType.EndsWith("DistanceChamferDefinition") || runtimeType.EndsWith("DistanceChamferDef")) return "kEqualDistanceChamfer";
             }
             // Test the most specific signatures first; never infer equal distance from a partial pair.
             object angle = Attempt("Definition.Angle (distance-angle probe)", delegate { return Property(definition, "Angle"); }, failures);
@@ -81,6 +102,25 @@ namespace Dutchman.Export
             value = Attempt("Feature." + member, delegate { return Property(feature, member); }, failures);
             if (value != null) return value;
             throw new InvalidOperationException("Feature_input " + member + ": " + string.Join("; ", failures));
+        }
+
+        // Inventor's CornerRoundDefinition indexes sets directly (1-based), not via a collection.
+        // Keep every set's radius paired with its own input edges; never emit a partial feature.
+        public static List<KeyValuePair<double, List<double[]>>> CornerRoundGroups(int count,
+            Func<int, KeyValuePair<double, List<double[]>>> readSet)
+        {
+            if (count < 1) throw new InvalidOperationException("CornerRound: empty EdgeSetCount");
+            var groups = new List<KeyValuePair<double, List<double[]>>>();
+            for (int i = 1; i <= count; i++)
+            {
+                var group = readSet(i);
+                if (!(group.Key > 0) || Double.IsInfinity(group.Key) ||
+                    group.Value == null || group.Value.Count == 0)
+                    throw new InvalidOperationException("CornerRound EdgeSetItem[" + i +
+                        "]: requires finite positive radius and selected input edges");
+                groups.Add(group);
+            }
+            return groups;
         }
 
         public static T WithRollback<T>(Action rollback, Action restore, Func<T> read)

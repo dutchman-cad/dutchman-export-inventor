@@ -4,6 +4,34 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Formats
+
+- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
+- Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
+- Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
+- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs; curve order and local planes are kept. Refuse fitted splines and loft topology options without an exact command equivalent.
+
+- Export Inventor face splits by work plane or planar sketch as a face split; record cosmetic threads as a named loss instead of refusing the export, keep refusing modeled threads, and reference a coil's profile sketch by its exported id.
+
+- Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
+
+- Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.
+
+### Assemblies
+
+- Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
+
+- Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.
+- Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
+
+### Docs
+
+- A new-body extrude of several profile regions is refused (`MultiRegionNewBody`) only when
+  the regions form disconnected groups; touching or nested regions form one lump and export.
+- Shell (inside, outside, both sides, any removed faces including none), Thicken/Offset on
+  solid faces (join + positive, cut + negative) and Split part by a work plane now export;
+  unequal face thicknesses, symmetric/new-body/surface thicken, split trim, and split face
+  are refused by name.
 - Skeleton: the Inventor 2016 add-in loads and adds **Export to SolidCraft** to the Part
   environment's Tools tab; the `dutchman-export-inventor` module program (`info`,
   `install-addin`, `open-docs`, `emit`, `validate`); the neutral model schema and

@@ -3,22 +3,44 @@ using System.Collections.Generic;
 using Inventor;
 namespace Dutchman.Export.Inv
 {
-    // Occurrences includes expanded pattern elements; never walk OccurrencePatterns too.
+    // Merge evaluated pattern elements with Occurrences exactly once per occurrence name.
     public sealed class AssemblyExtractor
     {
         private readonly Inventor.Application app;
+        private string operation = "AssemblyDocument.ComponentDefinition";
+        private readonly string snapshotFolder;
         private readonly JObj documents = new JObj();
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
         private readonly JArr joints = new JArr();
-        public AssemblyExtractor(Inventor.Application application) { app = application; }
+        public AssemblyExtractor(Inventor.Application application, string folder = null) { app = application; snapshotFolder = folder; }
         public JObj Extract(AssemblyDocument doc)
         {
-            var occurrences = Walk(doc.ComponentDefinition, 0);
-            var mass = doc.ComponentDefinition.MassProperties;
-            var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
-            return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
-                .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
+            try
+            {
+                operation = "AssemblyDocument.ComponentDefinition"; Progress.Report(operation);
+                var definition = doc.ComponentDefinition;
+                var occurrences = Walk(definition, 0);
+                operation = "AssemblyComponentDefinition.MassProperties"; Progress.Report(operation);
+                var mass = definition.MassProperties;
+                operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
+                AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume));
+                var body = ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null);
+                try
+                {
+                    var center = mass.CenterOfMass;
+                    body.Add("center_of_mass_mm", Units.Point3Mm(center.X, center.Y, center.Z));
+                    var box = definition.RangeBox;
+                    body.Add("range_box_mm", new JObj()
+                        .Add("min", Units.Point3Mm(box.MinPoint.X, box.MinPoint.Y, box.MinPoint.Z))
+                        .Add("max", Units.Point3Mm(box.MaxPoint.X, box.MaxPoint.Y, box.MaxPoint.Z)));
+                }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                var bodies = new JArr(body);
+                return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
+                    .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
+            }
+            catch (Exception ex) { throw new InvalidOperationException("Assembly extraction: " + operation + ": " + ex.Message, ex); }
         }
         // Inventor type names, trimmed from ObjectTypeEnum (kMateConstraintObject -> Mate).
         private static string TypeName(AssemblyConstraint c)
@@ -92,12 +114,66 @@ namespace Dutchman.Export.Inv
             return new ConstraintEntity { Kind = kind, Point = p, Dir = dir, Occurrence = occ == null ? null : occ.Name, Description = description };
         }
 
+        private List<ComponentOccurrence> ExpandedOccurrences(AssemblyComponentDefinition def)
+        {
+            var all = new List<ComponentOccurrence>();
+            operation = "AssemblyComponentDefinition.Occurrences enumeration"; Progress.Report(operation);
+            foreach (ComponentOccurrence occ in def.Occurrences) all.Add(occ);
+            operation = "AssemblyComponentDefinition.OccurrencePatterns enumeration"; Progress.Report(operation);
+            foreach (dynamic pattern in def.OccurrencePatterns)
+            {
+                string name = (string)pattern.Name;
+                try
+                {
+                    if (ElementSuppressed(pattern)) continue;
+                    string type = PatternKind((object)pattern);
+                    if (!OccurrencePatternCompatibility.Supported(type))
+                        throw new InvalidOperationException(name + ": unsupported occurrence pattern " + type);
+                    var elements = OccurrencePatternCompatibility.Collection(name, alias => {
+                        if (alias == "OccurrencePatternElements") return (object)pattern.OccurrencePatternElements;
+                        return (object)pattern.PatternElements;
+                    }, "OccurrencePatternElements", "PatternElements");
+                    foreach (dynamic element in elements)
+                    {
+                        if (ElementSuppressed(element)) continue;
+                        var occurrences = OccurrencePatternCompatibility.Collection(name, alias => {
+                            if (alias == "Occurrences") return (object)element.Occurrences;
+                            return (object)element.ComponentOccurrences;
+                        }, "Occurrences", "ComponentOccurrences");
+                        foreach (object value in occurrences)
+                        {
+                            var occurrence = value as ComponentOccurrence;
+                            if (occurrence == null) throw new InvalidOperationException(name + ": pattern element is not a ComponentOccurrence");
+                            all.Add(occurrence);
+                        }
+                    }
+                }
+                catch (Exception ex) { refusals.Add(name + ": " + ex.Message); }
+            }
+            return OccurrencePatternCompatibility.Unique(all, occ => occ.Name);
+        }
+
         private JArr Walk(AssemblyComponentDefinition def, int depth)
         {
+            dynamic memberDefinition = def;
+            bool isMember;
+            try { isMember = memberDefinition.IsiAssemblyMember; }
+            catch (Exception ex)
+            {
+                refusals.Add("iAssembly member detection: tried IsiAssemblyMember: " + ex.Message);
+                return new JArr();
+            }
+            if (isMember)
+            {
+                refusals.Add((string)memberDefinition.Document.DisplayName + ": iAssembly member: stored assembly BRep unavailable; tried IsiAssemblyMember; SurfaceBodies; occurrence traversal refused to avoid linked files");
+                return new JArr();
+            }
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
             var records = new List<ConstraintRecord>();
+            operation = "AssemblyComponentDefinition.Constraints enumeration"; Progress.Report(operation);
             foreach (AssemblyConstraint constraint in def.Constraints)
             {
+                operation = "AssemblyConstraint.Suppressed/ReadConstraint"; Progress.Report(operation);
                 if (constraint.Suppressed) continue;
                 if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
                 records.Add(ReadConstraint(constraint));
@@ -105,40 +181,178 @@ namespace Dutchman.Export.Inv
             var mapRefusals = new System.Collections.Generic.List<string>();
             ConstraintMapper.Map(records, joints, mapRefusals);
             foreach (string r in mapRefusals) refusals.Add(r);
-            // Joints were added after Inventor 2016; probe without requiring newer interop.
+            // Probe joints dynamically without requiring the interop member.
             try
             {
+                operation = "AssemblyComponentDefinition.Joints enumeration"; Progress.Report(operation);
                 dynamic d = def;
                 foreach (dynamic joint in d.Joints)
-                    if (!joint.Suppressed) refusals.Add((string)joint.Name + ": assembly joint has no verified frame mapping");
+                    {
+                    if (joint.Suppressed) continue;
+                    string name = (string)joint.Name;
+                    try
+                    {
+                        if (depth != 0) throw new InvalidOperationException("nested joint has no world placement context");
+                        joints.Add(ReadJoint(joint));
+                    }
+                    catch (Exception ex) { refusals.Add(name + ": assembly joint: " + ex.Message); }
+                }
             }
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
             var result = new JArr();
-            foreach (ComponentOccurrence occ in def.Occurrences)
+            foreach (ComponentOccurrence occ in ExpandedOccurrences(def))
             {
+                operation = "ComponentOccurrence.Name/Suppressed"; Progress.Report(operation);
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
                 result.Add(item);
                 if (occ.Suppressed) continue; // suppressed references can be unresolved
-                item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
-                    .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
-                if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
-                    refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
-                if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
-                var sub = occ.Definition as AssemblyComponentDefinition;
-                if (sub != null) { item.Add("children", Walk(sub, depth+1)); continue; }
-                var part = occ.Definition.Document as PartDocument;
-                if (part == null) throw new InvalidOperationException(occ.Name + ": unsupported referenced document");
+                try
+                {
+                    operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)"; Progress.Report(operation);
+                    item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
+                        .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
+                }
+                catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
+                operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
+                // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
+                if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
+                    refusals.Add(occ.Name + ": reference occurrence cannot preserve assembly mass; exclude it or use a normal BOM structure before exporting");
+                // Inventor 2016 throws E_FAIL reading these on some occurrences; both only add a
+                // refusal when set, so an unreadable value is treated as not set.
+                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType"; Progress.Report(operation);
+                try
+                {
+                    if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
+                        refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
+                }
+                catch (System.Runtime.InteropServices.COMException) { }
+                operation = "ComponentOccurrence " + occ.Name + ": Flexible"; Progress.Report(operation);
+                try
+                {
+                    if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
+                }
+                catch (System.Runtime.InteropServices.COMException) { }
+                operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType"; Progress.Report(operation);
+                var type = occ.DefinitionDocumentType;
+                operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
+                if (type == DocumentTypeEnum.kAssemblyDocumentObject)
+                {
+                    // Native definition occurrences are parent-relative (not top-level proxies).
+                    // The shared emitter composes these matrices and emits leaves in assembly space.
+                    item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
+                    continue;
+                }
+                if (type != DocumentTypeEnum.kPartDocumentObject)
+                    throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
+                operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)"; Progress.Report(operation);
+                var part = ReadPartDocument(occ);
+                operation = "PartDocument.FullDocumentName"; Progress.Report(operation);
                 string identity = part.FullDocumentName;
                 string key;
                 if (!keys.TryGetValue(identity, out key))
                 {
                     key = "part" + keys.Count;
                     keys.Add(identity, key);
-                    documents.Add(key, new Extractor(app).Extract(part));
+                    operation = "ComponentOccurrence " + occ.Name + ": Extractor.Extract(PartDocument)"; Progress.Report(operation);
+                    documents.Add(key, new Extractor(app, snapshotFolder).Extract(part));
                 }
                 item.Add("document", key);
             }
             return result;
+        }
+
+        private static PartDocument ReadPartDocument(ComponentOccurrence occ)
+        {
+            Exception descriptorError;
+            try
+            {
+                PartDocument part = (PartDocument)occ.ReferencedDocumentDescriptor.ReferencedDocument;
+                if (part == null) throw new InvalidOperationException("not a PartDocument");
+                return part;
+            }
+            catch (Exception ex) { descriptorError = ex; }
+            try
+            {
+                PartDocument part = (PartDocument)occ.Definition.Document;
+                if (part == null) throw new InvalidOperationException("not a PartDocument");
+                return part;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(occ.Name + ": ReferencedDocumentDescriptor.ReferencedDocument: "
+                    + descriptorError.Message + "; Definition.Document: " + ex.Message, ex);
+            }
+        }
+
+        private static JObj ReadJoint(dynamic joint)
+        {
+            dynamic d = joint.Definition;
+            // Cast the enum: late binding otherwise formats the raw COM integer in 2016.
+            string kind = JointCompatibility.Kind(((AssemblyJointTypeEnum)d.JointType).ToString());
+            JObj a = JointCompatibility.Frame(JointEntity(d.OriginOne), kind);
+            JObj b = JointCompatibility.Frame(JointEntity(d.OriginTwo), kind);
+            if ((string)a.Get("occurrence") == (string)b.Get("occurrence"))
+                throw new InvalidOperationException("joint joins an occurrence to itself");
+            var limits = new JArr();
+            if (kind == "revolute" || kind == "cylindrical") limits.Add(JointLimits(d, true));
+            if (kind == "slider" || kind == "cylindrical") limits.Add(JointLimits(d, false));
+            if (kind == "planar" || kind == "ball") { limits.Add(null); limits.Add(null); limits.Add(null); }
+            return new JObj().Add("name", (string)joint.Name).Add("type", kind)
+                .Add("as_built", true).Add("a", a).Add("b", b).Add("limits", limits);
+        }
+
+        private static JArr JointLimits(dynamic d, bool angular)
+        {
+            // A failed limit read is not an unbounded joint: let the caller refuse by name.
+            bool enabled = angular ? (bool)d.HasAngularPositionLimits : (bool)d.HasLinearPositionLimits;
+            if (!enabled) return null;
+            double low = angular ? (double)d.AngularPositionStartLimit.Value : (double)d.LinearPositionStartLimit.Value;
+            double high = angular ? (double)d.AngularPositionEndLimit.Value : (double)d.LinearPositionEndLimit.Value;
+            return JointCompatibility.Bounds(true, low, high, angular);
+        }
+
+        private static ConstraintEntity JointEntity(dynamic intent)
+        {
+            // GeometryIntent geometry is a proxy, hence already in assembly space. The
+            // intent's evaluated point matters for midpoints and points on curved geometry.
+            ConstraintEntity entity = Entity((object)intent.Geometry);
+            if (entity.Kind == "other") throw new InvalidOperationException("unsupported joint origin geometry " + entity.Description);
+            dynamic point;
+            try { point = intent.PointOnFace; }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { point = null; }
+            if (point == null)
+            {
+                try { point = intent.PointOnEdge; }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { point = null; }
+            }
+            if (point != null) entity.Point = Pt(point);
+            else if (entity.Kind != "point")
+            {
+                // Name the intent kind so the face-centre case can be mapped from the next run.
+                string kind = "unknown";
+                try { kind = Convert.ToString((object)intent.IntentType) + "/" + Convert.ToString((object)intent.Intent); }
+                catch (Exception) { }
+                throw new InvalidOperationException("joint origin intent has no evaluated point (" + entity.Description + ", intent " + kind + ")");
+            }
+            return entity;
+        }
+
+        // Late-bound Type comes back as the raw ObjectTypeEnum number in Inventor 2016, so the
+        // kind is read from the pattern's interop class instead.
+        static string PatternKind(object pattern)
+        {
+            if (pattern is RectangularOccurrencePattern) return "kRectangularOccurrencePatternObject";
+            if (pattern is CircularOccurrencePattern) return "kCircularOccurrencePatternObject";
+            if (pattern is FeatureBasedOccurrencePattern) return "kFeatureBasedOccurrencePatternObject";
+            return "an occurrence pattern of a kind not supported yet";
+        }
+
+        // Inventor 2016's occurrence patterns and their elements have no Suppressed property
+        // through late binding; one without it is not suppressed.
+        static bool ElementSuppressed(dynamic element)
+        {
+            try { return (bool)element.Suppressed; }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return false; }
         }
     }
 }

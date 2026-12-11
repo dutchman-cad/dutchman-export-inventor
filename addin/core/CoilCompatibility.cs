@@ -26,6 +26,33 @@ namespace Dutchman.Export
             throw new InvalidOperationException("CoilFeature: could not read " + String.Join(", ", failures.ToArray()));
         }
 
+        public static object Taper(object feature)
+        {
+            // TaperAngle is unavailable in the full2 2016 diagnostic. Try the
+            // parameter spelling too; never interpret an absent parameter as zero.
+            return Read(feature, "Taper", "TaperAngle", "Extent.Taper", "Extent.TaperAngle");
+        }
+
+        public static object Dimension(object feature, string member)
+        {
+            var names = new List<string>();
+            foreach (string name in member == "Revolutions"
+                ? new[] { "Revolutions", "Revolution", "RevolutionCount" } : new[] { member })
+            {
+                names.Add(name);
+                names.Add("Extent." + name);
+            }
+            return Read(feature, names.ToArray());
+        }
+
+        public static void CheckOptions(double taper, bool flatStart, bool flatEnd)
+        {
+            if (Double.IsNaN(taper) || Double.IsInfinity(taper) || Math.Abs(taper) > 1e-12)
+                throw new InvalidOperationException("CoilFeature: Taper/TaperAngle has no exact mapping");
+            if (flatStart || flatEnd)
+                throw new InvalidOperationException("CoilFeature: FlatStartType/FlatEndType transitions have no exact mapping");
+        }
+
         // Numeric enum values are evidenced by DE-13; unknown modes are closed failures.
         public static double[] Dimensions(int mode, Func<string, double> read)
         {
@@ -40,6 +67,77 @@ namespace Dutchman.Export
             if (!(pitch > 0) || Double.IsInfinity(pitch) || !(turns > 0) || Double.IsInfinity(turns))
                 throw new InvalidOperationException("CoilFeature: Extent pitch/revolutions/height must be finite and positive");
             return new[] { pitch, turns };
+        }
+
+        // Project the section centre onto the infinite axis. Axis root points are
+        // arbitrary; the section, not the root, determines the helix's start.
+        public static double[] Frame(double[] origin, double[] axis, double[] center)
+        {
+            if (origin == null || axis == null || center == null ||
+                origin.Length != 3 || axis.Length != 3 || center.Length != 3)
+                throw new InvalidOperationException("CoilFeature: unreadable AxisEntity/Profile frame");
+            double scale = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                if (Double.IsNaN(origin[i]) || Double.IsInfinity(origin[i]) ||
+                    Double.IsNaN(axis[i]) || Double.IsInfinity(axis[i]) ||
+                    Double.IsNaN(center[i]) || Double.IsInfinity(center[i]))
+                    throw new InvalidOperationException("CoilFeature: unreadable AxisEntity/Profile frame");
+                scale = Math.Max(scale, Math.Abs(axis[i]));
+            }
+            if (scale == 0) throw new InvalidOperationException("CoilFeature: unreadable zero AxisEntity direction");
+            double[] z = new double[3];
+            double length = 0;
+            for (int i = 0; i < 3; i++) { z[i] = axis[i] / scale; length += z[i] * z[i]; }
+            length = Math.Sqrt(length);
+            double along = 0;
+            for (int i = 0; i < 3; i++) { z[i] /= length; along += (center[i] - origin[i]) * z[i]; }
+            double[] frame = new double[7];
+            double radius2 = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                frame[i] = origin[i] + along * z[i];
+                frame[i + 3] = z[i];
+                double radial = center[i] - frame[i];
+                radius2 += radial * radial;
+            }
+            frame[6] = Math.Sqrt(radius2);
+            return frame;
+        }
+
+        public static JObj Placed(JObj item, double[] frame, string sketchName)
+        {
+            // The existing emitter forwards native parameters unchanged. The
+            // evaluated profile placement supplies both radial phase and plane.
+            JObj parameters = (JObj)item.Get("parameters");
+            parameters.Add("axis", new JObj()
+                .Add("origin", Units.Point3Mm(frame[0], frame[1], frame[2]))
+                .Add("dir", new JArr(frame[3], frame[4], frame[5])))
+                .Add("sketch", sketchName);
+            return item;
+        }
+
+        // The coil's own volume, two ways. Inventor sweeps the profile placed in a
+        // plane through the axis: volume = section area * centre circumference * turns
+        // (P23a/X10a: pi * 1 * 2*pi*10 * 4 = 789.57 mm3, the source body volume).
+        // A section kept normal to the helix is longer by sqrt(1 + (pitch / circumference)^2).
+        // The native coil command has no verified section orientation, and none of the
+        // nine exported coil rows matched, so a difference above the mass tolerance is
+        // refused with its size instead of exporting a coil of a different volume.
+        public static double SectionVolumeRatio(double radiusCm, double pitchCm)
+        {
+            double circumference = 2 * Math.PI * radiusCm;
+            return Math.Sqrt(1 + (pitchCm / circumference) * (pitchCm / circumference));
+        }
+
+        public static void CheckSectionVolume(double radiusCm, double pitchCm)
+        {
+            double ratio = SectionVolumeRatio(radiusCm, pitchCm);
+            if (Double.IsNaN(ratio) || Double.IsInfinity(ratio) || Math.Abs(ratio - 1) > 1e-6)
+                throw new InvalidOperationException("CoilSectionVolume: the profile lies in an axial plane (volume " +
+                    "section area x centre circumference x turns), but a SolidCraft coil section normal to the helix differs by " +
+                    String.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.000}%", (ratio - 1) * 100) +
+                    " for this pitch and radius; skipped");
         }
 
         public static JObj Native(string id, string name, bool suppressed, double radiusCm,

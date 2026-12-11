@@ -69,7 +69,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Sketch**: plane, lines, arcs, circles, and free points. Constraint and dimension types and dimension
   values are recorded; they are not used when emitting.
 - **Extrude**: profiles by sketch loop; join, cut, new body, intersect; one side, symmetric (as a direction),
-  two sides, or through all. Taper must be zero.
+  two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
 - **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.

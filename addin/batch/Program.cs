@@ -14,6 +14,7 @@ namespace Dutchman.Export.Inv
     /// </summary>
     public static class Program
     {
+        [STAThread]
         public static int Main(string[] args)
         {
             if (args.Length < 2)
@@ -36,6 +37,8 @@ namespace Dutchman.Export.Inv
             }
             Document doc = null;
             bool weOpened = false;
+            Progress.Sink = step => { Console.Error.WriteLine("progress: " + step); Console.Error.Flush(); };
+            string operation = "Application.Documents enumeration";
             try
             {
                 foreach (Document d in app.Documents)
@@ -44,16 +47,28 @@ namespace Dutchman.Export.Inv
                 }
                 if (doc == null)
                 {
-                    doc = app.Documents.Open(part, false);
+                    operation = "Documents.Open(FullDocumentName, OpenVisible=false): " + part; Progress.Report(operation);
+                    // Silent: a missing reference must fail the open, not wait on a hidden
+                    // resolve-file dialog until the runner's time limit.
+                    bool silent = app.SilentOperation;
+                    app.SilentOperation = true;
+                    try { doc = app.Documents.Open(part, false); }
+                    finally { app.SilentOperation = silent; }
                     weOpened = true;
                 }
-                PartDocument pd = doc as PartDocument;
-                if (pd == null && !(doc is AssemblyDocument))
+                // The runner keeps every document this open loaded as its own.
+                operation = "Document.AllReferencedDocuments"; Progress.Report(operation);
+                foreach (Document referenced in doc.AllReferencedDocuments)
+                    Console.WriteLine("refdoc " + referenced.FullFileName);
+                operation = "Document.DocumentType"; Progress.Report(operation);
+                DocumentTypeEnum type = doc.DocumentType;
+                if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)
                 {
                     Console.Error.WriteLine("error: not a part or assembly document");
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;
+                operation = "ExportService: " + part; Progress.Report(operation);
                 ExportResult r = emit ? ExportService.Export(app, doc, script) : ExportService.ExportModel(app, doc, script);
                 Console.WriteLine("model " + r.ModelPath);
                 foreach (string m in r.Messages) Console.WriteLine("note " + m);
@@ -62,14 +77,15 @@ namespace Dutchman.Export.Inv
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("error: " + ex.Message);
+                Console.Error.WriteLine("error: " + operation + ": " + ex.ToString());
                 return 1;
             }
             finally
             {
                 if (weOpened && doc != null)
                 {
-                    try { doc.Close(true); } catch (Exception) { }
+                    try { doc.Close(true); }
+                    catch (Exception ex) { Console.Error.WriteLine("error: Document.Close(SkipSave=true): " + part + ": " + ex.ToString()); }
                 }
             }
         }

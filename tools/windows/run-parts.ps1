@@ -14,7 +14,16 @@ $list = "$out\run-docs.txt"
 $own = $null
 $claimed = $false
 function Progress($message) {
-  Set-Content $progress ((Get-Date -Format o) + ' ' + $message)
+  # Readers (a poll, the idle watcher) may hold the file open: write with shared access and
+  # retry, and never let a progress write stop the run.
+  $line = (Get-Date -Format o) + ' ' + $message
+  for ($try = 0; $try -lt 5; $try++) {
+    try {
+      $stream = [IO.File]::Open($progress, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+      try { $bytes = [Text.Encoding]::UTF8.GetBytes($line); $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+      return
+    } catch { Start-Sleep -Milliseconds 200 }
+  }
 }
 function Check-Documents {
   $names = Get-DocNamesBounded 30
@@ -46,11 +55,10 @@ try {
   $ids = @(Get-Content $IdFile | Where-Object { $_ })
   foreach ($name in $ids) {
     if ($name -notmatch '^[A-Za-z0-9_-]+\.(ipt|iam)$') { throw 'invalid recipe' }
-    if ($name -match '\.iam$') {
-      Set-Content "$out\$([IO.Path]::GetFileNameWithoutExtension($name)).log" 'assembly: not run by the parts-only exporter'
-    }
   }
-  $parts = @($ids | Where-Object { $_ -match '\.ipt$' })
+  # Parts and assemblies both go through the batch exporter; an assembly's
+  # referenced parts must sit beside it in $out.
+  $parts = @($ids | Where-Object { $_ -match '\.(ipt|iam)$' })
   $batches = Split-IntoBatches $parts 10
   foreach ($batch in $batches) {
     $gate = Wait-FreeMemory 1200 10 60 $null $null { param($free,$waited) Progress "memory free-mb=$free waited=$waited" }
@@ -67,12 +75,15 @@ try {
       Progress "recipe=[$id] running"
       $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList "`"$out\$name`" `"$out\$id`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
       $null = $p.Handle # PowerShell 4: without the cached handle ExitCode stays empty
-      $deadline = (Get-Date).AddSeconds(300)
+      $limit = 300; if ($name -match '\.iam$') { $limit = 600 }
+      $deadline = (Get-Date).AddSeconds($limit)
       while (-not $p.WaitForExit(1000) -and (Get-Date) -lt $deadline) { Progress "recipe=[$id] running" }
       $code = 124
       if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } else { $p.WaitForExit(); $p.Refresh(); $code = $p.ExitCode }
       $tail = @(Get-Content "$out\$id.stderr" -Tail 20) -join "`n"
       Add-Content "$out\$id.log" $tail
+      # Parts an assembly loaded by reference are this run's own documents too.
+      Get-Content "$out\$id.log" | Where-Object { $_ -like 'refdoc *' } | ForEach-Object { Add-Content $list $_.Substring(7) }
       @{exit_code=$code;stderr_tail=$tail} | ConvertTo-Json | Set-Content "$out\$id.status.json"
       Check-Documents
       Progress "recipe=[$id] exit=$code"

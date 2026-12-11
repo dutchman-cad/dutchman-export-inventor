@@ -40,7 +40,6 @@ namespace Dutchman.Export
             var groups = new Dictionary<string, List<ConstraintRecord>>();
             foreach (ConstraintRecord r in records)
             {
-                // Refuse unsupported types before inspecting their potentially unread operands.
                 string unsupported = UnsupportedType(r);
                 if (unsupported != null) { refusals.Add(unsupported); continue; }
                 string why = Operands(r);
@@ -66,8 +65,8 @@ namespace Dutchman.Export
             switch (r.Type)
             {
                 case "Mate": case "Flush": case "Insert": return null;
-                case "Angle": return r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none";
-                case "Tangent": return r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint";
+                case "Angle": return r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none; suppress this constraint in an export copy with the desired stored placements";
+                case "Tangent": return r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                 default: return r.Name + ": " + r.Type + " assembly constraint is not supported";
             }
         }
@@ -125,10 +124,10 @@ namespace Dutchman.Export
                     refusal = r.Name + ": Insert operands are not coaxial circular edges (" + KindsOf(r) + ")";
                     return null;
                 case "Angle":
-                    refusal = r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none";
+                    refusal = r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; the joint kind has none; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 case "Tangent":
-                    refusal = r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint";
+                    refusal = r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 default:
                     refusal = r.Name + ": " + r.Type + " assembly constraint is not supported";
@@ -161,8 +160,7 @@ namespace Dutchman.Export
 
         private static JObj Joint(string name, string type, ConstraintEntity a, ConstraintEntity b)
         {
-            // A point mate has no direction. A ball joint leaves all rotations free,
-            // so use the same arbitrary orthonormal frame for both occurrences.
+            // Point mates leave rotations free and have no operand direction.
             double[] z = type == "ball" ? new[] { 0.0, 0, 1 } : Unit(a.Dir);
             double[] x = Perpendicular(z);
             return new JObj().Add("name", name).Add("type", type).Add("as_built", true)

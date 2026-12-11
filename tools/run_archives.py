@@ -8,8 +8,7 @@ LIMIT = 200 * 1024 * 1024
 
 def build(ids, inputs, have, runner, output, limit=LIMIT):
     inputs, output = pathlib.Path(inputs), pathlib.Path(output)
-    expected = [(name, (inputs / name).stat().st_size)
-                for name in ids if not name.lower().endswith('.iam')]
+    expected = [(name, (inputs / name).stat().st_size) for name in ids]
     files = [(inputs / name, name) for name, size in expected
              if have.get(name) != size]
     manifest = output / 'ids.txt'
