@@ -1265,3 +1265,26 @@ fn sheet_flange_60_datums_match_golden() {
 fn sheet_flange_multiple_matches_golden() {
     check("sheet_flange_multiple");
 }
+
+#[test]
+fn mirror_body_options_match_goldens() {
+    check("mirror_bodies_join");
+    check("mirror_bodies_new");
+}
+
+#[test]
+fn mirror_combine_requires_body_selection_and_boolean() {
+    for (selection, combine) in [("features", json!(true)), ("bodies", json!("join"))] {
+        let mut model = read(repo_root().join("tests/models/mirror_bodies.json"));
+        model["require_complete_timeline"] = json!(true);
+        let mirror = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        let sources = mirror.as_object_mut().unwrap().remove("bodies").unwrap();
+        mirror[selection] = sources;
+        mirror["combine"] = combine;
+        assert!(emit(&model).unwrap_err().contains("Mirror_body_options"));
+    }
+}

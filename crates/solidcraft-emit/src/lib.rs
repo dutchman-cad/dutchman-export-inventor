@@ -1823,6 +1823,14 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         need_val(item, selection, "mirror")?.clone(),
                     );
                     params.insert("plane".into(), need_val(item, "plane", "mirror")?.clone());
+                    if let Some(combine) = item.get("combine") {
+                        if selection != "bodies" || !combine.is_boolean() {
+                            return Err(
+                                "Mirror_body_options: combine requires bodies and a boolean".into(),
+                            );
+                        }
+                        params.insert("combine".into(), combine.clone());
+                    }
                     commands.push(cmd("solid.mirror", Value::Object(params)));
                 }
                 "split" => {

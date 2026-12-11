@@ -791,6 +791,13 @@ namespace Dutchman.Export
         // Feature mirror replays each selected feature across the plane with its own operation, so
         // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
         // and optimized compute can re-terminate on faces the replay cannot see.
+        public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
+        {
+            if (removeOriginal)
+                throw new InvalidOperationException("Mirror_remove_original: source removal has no exact mirror command mapping");
+            return !newBody;
+        }
+
         public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
         {
             if (compute != "kIdenticalCompute")

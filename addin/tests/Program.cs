@@ -450,6 +450,10 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("MirrorPlaneEntity"),
                 "missing mirror plane diagnostic names actual member"); }
             ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "RevolveFeature" });
+            Check(ModelBuilder.MirrorBodyCombine(false, false), "body mirror joins original");
+            Check(!ModelBuilder.MirrorBodyCombine(false, true), "body mirror creates new body");
+            try { ModelBuilder.MirrorBodyCombine(true, true); Check(false, "source removal refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_remove_original"), "source removal refusal named"); }
             Check(true, "identical extrude/revolve feature mirror accepted");
             try { ModelBuilder.MirrorFeatureSources("kAdjustToModelCompute", new[] { "ExtrudeFeature" }); Check(false, "adjust compute refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_features") && ex.Message.Contains("kAdjustToModelCompute"), "adjust compute refusal named"); }
