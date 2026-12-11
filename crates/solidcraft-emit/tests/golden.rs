@@ -993,3 +993,34 @@ fn assembly_optional_placement_metadata_is_validated() {
     model["bodies"] = json!([{"volume_mm3": volume, "center_of_mass_mm": [0, 0]}]);
     assert!(emit(&model).unwrap_err().contains("placement metadata"));
 }
+
+#[test]
+fn sheet_failures_refuse_partial_geometry() {
+    for source in ["FlangeFeature", "ContourFlangeFeature"] {
+        let model = json!({"schema":"dutchman-export.model/1", "timeline":[
+            {"kind":"unsupported", "name":"Flange1", "source_type":source,
+             "reason":"attachment mapping unavailable"}
+        ]});
+        let error = emit(&model).unwrap_err();
+        assert!(error.contains("Flange1") && error.contains(source));
+        assert!(error.contains("attachment mapping unavailable"));
+    }
+    // A downstream failure must also stop emission of the already built sheet.
+    let mut model = read(repo_root().join("tests/models/sheet_face.json"));
+    model["timeline"].as_array_mut().unwrap().push(json!({
+        "kind":"unsupported", "name":"Hem1", "source_type":"HemFeature",
+        "reason":"hem mapping unavailable"
+    }));
+    assert!(emit(&model).unwrap_err().contains("Hem1"));
+}
+
+#[test]
+fn required_refusal_is_generic_and_suppression_is_respected() {
+    let mut model = json!({"schema":"dutchman-export.model/1", "timeline":[
+        {"kind":"unsupported", "name":"Missing1", "source_type":"SomeFeature",
+         "required":true, "reason":"mapping unavailable"}
+    ]});
+    assert!(emit(&model).unwrap_err().contains("Missing1"));
+    model["timeline"][0]["suppressed"] = json!(true);
+    assert!(emit(&model).is_ok());
+}

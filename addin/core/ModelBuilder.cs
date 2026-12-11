@@ -850,7 +850,7 @@ namespace Dutchman.Export
         public static JObj Unsupported(string id, string name, bool suppressed, string inventorType, string why)
         {
             JObj o = new JObj().Add("id", id).Add("name", name).Add("kind", "unsupported").Add("suppressed", suppressed)
-                .Add("fusion_type", inventorType).Add("source_type", inventorType);
+                .Add("fusion_type", inventorType).Add("source_type", inventorType).Add("required", true);
             if (!string.IsNullOrEmpty(why)) o.Add("reason", why);
             return o;
         }

@@ -1493,6 +1493,16 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         }
         return emit_assembly(assembly);
     }
+    // A partial sheet is still a valid solid, so skipping a failed feature can
+    // otherwise produce a successful export with incorrect mass properties.
+    // Recognize legacy models too, including contour-only sheet parts.
+    let sheet_model = arr_of(model, "timeline").iter().any(|item| {
+        matches!(str_of(item, "kind"), Some("sheet_face" | "sheet_flange"))
+            || matches!(
+                str_of(item, "source_type").or_else(|| str_of(item, "fusion_type")),
+                Some("FlangeFeature" | "ContourFlangeFeature")
+            )
+    });
     let mut commands: Vec<Value> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut sketches: HashMap<String, String> = HashMap::new();
@@ -1834,7 +1844,9 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         if let Err(reason) = result {
             commands.truncate(checkpoint);
             named_bodies = body_checkpoint;
-            if reason.contains("two-sided extrusion extents must have opposite directions")
+            if sheet_model
+                || item.get("required").and_then(Value::as_bool) == Some(true)
+                || reason.contains("two-sided extrusion extents must have opposite directions")
                 || reason.contains("extrude_new_body_result_unverified")
             {
                 return Err(format!("{name}: {reason}"));

@@ -1154,6 +1154,7 @@ namespace Dutchman.Export.Tests
                 JObj item = ModelBuilder.Unsupported("t1", "Flange1", false, type,
                     ModelBuilder.UnsupportedReason(type));
                 Check((string)item.Get("kind") == "unsupported", "flange remains explicitly refused");
+                Check((bool)item.Get("required"), "unsupported source geometry must stop emission");
                 Check((string)item.Get("source_type") == type, "flange refusal retains source type");
                 Check((string)item.Get("reason") == ModelBuilder.UnsupportedReason(type),
                     "flange refusal retains named missing options");

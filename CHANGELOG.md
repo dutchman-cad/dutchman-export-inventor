@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Refuse incomplete sheet-metal exports when a feature translation fails, rather than emitting a partial solid.
+
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.
 
 ### Assemblies
@@ -14,6 +16,8 @@ All notable changes to this project are listed here.
 - Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
 
 ### Docs
+
+- Document the full17 sheet-metal omission clusters and replay limits in docs/inventor-sheet-mass.md.
 
 - Describe Inventor 2016 relief access and remaining runtime verification in docs/inventor-relief.md.
 - Document Inventor joint mappings and validation requirements in docs/inventor-joints.md.
