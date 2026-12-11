@@ -28,6 +28,32 @@ namespace Dutchman.Export
             throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
         }
 
+        public static bool ChamferReferenceFlip(object reference, object first, object other,
+            Func<object, object> key, Func<object, double> normalZ)
+        {
+            object referenceKey = key(reference);
+            if (!Equals(key(first), referenceKey))
+            {
+                if (!Equals(key(other), referenceKey))
+                    throw new InvalidOperationException("Chamfer_reference_face: Face is not adjacent to every selected edge");
+                object swap = first; first = other; other = swap;
+            }
+            return ModelBuilder.ChamferReferenceFlip(normalZ(first), normalZ(other));
+        }
+
+        // Names from Inventor 2016 ChamferDefinitionTypeEnum, mapped to the
+        // existing exporter vocabulary without depending on the interop assembly.
+        public static string ChamferDefinitionKind(string name)
+        {
+            switch (name)
+            {
+                case "kDistance": return "kEqualDistanceChamfer";
+                case "kDistanceAndAngle": return "kDistanceAndAngleChamfer";
+                case "kTwoDistances": return "kTwoDistancesChamfer";
+                default: return name;
+            }
+        }
+
         public static string ChamferKind(object feature, object definition, Func<object, string> enumName,
             IList<string> failures)
         {
@@ -46,9 +72,9 @@ namespace Dutchman.Export
                 return System.ComponentModel.TypeDescriptor.GetClassName(definition); }, failures);
             if (runtimeType != null)
             {
-                if (runtimeType.EndsWith("DistanceAndAngleChamferDefinition")) return "kDistanceAndAngleChamfer";
-                if (runtimeType.EndsWith("TwoDistancesChamferDefinition")) return "kTwoDistancesChamfer";
-                if (runtimeType.EndsWith("DistanceChamferDefinition")) return "kEqualDistanceChamfer";
+                if (runtimeType.EndsWith("DistanceAndAngleChamferDefinition") || runtimeType.EndsWith("DistanceAndAngleChamferDef")) return "kDistanceAndAngleChamfer";
+                if (runtimeType.EndsWith("TwoDistancesChamferDefinition") || runtimeType.EndsWith("TwoDistancesChamferDef")) return "kTwoDistancesChamfer";
+                if (runtimeType.EndsWith("DistanceChamferDefinition") || runtimeType.EndsWith("DistanceChamferDef")) return "kEqualDistanceChamfer";
             }
             // Test the most specific signatures first; never infer equal distance from a partial pair.
             object angle = Attempt("Definition.Angle (distance-angle probe)", delegate { return Property(definition, "Angle"); }, failures);
