@@ -14,6 +14,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Read Inventor flange widths through the 2016 per-edge API and recover all-face split inputs before the split; refuse partial widths and unavailable selected-face inputs by name. See docs/inventor-width-and-split.md.
+
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
