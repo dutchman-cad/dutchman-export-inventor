@@ -71,7 +71,8 @@ namespace Dutchman.Export
                 "Extent", "Extent.Distance", "Extent.Direction" });
             else paths.AddRange(new[] { "Edges", "HeightExtent", "HeightExtent.Type",
                 "HeightExtent.Distance", "HeightExtent.Distance.Value", "HeightExtent.Direction",
-                "FlangeAngle", "BendPosition", "HeightDatum" });
+                "FlangeAngle", "BendPosition", "HeightDatum", "HeightDatumType",
+                "HeightExtent.HeightDatumType", "HeightExtentDirection" });
             var results = new List<string>();
             foreach (string path in paths)
             {
@@ -142,6 +143,9 @@ namespace Dutchman.Export
                 case "bend position:kBendFromAdjacentFace": return "outside";
                 case "bend position:kBendInsideFace": return "inside";
                 case "bend position:kBendOutsideFace": return "material_outside";
+                case "height datum:kHeightDatumOuter": return "outer";
+                case "height datum:kHeightDatumInner": return "inner";
+                case "height datum:kHeightDatumTangent": return "tangent";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
                 case "height datum:kTangent": return "tangent";
@@ -151,6 +155,30 @@ namespace Dutchman.Export
                 default: throw new InvalidOperationException("flange " + option + " has no exact mapping: " + value);
             }
         }
+
+        // HeightExtent.Type of an edge flange. Only a plain distance has a sheet.flange
+        // parameter (height + height_from); every other extent is refused by its own name.
+        public static void FlangeRequireDistanceExtent(string extentType)
+        {
+            if (extentType == "kDistanceExtent") return;
+            string what;
+            switch (extentType)
+            {
+                case "kToNextExtent": what = "to-next"; break;
+                case "kToExtent": what = "to-face/to-entity (ToEntity)"; break;
+                case "kFromToExtent": what = "from-to"; break;
+                case "kThroughAllExtent": what = "through-all"; break;
+                case "kToSurfaceExtent": what = "to-surface"; break;
+                default: what = "unrecognised"; break;
+            }
+            throw new InvalidOperationException("flange height extent type " + extentType + " (" + what
+                + ") has no sheet.flange equivalent; only kDistanceExtent maps to height + height datum");
+        }
+
+        // Inventor 2016 FlangeDefinition exposes no bend-position member (the fixture builder
+        // probes this: HeightDatumType is its only placement option), so the one bend
+        // behaviour Inventor has, starting at the adjacent face, is "outside".
+        public static string FlangeDefaultBendPosition() { return "outside"; }
 
         public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
         {
