@@ -11,6 +11,8 @@ All notable changes to this project are listed here.
 
 ### Docs
 
+- Record synthetic hole, fillet, and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
+
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
 ### Assemblies
@@ -21,6 +23,7 @@ All notable changes to this project are listed here.
 
 - Capture stored iPart member solids using the Inventor body collection API. See docs/inventor-stored-shape.md.
 - Refuse Inventor lofts with differing section edge counts rather than assume equivalent automatic mapping. Preserve extractor warnings in emitted reports and flag legacy Inventor loft mass uncertainty. See docs/inventor-loft-mapping.md.
+- Export planar-face mirror planes and preserve body mirror join/new-body options; refuse source removal explicitly. See docs/inventor-mirrors.md.
 
 - Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
 
@@ -37,7 +40,7 @@ All notable changes to this project are listed here.
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
-- Export Inventor mirrors of selected extrude and revolve features as a feature mirror, so only the selected features are replayed across the work plane; refuse other mirrored feature kinds and non-identical compute types by name. Mirrors of whole bodies are unchanged.
+- Export Inventor mirrors of selected extrude and revolve features as a feature mirror, so only the selected features are replayed across the work plane; holes, fillets, chamfers, and flanges mirror the same way; other mirrored feature kinds and non-identical compute types are refused by name. Mirrors of whole bodies are unchanged.
 - Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
 - Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.

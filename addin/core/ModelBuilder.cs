@@ -791,13 +791,25 @@ namespace Dutchman.Export
         // Feature mirror replays each selected feature across the plane with its own operation, so
         // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
         // and optimized compute can re-terminate on faces the replay cannot see.
+        public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
+        {
+            if (removeOriginal)
+                throw new InvalidOperationException("Mirror_remove_original: source removal has no exact mirror command mapping");
+            return !newBody;
+        }
+
+        static readonly string[] MirrorReplayable = {
+            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature", "FlangeFeature" };
+
         public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
         {
             if (compute != "kIdenticalCompute")
                 throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
+            // SolidCraft's solid.mirror replays the named features across the plane; these kinds are
+            // ones the exporter writes as named timeline features of their own.
             foreach (string type in parentTypes)
-                if (type != "ExtrudeFeature" && type != "RevolveFeature")
-                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path (only extrude and revolve)");
+                if (Array.IndexOf(MirrorReplayable, type) < 0)
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path");
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)

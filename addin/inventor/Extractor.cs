@@ -1024,8 +1024,9 @@ namespace Dutchman.Export.Inv
             // Inventor 2016 exposes MirrorPlaneEntity on MirrorFeature itself.
             object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
             WorkPlane work = entity as WorkPlane;
-            if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
-            Plane plane = WorkPlaneGeometry(work);
+            Face face = entity as Face;
+            Plane plane = work != null ? WorkPlaneGeometry(work) : face == null ? null : face.Geometry as Plane;
+            if (plane == null) throw new UnsupportedException("Mirror_plane: expected a work plane or planar face");
             JObj mapped = ModelBuilder.MirrorPlane(
                 new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
                 new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
@@ -1056,9 +1057,20 @@ namespace Dutchman.Export.Inv
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             }
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
+            JObj result = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
                 .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
                 .Add("plane", mapped);
+            if (bodies.GetValueOrDefault())
+            {
+                try
+                {
+                    bool remove = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "RemoveOriginal"));
+                    bool create = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "NewBodyOperation"));
+                    result.Add("combine", ModelBuilder.MirrorBodyCombine(remove, create));
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException("Mirror_body_options: " + ex.Message); }
+            }
+            return result;
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)

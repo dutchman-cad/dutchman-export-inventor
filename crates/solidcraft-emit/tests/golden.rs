@@ -1278,3 +1278,34 @@ fn inventor_loft_mapping_refusal_is_named_and_preserves_source_warnings() {
         .iter()
         .any(|w| w.contains("automatic section mapping") && w.contains("skipped")));
 }
+
+#[test]
+fn mirror_body_options_match_goldens() {
+    check("mirror_bodies_join");
+    check("mirror_bodies_new");
+}
+
+#[test]
+fn mirror_combine_requires_body_selection_and_boolean() {
+    for (selection, combine) in [("features", json!(true)), ("bodies", json!("join"))] {
+        let mut model = read(repo_root().join("tests/models/mirror_bodies.json"));
+        model["require_complete_timeline"] = json!(true);
+        let mirror = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        let sources = mirror.as_object_mut().unwrap().remove("bodies").unwrap();
+        mirror[selection] = sources;
+        mirror["combine"] = combine;
+        assert!(emit(&model).unwrap_err().contains("Mirror_body_options"));
+    }
+}
+
+// Command serialization coverage only: geometry replay belongs to SolidCraft.
+#[test]
+fn selected_feature_mirror_command_goldens() {
+    for name in ["mirror_hole", "mirror_fillet", "mirror_edge_flange"] {
+        check(name);
+    }
+}
