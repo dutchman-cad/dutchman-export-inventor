@@ -173,6 +173,11 @@ namespace Dutchman.Export.Tests
 
         public sealed class OldChamfer { public double Distance { get { return 0.2; } } }
         public sealed class NewChamfer { public string ChamferType { get { return "new-kind"; } } }
+        public sealed class Inventor2016Chamfer
+        {
+            public string Kind;
+            public string DefinitionType { get { return Kind; } }
+        }
         public sealed class FeatureChamfer { public string DefinitionType { get { return "feature-kind"; } } }
         public sealed class TwoChamfer
         {
@@ -215,6 +220,16 @@ namespace Dutchman.Export.Tests
             string[] kinds = { "kEqualDistanceChamfer", "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" };
             for (int i = 0; i < definitions.Length; i++)
                 Check(EdgeCompatibility.ChamferKind(new object(), definitions[i], name, failures) == kinds[i], "runtime subtype " + kinds[i]);
+            string[] inventorKinds = { "kDistance", "kTwoDistances", "kDistanceAndAngle" };
+            for (int i = 0; i < inventorKinds.Length; i++)
+            {
+                var feature = new Inventor2016Chamfer { Kind = inventorKinds[i] };
+                Check(EdgeCompatibility.ChamferKind(feature, new object(), delegate(object value) {
+                    return EdgeCompatibility.ChamferDefinitionKind((string)value);
+                }, failures) == kinds[i], "2016 DefinitionType mapping " + inventorKinds[i]);
+            }
+            Check(EdgeCompatibility.ChamferDefinitionKind("unknown") == "unknown",
+                "unknown definition kind preserved for explicit refusal");
             var selected = new OldEdges();
             failures.Clear();
             Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(selected, new DirectEdges(), failures),

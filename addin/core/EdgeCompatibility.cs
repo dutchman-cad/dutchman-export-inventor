@@ -28,6 +28,19 @@ namespace Dutchman.Export
             throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
         }
 
+        // Names from Inventor 2016 ChamferDefinitionTypeEnum, mapped to the
+        // existing exporter vocabulary without depending on the interop assembly.
+        public static string ChamferDefinitionKind(string name)
+        {
+            switch (name)
+            {
+                case "kDistance": return "kEqualDistanceChamfer";
+                case "kDistanceAndAngle": return "kDistanceAndAngleChamfer";
+                case "kTwoDistances": return "kTwoDistancesChamfer";
+                default: return name;
+            }
+        }
+
         public static string ChamferKind(object feature, object definition, Func<object, string> enumName,
             IList<string> failures)
         {

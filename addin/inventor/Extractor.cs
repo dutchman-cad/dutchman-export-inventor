@@ -964,7 +964,8 @@ namespace Dutchman.Export.Inv
             var failures = new List<string>();
             string type = EdgeRead("Chamfer", "type fallback chain", delegate {
                 return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
-                    return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
+                    return EdgeCompatibility.ChamferDefinitionKind(value.GetType().IsEnum
+                        ? value.ToString() : EnumName(value, "ChamferDefinitionTypeEnum")); }, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
             failures.Clear();
             if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
