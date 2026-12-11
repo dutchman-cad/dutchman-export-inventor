@@ -53,10 +53,12 @@ namespace Dutchman.Export
             foreach (double v in pointCm)
                 if (double.IsNaN(v) || double.IsInfinity(v))
                     throw new InvalidOperationException(name + ": ThreadFeature.ThreadedFace: non-finite point");
+            JArr faces = new JArr();
+            faces.Add(new JObj().Add("body", body)
+                .Add("point", Units.Point3Mm(pointCm[0], pointCm[1], pointCm[2])));
             return new JObj().Add("id", id).Add("name", name).Add("kind", "thread")
                 .Add("suppressed", suppressed).Add("parameters", new JObj()
-                    .Add("faces", new JArr().Add(new JObj().Add("body", body)
-                        .Add("point", Units.Point3Mm(pointCm[0], pointCm[1], pointCm[2]))))
+                    .Add("faces", faces)
                     .Add("designation", designation).Add("modeled", false));
         }
     }
