@@ -1981,14 +1981,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     commands.push(cmd(&format!("solid.{command}"), Value::Object(p)));
                 }
 
-                "loft" | "rib" | "web" => {
-                    emit_loft_wall(item, &sketches, &mut commands)?;
-                    if kind == "loft"
-                        && model.pointer("/source/app").and_then(Value::as_str) == Some("inventor")
-                    {
-                        warnings.push(format!("{name}: Inventor loft automatic section mapping is not verified across kernels; mass may differ"));
-                    }
-                }
+                "loft" | "rib" | "web" => emit_loft_wall(item, &sketches, &mut commands)?,
                 "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
                 "hole" => emit_hole(item, &mut commands)?,

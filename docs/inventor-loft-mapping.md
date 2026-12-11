@@ -11,9 +11,7 @@ This is conservative: equal edge counts are not proof of equivalence, and rails
 or connectors do not currently waive the check. An exact translation needs a
 verified representation of Inventor's generated correspondence and surface shape.
 
-The emitter retains source model warnings in its report. It also warns for
-Inventor lofts, including old neutral models written before the extractor guard,
-that cross-kernel mapping is unverified and mass may differ. Strict timeline mode
+The emitter retains source model warnings in its report. Strict timeline mode
 refuses unsupported active features; partial mode skips them with a named warning.
 Neither result should be treated as a verified mass match.
 
