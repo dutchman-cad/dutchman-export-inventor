@@ -78,6 +78,25 @@ namespace Dutchman.Export
             throw new InvalidOperationException("Feature_input " + member + ": " + string.Join("; ", failures));
         }
 
+        // Inventor's CornerRoundDefinition indexes sets directly (1-based), not via a collection.
+        // Keep every set's radius paired with its own input edges; never emit a partial feature.
+        public static List<KeyValuePair<double, List<double[]>>> CornerRoundGroups(int count,
+            Func<int, KeyValuePair<double, List<double[]>>> readSet)
+        {
+            if (count < 1) throw new InvalidOperationException("CornerRound: empty EdgeSetCount");
+            var groups = new List<KeyValuePair<double, List<double[]>>>();
+            for (int i = 1; i <= count; i++)
+            {
+                var group = readSet(i);
+                if (!(group.Key > 0) || Double.IsInfinity(group.Key) ||
+                    group.Value == null || group.Value.Count == 0)
+                    throw new InvalidOperationException("CornerRound EdgeSetItem[" + i +
+                        "]: requires finite positive radius and selected input edges");
+                groups.Add(group);
+            }
+            return groups;
+        }
+
         public static T WithRollback<T>(Action rollback, Action restore, Func<T> read)
         {
             // Restore even when moving the marker fails after partially changing the document.
