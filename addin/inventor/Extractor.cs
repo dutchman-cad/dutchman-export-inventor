@@ -1389,7 +1389,13 @@ namespace Dutchman.Export.Inv
         private static string EntityTypeName(object entity)
         {
             if (entity == null) return "null entity";
-            try { return Convert.ToString(Property(entity, "Type")); }
+            try
+            {
+                // Late-bound COM properties can return an integer rather than the enum.
+                int value = Convert.ToInt32(Property(entity, "Type"));
+                string name = Enum.GetName(typeof(ObjectTypeEnum), value);
+                return name ?? ("unknown ObjectTypeEnum (0x" + value.ToString("X8") + ")");
+            }
             catch (Exception) { return entity.GetType().Name; }
         }
 
@@ -1409,10 +1415,15 @@ namespace Dutchman.Export.Inv
                 // A vertex or work point ends the extrusion on the plane through it,
                 // parallel to the sketch: the same point extent a face uses.
                 if (entity is Vertex || entity is WorkPoint) return entity;
+                // Faces and FaceCollection are distinct Inventor interfaces.
+                Faces bodyFaces = entity as Faces;
+                if (bodyFaces != null && bodyFaces.Count == 1) return bodyFaces[1];
                 FaceCollection toFaces = entity as FaceCollection;
                 if (toFaces != null && toFaces.Count == 1) return toFaces[1];
                 throw new UnsupportedException("kToExtent: ToEntity is a " + EntityTypeName(entity) +
-                    (body != null ? " with " + body.Faces.Count + " faces" : "") +
+                    (body != null ? " with " + body.Faces.Count + " faces" :
+                        bodyFaces != null ? " with " + bodyFaces.Count + " faces" :
+                        toFaces != null ? " with " + toFaces.Count + " faces" : "") +
                     "; only a face, work plane, single-face surface body, vertex, or work point is mapped exactly");
             }
             string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
@@ -1423,6 +1434,8 @@ namespace Dutchman.Export.Inv
                     object value = Property(extent, name);
                     if (value is Face || value is WorkPlane) return value;
                     // Some interop versions expose the termination as a face collection.
+                    Faces bodyFaces = value as Faces;
+                    if (bodyFaces != null && bodyFaces.Count == 1) return bodyFaces[1];
                     FaceCollection faces = value as FaceCollection;
                     if (faces != null && faces.Count == 1) return faces[1];
                 }
