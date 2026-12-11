@@ -4,11 +4,17 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Formats
+
+- Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.
+
 ### Assemblies
 
 - Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
 
 ### Docs
+
+- Describe Inventor 2016 relief access and remaining runtime verification in docs/inventor-relief.md.
 
 - Document assembly name scoping, placement metadata, and the collision replay fixture in docs/assembly-name-scoping.md.
 

@@ -1270,6 +1270,34 @@ namespace Dutchman.Export.Tests
             foreach (string selection in new[] { "X03b", "X03c" })
                 Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(0,0,30,20,"first"), Rectangle(20,10,30,20,"second") }) == "new", selection + " overlapping rectangles");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] { Rectangle(0,0,2,2,"long"), Rectangle(2,0.5,1,1,"split") }) == "new", "partial shared edge with different curve ids");
+            var styleFields = new Dictionary<string, object> {
+                { "BendReliefShape", "kRoundBendReliefShape" },
+                { "BendReliefWidth", "width_expression" }, { "BendReliefDepth", "depth_expression" }
+            };
+            Func<string, object> styleRelief = delegate(string field) { return styleFields[field]; };
+            Func<object, double> reliefCm = delegate(object value) {
+                if ((string)value == "width_expression") return 0.1;
+                if ((string)value == "depth_expression") return 0.2;
+                throw new InvalidOperationException("unresolved relief expression");
+            };
+            Func<string, object> unusedBend = delegate(string field) { throw new InvalidOperationException("unexpected bend read"); };
+            JObj inheritedRelief = FlangeCompatibility.ResolveRelief("kDefaultBendReliefShape", unusedBend, styleRelief, reliefCm);
+            Check((string)inheritedRelief.Get("bend_relief_shape") == "obround", "style shape resolved");
+            Near((double)inheritedRelief.Get("relief_width"), 1, "style expression width converted cm to mm");
+            Near((double)inheritedRelief.Get("relief_depth"), 2, "style expression depth converted cm to mm");
+            Check((string)FlangeCompatibility.ResolveRelief("27907", unusedBend, styleRelief, reliefCm).Get("bend_relief_shape") == "obround", "numeric default shape");
+            JObj explicitRelief = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
+                delegate(string field) { return field == "BendReliefWidth" ? "Default" : "depth_expression"; }, styleRelief, reliefCm);
+            Near((double)explicitRelief.Get("relief_width"), 1, "explicit shape inherits width independently");
+            JObj defaultDepth = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
+                delegate(string field) { return field == "BendReliefDepth" ? "Default" : "width_expression"; }, styleRelief, reliefCm);
+            Near((double)defaultDepth.Get("relief_depth"), 2, "explicit shape inherits depth independently");
+            Check(Refusal(delegate { FlangeCompatibility.ResolveRelief("kDefaultBendReliefShape", unusedBend,
+                delegate(string field) { throw new InvalidOperationException("missing active style"); }, reliefCm); }).Contains("missing active style"), "missing style refuses");
+            Check(Refusal(delegate { FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
+                delegate(string field) { return "unknown"; }, styleRelief, reliefCm); }).Contains("unresolved"), "unresolved expression refuses");
+            FlangeCompatibility.RequireDefaultCorner("kDefaultCornerReliefShape");
+            Check(Refusal(delegate { FlangeCompatibility.RequireDefaultCorner("kRoundCornerReliefShape"); }).Contains("kRoundCornerReliefShape"), "corner relief refused by name");
             Check((string)ModelBuilder.FlangeRelief("kStraightBendReliefShape",0.1,0.2).Get("bend_relief_shape") == "rectangular", "straight relief shape");
             Near((double)ModelBuilder.FlangeRelief("kStraightBendReliefShape",0.1,0.2).Get("relief_depth"),2,"relief depth mm");
             Check((string)ModelBuilder.FlangeRelief("kRoundBendReliefShape",0.1,0.2).Get("bend_relief_shape") == "obround", "round relief");

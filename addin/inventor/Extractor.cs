@@ -693,17 +693,32 @@ namespace Dutchman.Export.Inv
             object reliefSource = bendOptions ?? d;
             string reliefPrefix = bendOptions != null ? "" : "BendOptions.";
             string relief = EnumName(ReadFlangeField(reliefSource, "bend relief", reliefPrefix + "BendReliefShape", reliefPrefix + "ReliefShape", "BendReliefShape"), "BendReliefShapeEnum");
+            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
             JObj reliefRule;
             try
             {
-                bool tear = relief == "kTearReliefShape" || relief == "kTearBendReliefShape";
-                // Resolved parameter values include the sheet-metal style defaults.
-                reliefRule = ModelBuilder.FlangeRelief(relief,
-                    tear ? 0 : ParameterValue(ReadFlangeField(reliefSource, "relief width", reliefPrefix + "BendReliefWidth", reliefPrefix + "ReliefWidth")),
-                    tear ? 0 : ParameterValue(ReadFlangeField(reliefSource, "relief depth", reliefPrefix + "BendReliefDepth", reliefPrefix + "ReliefDepth")));
+                string corner = EnumName(ReadFlangeField(d, "corner relief",
+                    "CornerOptions.CornerReliefShape", "CornerOptions.ReliefShape", "CornerReliefShape"), "CornerReliefShapeEnum");
+                FlangeCompatibility.RequireDefaultCorner(corner);
+                object style = null;
+                reliefRule = FlangeCompatibility.ResolveRelief(relief,
+                    delegate(string field) { return ReadFlangeField(reliefSource, field,
+                        reliefPrefix + field, reliefPrefix + field.Replace("Bend", "")); },
+                    delegate(string field) {
+                        if (style == null) style = sheet.ActiveSheetMetalStyle;
+                        object value = FlangeProperty(style, field);
+                        return field == "BendReliefShape" ? (object)EnumName(value, "BendReliefShapeEnum") : value;
+                    },
+                    delegate(object value) {
+                        string expression = value as string;
+                        if (expression != null)
+                            return sheet.Parameters.GetValueFromExpression(expression, "cm");
+                        // Parameter.Value is already in Inventor database length units (cm).
+                        if (value is IConvertible) return Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+                        return ParameterValue(value);
+                    });
             }
-            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
-            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
+            catch (Exception ex) { throw new UnsupportedException("flange relief: " + ex.Message); }
             object unfold = Property(sheet, "UnfoldMethod");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("flange requires a linear K-factor rule");
