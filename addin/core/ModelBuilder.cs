@@ -65,6 +65,35 @@ namespace Dutchman.Export
             return "source flange options: " + String.Join(", ", results.ToArray());
         }
 
+        // Reader-first refusal contract. Every requested source field is attempted,
+        // even when an earlier COM property is unavailable. Values stay private.
+        public static string FeatureReadRefusal(string feature, Func<string, object> read)
+        {
+            string[] paths;
+            switch (feature)
+            {
+                case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;
+                case "LoftFeature": paths = new[] { "Definition.Sections", "Definition.LoftRails", "Definition.Closed", "Definition.Operation" }; break;
+                case "FromToExtent": paths = new[] { "FromEntity", "ToEntity", "ExtendFromFace", "ExtendToFace" }; break;
+                default: throw new ArgumentException("unknown feature refusal: " + feature);
+            }
+            var fields = new List<string>();
+            foreach (string path in paths)
+            {
+                try { fields.Add(path + (read(path) == null ? "=null" : "=read")); }
+                catch (Exception) { fields.Add(path + "=unavailable"); }
+            }
+            return feature + ": source topology and options have no verified exact mapping; " + String.Join(", ", fields.ToArray());
+        }
+
+        public static string TaperRefusal(double degrees, string side)
+        {
+            if (double.IsNaN(degrees) || double.IsInfinity(degrees))
+                return "ExtrudeFeature: " + side + " taper angle is not finite";
+            return "ExtrudeFeature: " + side + " taper angle " + degrees.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                + " degrees has no verified Inventor/SolidCraft sign and corner mapping";
+        }
+
         public static string FlangeOption(string option, string value)
         {
             switch (option + ":" + value)

@@ -126,6 +126,9 @@ namespace Dutchman.Export.Inv
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
             if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
             if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
+            if (typeName == "MirrorFeature" || typeName == "LoftFeature")
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return FeatureProperty(f, path); }));
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -436,6 +439,12 @@ namespace Dutchman.Export.Inv
         {
             return source.GetType().InvokeMember(name,
                 System.Reflection.BindingFlags.GetProperty, null, source, null);
+        }
+
+        private static object FeatureProperty(object source, string path)
+        {
+            foreach (string member in path.Split('.')) source = Property(source, member);
+            return source;
         }
 
         private static string EnumName(object value, string typeName)
@@ -797,6 +806,12 @@ namespace Dutchman.Export.Inv
                     .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
                     .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
             }
+            else if (f.ExtentType.ToString() == "kFromToExtent")
+            {
+                object fromTo = f.Extent;
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal("FromToExtent",
+                    delegate(string path) { return FeatureProperty(fromTo, path); }));
+            }
             else
             {
                 throw new UnsupportedException("the extent type " + f.ExtentType + " is not supported");
@@ -805,12 +820,12 @@ namespace Dutchman.Export.Inv
             double taper = 0.0;
             try { taper = Units.RadToDeg((double)f.TaperAngle.Value); }
             catch (Exception ex) { throw new UnsupportedException("the extrusion taper could not be read: " + ex.Message); }
-            if (Math.Abs(taper) > 1e-9) throw new UnsupportedException("a tapered extrude");
+            if (double.IsNaN(taper) || double.IsInfinity(taper) || Math.Abs(taper) > 1e-9) throw new UnsupportedException(ModelBuilder.TaperRefusal(taper, "first side"));
             if (f.IsTwoDirectional)
             {
                 double taperTwo = Units.RadToDeg(ParameterValue(Property(f, "TaperAngleTwo")));
-                if (Math.Abs(taperTwo) > 1e-9)
-                    throw new UnsupportedException("the second extrusion side is tapered");
+                if (double.IsNaN(taperTwo) || double.IsInfinity(taperTwo) || Math.Abs(taperTwo) > 1e-9)
+                    throw new UnsupportedException(ModelBuilder.TaperRefusal(taperTwo, "second side"));
             }
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
