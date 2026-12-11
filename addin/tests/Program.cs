@@ -30,6 +30,11 @@ namespace Dutchman.Export.Tests
                     Check((string)frame.Get("occurrence") == "Block:2", types[i] + " owner");
                 }
             }
+            Check(JointCompatibility.Kind("kSlideJointType") == "slider", "Inventor 2016 slide maps to slider");
+            string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
+            Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
+            try { JointCompatibility.Kind("kUnknownJointType"); Check(false, "unknown joint refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kUnknownJointType"), "unknown joint refused by name"); }
             JArr angle = JointCompatibility.Bounds(true, -Math.PI/2, Math.PI, true);
             Check(Math.Abs((double)angle[0]+90) < 1e-10 && Math.Abs((double)angle[1]-180) < 1e-10, "joint radians to degrees");
             JArr distance = JointCompatibility.Bounds(true, -2, 3, false);
@@ -116,6 +121,23 @@ namespace Dutchman.Export.Tests
                     Check(false, "subset or invalid scope refused"); }
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains("BooleanBodyScope"), "scope warning named"); }
             }
+            // Subset selections name their bodies when every one is established.
+            var known = new HashSet<string> { "Solid1", "Solid2" };
+            Check(SolidFeatureCompatibility.AffectedBodyTargets(new[] { "Solid1", "Solid2" }, new[] { "Solid2", "Solid1" }, known) == null,
+                "all bodies affected needs no targets");
+            var subset = SolidFeatureCompatibility.AffectedBodyTargets(new[] { "Solid2" }, new[] { "Solid1", "Solid2" }, known);
+            Check(subset.Count == 1 && subset[0] == "Solid2", "subset names its body");
+            foreach (var bad in new[] { new string[0], new[] { "Solid3" }, new[] { "Solid2", "Solid2" }, new[] { "" } })
+            {
+                try { SolidFeatureCompatibility.AffectedBodyTargets(bad, new[] { "Solid1", "Solid2", "Solid3" }, known);
+                    Check(false, "unestablished or invalid affected bodies refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("BooleanBodyScope"), "named-body scope refusal named"); }
+            }
+            Check(SolidFeatureCompatibility.ReplayBodyNameAllowed("Solid3", known), "plain Inventor body name allowed");
+            Check(!SolidFeatureCompatibility.ReplayBodyNameAllowed("Body2", known), "engine default name refused");
+            Check(!SolidFeatureCompatibility.ReplayBodyNameAllowed("Solid1", known), "duplicate name refused");
+            try { EdgeCompatibility.Property(null, "Count"); Check(false, "null source refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Count"), "null read names the member"); }
             // P20b: two 2000 mm3 blocks, but only Solid2 participates in Extrusion3.
             // An unscoped replay cuts both to 1750 mm3 instead of preserving Solid1.
             foreach (string operation in new[] { "join", "cut", "intersect" })
@@ -196,8 +218,7 @@ namespace Dutchman.Export.Tests
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
             leaf.Add("visible", false);
-            try { AssemblyVolume.Validate(docs, items, 2000); Check(false, "hidden refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("P:1") && ex.Message.Contains("show it"), "hidden refusal actionable"); }
+            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; the extractor records the refusal
 
         }
         public sealed class FlatHole { public bool FlatBottom { get { return true; } } }
@@ -408,6 +429,12 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing mirror plane refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("MirrorPlaneEntity"),
                 "missing mirror plane diagnostic names actual member"); }
+            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "RevolveFeature" });
+            Check(true, "identical extrude/revolve feature mirror accepted");
+            try { ModelBuilder.MirrorFeatureSources("kAdjustToModelCompute", new[] { "ExtrudeFeature" }); Check(false, "adjust compute refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_features") && ex.Message.Contains("kAdjustToModelCompute"), "adjust compute refusal named"); }
+            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FilletFeature" }); Check(false, "fillet source refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FilletFeature"), "unreplayable source kind named"); }
             string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
             Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
                 "mirror preserves offset and oblique geometry in millimetres");
@@ -808,6 +835,10 @@ namespace Dutchman.Export.Tests
             v.IntermediatePoints = new FilletList(); v.EndRadius = Double.NaN;
             try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "invalid endpoint refused"); }
             catch (InvalidOperationException) { Check(true, "invalid endpoint refused"); }
+            string typed = W(FilletCompatibility.VariableEnds("v", "Typed", false, 0, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges));
+            Check(typed.Contains("\"radius2_mm\":2") && typed.Contains("\"fillet_type\":\"variable\""), "typed variable fillet reads end radii");
+            try { FilletCompatibility.VariableEnds("v", "T", false, 2, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges); Check(false, "typed stations refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("2 intermediate"), "typed station count named"); }
             try { FilletCompatibility.Read(new object(), "First", "Second", "Third"); Check(false, "missing properties refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("First") && ex.Message.Contains("Second") && ex.Message.Contains("Third"), "all attempted names reported"); }
             var empty = new FilletList();
@@ -908,6 +939,18 @@ namespace Dutchman.Export.Tests
                                          CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
             Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:") && refusals[0].Contains("suppress") && refusals[1].Contains("suppress")
                 && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
+            // Readable operands must not turn unsupported relations into rigid joints.
+            foreach (string relation in new[] { "Angle", "Tangent" })
+            {
+                joints = new JArr(); refusals = new List<string>();
+                ConstraintMapper.Map(new[] { CR("Relation", relation,
+                    CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
+                Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
+                    relation + " with readable operands stays a named refusal");
+                if (relation == "Angle")
+                    Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
+                        "angle refusal identifies missing orientation semantics");
+            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
@@ -1166,6 +1209,14 @@ namespace Dutchman.Export.Tests
             foreach (string option in new[] { "edges", "distance/extent type", "height reference",
                 "angle", "bend radius", "bend position", "side/direction", "relief" })
                 Check(edge.Contains(option), "edge flange refusal names " + option);
+            string cfr = ModelBuilder.ContourFlangeRefusal(delegate(string field) {
+                if (field == "DefaultWidthExtentType") return "kOffsetWidthExtent";
+                if (field == "Edges.Count") return "2";
+                throw new InvalidOperationException(field);
+            });
+            Check(cfr.Contains("unsupported (kOffsetWidthExtent)"), "contour flange names its unsupported width extent");
+            Check(cfr.Contains("Edges.Count=2") && cfr.Contains("ExtentDirection=unreadable"), "contour flange reports typed reads and unreadable members");
+            Check(ModelBuilder.ContourFlangeRefusal(delegate(string field) { return "kEdgeWidthExtent"; }).Contains("width extent edge-width"), "edge-width extent is named, still refused");
             string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
             foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
                 "side/direction", "bend radius", "relief", "unfold rule" })

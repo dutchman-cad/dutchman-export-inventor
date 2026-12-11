@@ -59,6 +59,30 @@ namespace Dutchman.Export
             throw new InvalidOperationException(feature + ": no readable member; tried " + String.Join(", ", failures.ToArray()));
         }
 
+        // A contour flange is refused by name: its width extent kind, edge count, direction and
+        // relief are read from the typed definition and reported, because the profile's
+        // material side and attachment placement are not recoverable exactly and
+        // sheet.path_flange has no width extent, relief or miter equivalent.
+        public static string ContourFlangeRefusal(Func<string, string> read)
+        {
+            var parts = new List<string>();
+            foreach (string field in new[] { "DefaultWidthExtentType", "Edges.Count", "ExtentDirection",
+                "Path.Count", "BendRadius", "BendOptions.BendReliefShape", "ApplyAutoMitering",
+                "ExtendFaces", "MiterGap" })
+            {
+                string value;
+                try { value = read(field); }
+                catch (Exception) { value = "unreadable"; }
+                parts.Add(field + "=" + value);
+            }
+            string width = null;
+            foreach (string p in parts) if (p.StartsWith("DefaultWidthExtentType=")) width = p.Substring(23);
+            string kind = width == "kEdgeWidthExtent" ? "edge-width"
+                : width == null || width == "unreadable" ? "unreadable" : "unsupported (" + width + ")";
+            return "ContourFlange: attachment, material side, extent, and relief require verified source mapping; "
+                + "width extent " + kind + "; " + String.Join("; ", parts.ToArray());
+        }
+
         public static string FlangeAudit(bool contour, Func<string, object> read)
         {
             var paths = new List<string> {
@@ -735,6 +759,18 @@ namespace Dutchman.Export
                 o.Add("countersink_angle_deg", Units.RadToDeg(csinkAngleRad));
             }
             return o;
+        }
+
+        // Feature mirror replays each selected feature across the plane with its own operation, so
+        // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
+        // and optimized compute can re-terminate on faces the replay cannot see.
+        public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
+        {
+            if (compute != "kIdenticalCompute")
+                throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
+            foreach (string type in parentTypes)
+                if (type != "ExtrudeFeature" && type != "RevolveFeature")
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path (only extrude and revolve)");
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)

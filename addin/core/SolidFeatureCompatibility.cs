@@ -36,6 +36,37 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("BooleanBodyScope: affected-body selection is unreadable or a subset; source-to-replay body names are not established");
         }
 
+        // Subset joins and cuts name their bodies. Returns null when every solid body
+        // is affected (no explicit targets needed), else the affected bodies' replay
+        // names. An unreadable selection or a body no replayed command named is refused.
+        public static System.Collections.Generic.List<string> AffectedBodyTargets(
+            System.Collections.Generic.IList<string> affected, System.Collections.Generic.IList<string> solids,
+            System.Collections.Generic.ISet<string> known)
+        {
+            if (affected == null || affected.Count == 0 || solids == null || solids.Count == 0)
+                throw new InvalidOperationException("BooleanBodyScope: affected-body selection is unreadable");
+            var chosen = new System.Collections.Generic.List<string>();
+            foreach (string n in affected)
+            {
+                if (String.IsNullOrEmpty(n) || chosen.Contains(n))
+                    throw new InvalidOperationException("BooleanBodyScope: affected-body selection is unreadable or repeats a body");
+                chosen.Add(n);
+            }
+            if (chosen.Count == solids.Count && new System.Collections.Generic.HashSet<string>(solids).SetEquals(chosen)) return null;
+            foreach (string n in chosen)
+                if (!known.Contains(n))
+                    throw new InvalidOperationException("BooleanBodyScope: affected body " + n + " has no established replay body name");
+            return chosen;
+        }
+
+        // A replay name must not collide with the engine's default Body<N> names or
+        // with a body already named.
+        public static bool ReplayBodyNameAllowed(string name, System.Collections.Generic.ISet<string> used)
+        {
+            if (String.IsNullOrEmpty(name) || used.Contains(name)) return false;
+            return !System.Text.RegularExpressions.Regex.IsMatch(name, "^Body[0-9]+$");
+        }
+
         public static JObj Combine(string id, string name, bool suppressed, string target,
             System.Collections.Generic.IList<string> tools, string operation, bool keepTools)
         {
@@ -206,7 +237,7 @@ namespace Dutchman.Export
                     .Add("normal", new JArr(normal[0], normal[1], normal[2])));
         }
 
-        /// <summary>A face split: a point on each face to split and the splitting tool, a plane or a sketch (solid.split_face).</summary>
+        /// <summary>A face split: a point on each face to split and the splitting tool (a plane or a sketch) (solid.split_face).</summary>
         public static JObj SplitFace(string id, string name, bool suppressed, string replayBody, JArr facePointsMm,
             double[] originMm, double[] normal, string sketchId)
         {
@@ -216,7 +247,7 @@ namespace Dutchman.Export
                 .Add("suppressed", suppressed).Add("body", replayBody).Add("faces", facePointsMm);
             if (sketchId != null)
             {
-                if (originMm != null || normal != null) throw new InvalidOperationException("Split: a face split takes one tool: either a plane or a sketch");
+                if (originMm != null || normal != null) throw new InvalidOperationException("Split: a face split takes one tool (a plane or a sketch)");
                 return item.Add("sketch", sketchId);
             }
             if (originMm == null || originMm.Length != 3 || normal == null || normal.Length != 3)

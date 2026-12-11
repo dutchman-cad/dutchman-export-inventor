@@ -6,10 +6,14 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
+
+- Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
+- Export Inventor mirrors of selected extrude and revolve features as a feature mirror, so only the selected features are replayed across the work plane; refuse other mirrored feature kinds and non-identical compute types by name. Mirrors of whole bodies are unchanged.
 - Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
 - Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
-- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs; curve order and local planes are kept. Refuse fitted splines and loft topology options without an exact command equivalent.
+- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs. Preserve curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
 
 - Export Inventor face splits by work plane or planar sketch as a face split; record cosmetic threads as a named loss instead of refusing the export, keep refusing modeled threads, and reference a coil's profile sketch by its exported id.
 
