@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
+
 - Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.

@@ -532,12 +532,12 @@ namespace Dutchman.Export.Inv
             if (operation == PartFeatureOperationEnum.kNewBodyOperation || (!_hasBody && operation == PartFeatureOperationEnum.kJoinOperation)) return true;
             return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                    object affected;
-                    try { affected = SolidFeatureCompatibility.RequiredInput(feature, "AffectedBodies"); }
+                    SurfaceBodies affected;
+                    try { affected = feature.AffectedBodies; }
                     catch (Exception ex) { throw new InvalidOperationException("BooleanBodyScope: AffectedBodies: " + ex.Message); }
                     var selected = new List<object>();
-                    int count = Convert.ToInt32(Property(affected, "Count"));
-                    for (int i = 1; i <= count; i++) selected.Add(Indexed(affected, i));
+                    int count = affected.Count;
+                    for (int i = 1; i <= count; i++) selected.Add(affected[i]);
                     var solids = new List<object>();
                     foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
                         if (body.IsSolid) solids.Add(body);
@@ -867,7 +867,8 @@ namespace Dutchman.Export.Inv
                     throw new UnsupportedException("pattern_orientation: only identical orientation is mapped");
                 foreach (string axis in new string[] { "X", "Y" })
                 {
-                    double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Count"));
+                    var rectangular = (RectangularPatternFeature)feature;
+                    double count = ParameterValue(axis == "X" ? rectangular.XCount : rectangular.YCount);
                     if (axis == "Y" && count == 1) continue;
                     ModelBuilder.RectangularPatternOptions(compute,
                         Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
@@ -1312,6 +1313,19 @@ namespace Dutchman.Export.Inv
 
         private object ExtrusionTarget(object extent)
         {
+            // QueryInterface through typed interop: IDispatch can hide ToEntity in 2016.
+            ToExtent typed = extent as ToExtent;
+            if (typed != null)
+            {
+                object entity = typed.ToEntity;
+                Face face = entity as Face;
+                if (face != null) return face;
+                WorkPlane plane = entity as WorkPlane;
+                if (plane != null) return plane;
+                SurfaceBody body = entity as SurfaceBody;
+                if (body != null && body.Faces.Count == 1) return body.Faces[1];
+                throw new UnsupportedException("kToExtent: ToEntity is not a single face, work plane, or single-face surface body");
+            }
             string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
             foreach (string name in names)
             {
@@ -1795,9 +1809,9 @@ namespace Dutchman.Export.Inv
                 if (extent == null) throw new UnsupportedException("RevolveFeature.Extent: null angle extent");
                 string direction = EnumName(extent.Direction, "PartFeatureExtentDirectionEnum");
                 symmetric = direction == "kSymmetricExtentDirection";
-                if (!symmetric && direction != "kPositiveExtentDirection")
+                if (!symmetric && direction != "kPositiveExtentDirection" && direction != "kNegativeExtentDirection")
                     throw new UnsupportedException("RevolveFeature: Extent.Direction " + direction);
-                angle = ParameterValue(extent.Angle);
+                angle = PathCompatibility.RevolveAngle(ParameterValue(extent.Angle), direction);
                 if (f.IsTwoDirectional)
                 {
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kAngleExtent)
@@ -1806,9 +1820,10 @@ namespace Dutchman.Export.Inv
                     AngleExtent extentTwo = (AngleExtent)f.ExtentTwo;
                     if (extentTwo == null) throw new UnsupportedException("RevolveFeature.ExtentTwo: null angle extent");
                     string directionTwo = EnumName(extentTwo.Direction, "PartFeatureExtentDirectionEnum");
-                    if (directionTwo != "kNegativeExtentDirection")
+                    if (directionTwo != (angle < 0 ? "kPositiveExtentDirection" : "kNegativeExtentDirection"))
                         throw new UnsupportedException("RevolveFeature: ExtentTwo.Direction " + directionTwo);
                     second = ParameterValue(extentTwo.Angle);
+                    if (angle < 0) second = -second;
                 }
             }
             else throw new UnsupportedException("RevolveFeature: ExtentType " + f.ExtentType + ": to/from face extents lack an exact angular boundary mapping");
@@ -1891,7 +1906,9 @@ namespace Dutchman.Export.Inv
             for (int i = 1; i <= n; i++)
             {
                 object set = fd.EdgeSetItem[i];
-                object edges = FilletCompatibility.Read(set, "Edges", "InputEdges", "EdgeCollection");
+                var constant = set as FilletConstantRadiusEdgeSet;
+                object edges = constant != null ? (object)constant.Edges
+                    : FilletCompatibility.Read(set, "Edges", "InputEdges", "EdgeCollection");
                 var points = new List<double[]>();
                 for (int k = 1; k <= FilletCompatibility.Count(edges); k++)
                 {
@@ -1899,7 +1916,6 @@ namespace Dutchman.Export.Inv
                     if (edge == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
                     points.Add(PointOn(edge));
                 }
-                var constant = set as FilletConstantRadiusEdgeSet;
                 if (constant != null)
                     sets.Add(new KeyValuePair<double, List<double[]>>((double)constant.Radius.Value, points));
                 else
