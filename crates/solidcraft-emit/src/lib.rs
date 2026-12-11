@@ -1834,7 +1834,11 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         if let Err(reason) = result {
             commands.truncate(checkpoint);
             named_bodies = body_checkpoint;
-            if reason.contains("two-sided extrusion extents must have opposite directions")
+            if model
+                .get("require_complete_timeline")
+                .and_then(Value::as_bool)
+                == Some(true)
+                || reason.contains("two-sided extrusion extents must have opposite directions")
                 || reason.contains("extrude_new_body_result_unverified")
             {
                 return Err(format!("{name}: {reason}"));

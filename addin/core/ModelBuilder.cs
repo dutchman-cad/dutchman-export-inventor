@@ -904,7 +904,7 @@ namespace Dutchman.Export
             foreach (string s in warnings) w.Add(s);
             JObj root = new JObj().Add("schema", Schema)
                 .Add("source", new JObj().Add("app", "inventor").Add("app_version", appVersion).Add("document", document).Add("up_axis", "Y"))
-                .Add("units", "mm").Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
+                .Add("units", "mm").Add("require_complete_timeline", true).Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
             if (workGeometry != null && workGeometry.Count > 0) root.Add("work_geometry", workGeometry);
             return root;
         }

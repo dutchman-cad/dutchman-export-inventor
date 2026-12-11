@@ -1575,6 +1575,7 @@ namespace Dutchman.Export.Tests
             JArr bodies = new JArr();
             bodies.Add(ModelBuilder.Body("Body1", 12, 38, new double[] { 2, 1.5, 0.5 }));
             JObj root = ModelBuilder.Root("2016", "Part1", new JArr(), new JArr(), bodies, new string[] { "one warning" }, null);
+            Check((bool)root.Get("require_complete_timeline"), "Inventor requires complete geometry emission");
             string rj = W(root);
             Check(rj.StartsWith("{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"inventor\""), "root: " + rj);
             Check(rj.Contains("\"volume_mm3\":12000") && rj.Contains("\"area_mm2\":3800") && rj.Contains("\"center_of_mass_mm\":[20,15,5]"), "body in mm: " + rj);

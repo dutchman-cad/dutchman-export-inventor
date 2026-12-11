@@ -993,3 +993,20 @@ fn assembly_optional_placement_metadata_is_validated() {
     model["bodies"] = json!([{"volume_mm3": volume, "center_of_mass_mm": [0, 0]}]);
     assert!(emit(&model).unwrap_err().contains("placement metadata"));
 }
+
+#[test]
+fn complete_timeline_refuses_active_translation_failures_by_name() {
+    for item in [
+        json!({"kind":"unsupported", "name":"Coil1", "source_type":"CoilFeature", "reason":"axial section has no exact mapping"}),
+        json!({"kind":"extrude", "name":"BrokenExtrusion"}),
+        json!({"kind":"future_feature", "name":"Future1"}),
+    ] {
+        let model = json!({"schema":"dutchman-export.model/1", "require_complete_timeline":true,
+            "timeline":[item.clone()]});
+        let error = emit(&model).unwrap_err();
+        assert!(error.contains(item["name"].as_str().unwrap()), "{error}");
+        let mut suppressed = model;
+        suppressed["timeline"][0]["suppressed"] = json!(true);
+        assert!(emit(&suppressed).is_ok());
+    }
+}
