@@ -915,7 +915,7 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
             Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
 
-            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionOutsideBaseFace") == "outside", "outside base face bend position");
+            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionOutsideBaseFace") == "material_outside", "outside base face bend position");
             Check(ModelBuilder.FlangeOption("bend position", "kBendPositionInsideBaseFace") == "inside", "inside base face bend position");
             foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionTangentToSideFace" })
             {
