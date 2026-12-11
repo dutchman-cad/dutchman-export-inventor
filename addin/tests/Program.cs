@@ -1233,6 +1233,20 @@ namespace Dutchman.Export.Tests
 
         private static void PathFeatureTests()
         {
+            var spatial = new SketchBuilder("space", "Spatial", false);
+            Check(PathCompatibility.SpatialCurve(spatial, new[] { 1.0, 2.0, 3.0 },
+                new[] { 1.0, 2.0, 5.0 }, null, null, 0) == "l1", "3D vertical line exact local frame");
+            Check(W(spatial.Build()).Contains("20"), "3D line length converts to mm");
+            var arc3 = new SketchBuilder("arc3", "Spatial arc", false);
+            Check(PathCompatibility.SpatialCurve(arc3, new[] { 1.0, 0.0, 0.0 },
+                new[] { 0.0, 0.0, 1.0 }, new[] { 0.0, 0.0, 0.0 }, new[] { 0.0, -1.0, 0.0 }, Math.PI/2) == "a1",
+                "3D arc on XZ plane retains normal and sweep");
+            Check(W(arc3.Build()).Contains("90"), "quarter arc sweep retained");
+            Check(Refusal(delegate { PathCompatibility.SpatialCurve(new SketchBuilder("b", "Bad", false),
+                new[] { 1.0, 0.0, 0.0 }, new[] { 0.0, 0.0, 1.0 }, new[] { 0.0, 0.0, 0.0 },
+                new[] { 0.0, 1.0, 0.0 }, Math.PI/2); }) != null, "opposite arc normal refused instead of approximated");
+            Check(Refusal(delegate { PathCompatibility.SpatialCurve(spatial, new[] { 0.0, 0.0, 0.0 },
+                new[] { 0.0, 0.0, 0.0 }, null, null, 0); }) != null, "degenerate spatial line refused");
             var regions = new List<Region> { Rectangle(1, 0, 1, 1, "p") };
             string coil = W(ModelBuilder.Coil("c", "Coil", false, "s", regions, "axis", 0.5, 4, true, false, 0, "new"));
             Check(coil.Contains("\"pitch_mm\":5"), "coil pitch converts cm to mm");

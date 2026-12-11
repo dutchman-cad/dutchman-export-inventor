@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs, preserving curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
+
 - Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.

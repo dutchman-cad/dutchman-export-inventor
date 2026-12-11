@@ -822,6 +822,19 @@ fn emit_loft_wall(
     };
     let mut p = json!({"name": name});
     if kind == "loft" {
+        // Neither topology merging nor a closed loop has an equivalent loft parameter.
+        // Do not silently drop explicit neutral-model options from another exporter.
+        if item
+            .get("merge_tangent_faces")
+            .is_some_and(|v| v != &json!(true))
+        {
+            return Err(format!(
+                "{name}: MergeTangentFaces has no exact loft mapping"
+            ));
+        }
+        if item.get("closed").is_some_and(|v| v != &json!(false)) {
+            return Err(format!("{name}: Closed has no exact loft mapping"));
+        }
         let mut sections = Vec::new();
         for section in arr_of(item, "sections") {
             let mut section = section.clone();
