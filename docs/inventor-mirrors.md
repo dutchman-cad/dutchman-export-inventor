@@ -28,5 +28,5 @@ in `tests/golden/`. These cover serialization, not successful geometry replay.
 The fillet selects one vertical edge of a rectangular block and reflects it to
 the opposite edge; the flange reflects a boundary edge to its opposite boundary.
 The hole reflects an off-plane placement within the block. Downstream execution
-must verify reflected placement, direction and exact edge/face correspondence,
+must verify reflected placement, direction, and exact edge/face correspondence,
 including a named refusal when no exact counterpart exists.
