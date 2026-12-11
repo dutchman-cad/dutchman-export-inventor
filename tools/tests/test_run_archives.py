@@ -24,11 +24,12 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(len(paths), 1)
             with zipfile.ZipFile(paths[0]) as z:
                 self.assertEqual(set(z.namelist()),
-                                 {'b.ipt', 'c.ipt', 'ids.txt', 'run-parts.ps1'})
+                                 {'b.ipt', 'c.ipt', 'assembly.iam', 'ids.txt', 'run-parts.ps1'})
                 self.assertIn(b'assembly.iam', z.read('ids.txt'))
                 self.assertEqual(z.read('b.ipt'), b'part')
                 self.assertTrue(all(e.compress_type == zipfile.ZIP_DEFLATED for e in z.infolist()))
             self.assertIn(('a.ipt', 4), expected)
+            self.assertIn(('assembly.iam', 4), expected)
 
     def test_split(self):
         with tempfile.TemporaryDirectory() as directory:
