@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace Dutchman.Export
+{
+    // Kept independent of Inventor so the actual dispatch and recovery paths can be tested.
+    public static class EdgeCompatibility
+    {
+        public static object Property(object source, string name)
+        {
+            return source.GetType().InvokeMember(name, BindingFlags.GetProperty, null, source, null);
+        }
+
+        public static T Attempt<T>(string step, Func<T> read, IList<string> failures)
+        {
+            try { return ModelBuilder.RequiredEdgeValue("Edge", step, read); }
+            catch (Exception ex) { failures.Add(step + ": " + ex.Message); return default(T); }
+        }
+
+        public static string ChamferKind(object feature, object definition, Func<object, string> enumName,
+            IList<string> failures)
+        {
+            string kind = Attempt("Definition.ChamferType (new API)", delegate {
+                return enumName(Property(definition, "ChamferType")); }, failures);
+            if (kind != null) return kind;
+            foreach (string member in new[] { "DefinitionType", "ChamferType" })
+            {
+                string property = member;
+                kind = Attempt("ChamferFeature." + property + " (feature fallback)", delegate {
+                    return enumName(Property(feature, property)); }, failures);
+                if (kind != null) return kind;
+            }
+            // Test the most specific signatures first; never infer equal distance from a partial pair.
+            object angle = Attempt("Definition.Angle (distance-angle probe)", delegate { return Property(definition, "Angle"); }, failures);
+            if (angle != null) return "kDistanceAndAngleChamfer";
+            object d1 = Attempt("Definition.Distance1 (two-distance probe)", delegate { return Property(definition, "Distance1"); }, failures);
+            object d2 = Attempt("Definition.Distance2 (two-distance probe)", delegate { return Property(definition, "Distance2"); }, failures);
+            if (d1 != null || d2 != null)
+            {
+                if (d1 != null && d2 != null) return "kTwoDistancesChamfer";
+                throw new InvalidOperationException("Chamfer_read: incomplete Distance1/Distance2 signature; " + string.Join("; ", failures));
+            }
+            object distance = Attempt("Definition.Distance (equal-distance probe)", delegate { return Property(definition, "Distance"); }, failures);
+            if (distance != null) return "kEqualDistanceChamfer";
+            throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
+        }
+
+        public static T WithRollback<T>(Action rollback, Action restore, Func<T> read)
+        {
+            // Restore even when moving the marker fails after partially changing the document.
+            try { rollback(); return read(); }
+            finally { restore(); }
+        }
+    }
+}
