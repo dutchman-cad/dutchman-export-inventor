@@ -713,3 +713,8 @@ fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
 }
+
+#[test]
+fn inventor_corner_round_matches_golden() {
+    check("inventor_corner_round");
+}

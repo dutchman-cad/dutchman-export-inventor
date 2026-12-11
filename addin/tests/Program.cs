@@ -304,6 +304,25 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            string round = W(ModelBuilder.Fillet("round1", "Corner Round1", false,
+                new[] { new KeyValuePair<double, List<double[]>>(0.3,
+                    new List<double[]> { new double[] { 0, 0, 0.1 } }) }));
+            Check(round.Contains("\"radius_mm\":3") && round.Contains("\"point\":[0,0,1]"),
+                "corner round radius and input point convert cm to mm");
+            var aliases = new List<string>();
+            object selected = ModelBuilder.ReadAlias("CornerRound", delegate(string path) {
+                aliases.Add(path);
+                if (path == "Definition.Radius") throw new InvalidOperationException();
+                return path == "Radius" ? (object)2.0 : null;
+            }, "Definition.Radius", "CornerRoundDefinition.Radius", "Radius", "unused");
+            Near((double)selected, 2, "corner round radius alias");
+            Check(aliases.Count == 3, "alias chain stops at readable value");
+            try {
+                ModelBuilder.ReadAlias("ContourFlange", delegate(string path) { return null; }, "Profile", "Path", "Sketch");
+                Check(false, "missing contour aliases refused");
+            } catch (InvalidOperationException ex) {
+                Check(ex.Message.Contains("Profile=null, Path=null, Sketch=null"), "all contour names reported");
+            }
             var reads = new List<string>();
             string audit = ModelBuilder.FlangeAudit(true, delegate(string path) {
                 reads.Add(path);
