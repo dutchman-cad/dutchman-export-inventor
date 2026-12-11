@@ -243,9 +243,63 @@ namespace Dutchman.Export.Tests
             }
         }
 
+        public sealed class FilletList
+        {
+            private readonly object[] values;
+            public FilletList(params object[] items) { values = items; }
+            public int Count { get { return values.Length; } }
+            public object this[int i] { get { return values[i - 1]; } }
+        }
+        public sealed class VariableInput
+        {
+            public FilletList IntermediatePoints { get; set; }
+            public string RadiusLaw { get; set; }
+            public double StartRadius { get; set; }
+            public double EndRadius { get; set; }
+            public double[] StartPoint { get; set; }
+        }
+        public sealed class SetbackInput
+        {
+            public FilletList Distances { get; set; }
+            public double[] Point { get; set; }
+        }
+        private static void FilletVariantTests()
+        {
+            var edges = new List<double[]> { new[] { 2.0, 0, 1 } };
+            var v = new VariableInput { IntermediatePoints = new FilletList(), RadiusLaw = "Linear",
+                StartRadius = 0.1, EndRadius = 0.2, StartPoint = new[] { 0.0, 0, 1 } };
+            Func<object, double[]> point = delegate(object x) { return (double[])x; };
+            string json = W(FilletCompatibility.Variable("v", "Variable", false, v, edges, point));
+            Check(json.Contains("\"radius2_mm\":2") && json.Contains("\"start\":[0,0,10]") &&
+                json.Contains("\"fillet_type\":\"variable\""), "variable endpoints and orientation convert cm to mm");
+            v.RadiusLaw = "Spline";
+            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "spline refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Spline"), "law refusal named"); }
+            v.RadiusLaw = "Linear"; v.IntermediatePoints = new FilletList(0.5);
+            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "stations refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("stations"), "stations refusal named"); }
+            v.IntermediatePoints = new FilletList(); v.EndRadius = Double.NaN;
+            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "invalid endpoint refused"); }
+            catch (InvalidOperationException) { Check(true, "invalid endpoint refused"); }
+            try { FilletCompatibility.Read(new object(), "First", "Second", "Third"); Check(false, "missing properties refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("First") && ex.Message.Contains("Second") && ex.Message.Contains("Third"), "all attempted names reported"); }
+            var empty = new FilletList();
+            Check(FilletCompatibility.Count(empty) == 0, "empty edge metadata collection reads exactly");
+            var indexed = new FilletCompatibility.IndexedInputs(new FilletList(0.1, 0.2), 2, "MissingItem", "Item");
+            Near(FilletCompatibility.Length(FilletCompatibility.Item(indexed, 2)), 0.2, "indexed fallback preserves one-based ordering");
+            var entry = new SetbackInput { Point = new[] { 0.0, 0, 1 }, Distances = new FilletList(0.2, 0.2, 0.2) };
+            var sets = new[] { new KeyValuePair<double, List<double[]>>(0.1, edges) };
+            json = W(FilletCompatibility.Setbacks(ModelBuilder.Fillet("s", "S", false, sets), new FilletList(entry), point));
+            Check(json.Contains("\"vertex\":[0,0,10]") && json.Contains("\"distance\":2"), "uniform setback converts cm to mm");
+            entry.Distances = new FilletList(0.2, 0.3);
+            try { FilletCompatibility.Setbacks(ModelBuilder.Fillet("s", "S", false, sets), new FilletList(entry), point); Check(false, "unequal setbacks refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("unequal"), "unequal setback refusal named"); }
+        }
+
         public static int Main()
         {
             CoilNativeTests();
+            FilletVariantTests();
             SharedKindTests();
             AssemblyPlacementTests();
             var one = new List<Region> { new Region() };
@@ -354,7 +408,6 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
-<<<<<<< ours
             var attempts = new List<string>();
             object height = ModelBuilder.FlangeRead("height", delegate(string path) {
                 attempts.Add(path);
@@ -368,7 +421,7 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing edge selection refused");
             } catch (InvalidOperationException ex) {
                 Check(ex.Message.Contains("Edges, FlangeEdges"), "refusal lists every spelling tried");
-=======
+            }
             string round = W(ModelBuilder.Fillet("round1", "Corner Round1", false,
                 new[] { new KeyValuePair<double, List<double[]>>(0.3,
                     new List<double[]> { new double[] { 0, 0, 0.1 } }) }));
@@ -387,7 +440,6 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing contour aliases refused");
             } catch (InvalidOperationException ex) {
                 Check(ex.Message.Contains("Profile=null, Path=null, Sketch=null"), "all contour names reported");
->>>>>>> theirs
             }
             var reads = new List<string>();
             string audit = ModelBuilder.FlangeAudit(true, delegate(string path) {
