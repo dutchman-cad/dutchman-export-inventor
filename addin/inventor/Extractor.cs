@@ -1944,16 +1944,21 @@ namespace Dutchman.Export.Inv
             int count = CountOf(sections);
             List<JObj> outSections = new List<JObj>();
             List<Profile> profiles = new List<Profile>();
+            List<int> sectionEdges = new List<int>();
             for (int i = 1; i <= count; i++)
             {
                 object section = Indexed(sections, i);
                 Profile profile = section as Profile;
                 if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
                 profiles.Add(profile);
+                int edges = 0;
+                foreach (ProfilePath path in profile) edges += path.Count;
+                sectionEdges.Add(edges);
                 SketchBuilder sb;
                 IList<Region> regions = ReadSelectedProfile(profile, out sb);
                 outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
             }
+            LoftWallCompatibility.RequireMatchingSectionEdges(sectionEdges);
             List<JObj> rails = new List<JObj>();
             object sourceRails = Property(definition, "LoftRails");
             for (int i = 1; i <= CountOf(sourceRails); i++)

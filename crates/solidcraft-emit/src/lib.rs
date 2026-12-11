@@ -1627,7 +1627,13 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         return emit_assembly(assembly);
     }
     let mut commands: Vec<Value> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    // Extractor diagnostics describe losses not necessarily encoded in timeline items.
+    // Preserve them in the CLI report instead of reporting a silent conversion.
+    let mut warnings: Vec<String> = arr_of(model, "warnings")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     let mut sketches: HashMap<String, String> = HashMap::new();
     // Bodies a command named itself, so a later move or removal resolves to the same body in
     // SolidCraft. A split without result geometry invalidates its input identity.
@@ -1975,7 +1981,14 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     commands.push(cmd(&format!("solid.{command}"), Value::Object(p)));
                 }
 
-                "loft" | "rib" | "web" => emit_loft_wall(item, &sketches, &mut commands)?,
+                "loft" | "rib" | "web" => {
+                    emit_loft_wall(item, &sketches, &mut commands)?;
+                    if kind == "loft"
+                        && model.pointer("/source/app").and_then(Value::as_str) == Some("inventor")
+                    {
+                        warnings.push(format!("{name}: Inventor loft automatic section mapping is not verified across kernels; mass may differ"));
+                    }
+                }
                 "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
                 "hole" => emit_hole(item, &mut commands)?,

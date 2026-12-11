@@ -79,6 +79,17 @@ namespace Dutchman.Export
             return name + ": loft MergeTangentFaces=false keeps tangent faces split; the solid's shape is unchanged and the shared loft has no face-merge option";
         }
 
+        // Different edge counts require kernel-specific splitting and automatic correspondence.
+        // Profile selectors identify regions, not Inventor's generated circle seam/map points.
+        public static void RequireMatchingSectionEdges(IList<int> counts)
+        {
+            for (int i = 1; i < counts.Count; i++)
+                if (counts[i] != counts[0])
+                    throw new InvalidOperationException("LoftFeature: section " + (i + 1)
+                        + " edge count differs from section 1; automatic section mapping"
+                        + " (including polygon-to-circle seams) has no verified exact mapping; mass may differ");
+        }
+
         // Endpoints avoid assuming Inventor's curve parameter convention.
         public static JObj EndpointConnector(string curve, double distanceToStart, double distanceToEnd)
         {
