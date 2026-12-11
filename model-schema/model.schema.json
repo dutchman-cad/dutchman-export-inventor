@@ -47,6 +47,10 @@
       },
       "additionalProperties": true
     },
+    "require_complete_timeline": {
+      "type": "boolean",
+      "description": "When true, any active timeline translation failure refuses emission instead of producing a partial model. Suppressed items may still be skipped. Inventor exports set this flag."
+    },
     "units": {
       "const": "mm"
     },
