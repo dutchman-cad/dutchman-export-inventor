@@ -637,25 +637,9 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
         {
-            ContourFlangeFeature feature = (ContourFlangeFeature)f;
-            ContourFlangeDefinition def = (ContourFlangeDefinition)feature.Definition;
-            throw new UnsupportedException(ModelBuilder.ContourFlangeRefusal(delegate(string field)
-            {
-                switch (field)
-                {
-                    case "DefaultWidthExtentType": return def.DefaultWidthExtentType.ToString();
-                    case "Edges.Count": return def.Edges.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    case "ExtentDirection": return def.ExtentDirection.ToString();
-                    case "Path.Count": return def.Path.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    case "BendRadius": return "read";
-                    case "BendOptions.BendReliefShape":
-                        return EnumName(FeatureProperty(def, "BendOptions.BendReliefShape"), "BendReliefShapeEnum");
-                    case "ApplyAutoMitering": return def.ApplyAutoMitering.ToString();
-                    case "ExtendFaces": return def.ExtendFaces.ToString();
-                    case "MiterGap": return "read";
-                }
-                throw new InvalidOperationException(field);
-            }));
+            // Reading a contour flange's definition (its consumed edges and path) left
+            // Inventor 2016 unresponsive after the export, so the refusal is stated without it.
+            throw new UnsupportedException("contour flange: attachment edges, material side, width extent, and relief are not mapped exactly yet");
         }
 
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
