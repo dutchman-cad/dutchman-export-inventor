@@ -123,7 +123,7 @@ namespace Dutchman.Export.Inv
                     }, "OccurrencePatternElements", "PatternElements");
                     foreach (dynamic element in elements)
                     {
-                        if ((bool)element.Suppressed) continue;
+                        if (ElementSuppressed(element)) continue;
                         var occurrences = OccurrencePatternCompatibility.Collection(name, alias => {
                             if (alias == "Occurrences") return (object)element.Occurrences;
                             return (object)element.ComponentOccurrences;
@@ -232,6 +232,14 @@ namespace Dutchman.Export.Inv
                 item.Add("document", key);
             }
             return result;
+        }
+
+        // Inventor 2016's occurrence pattern elements have no Suppressed property; an element
+        // without one is not suppressed.
+        static bool ElementSuppressed(dynamic element)
+        {
+            try { return (bool)element.Suppressed; }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return false; }
         }
     }
 }

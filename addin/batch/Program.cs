@@ -48,9 +48,18 @@ namespace Dutchman.Export.Inv
                 if (doc == null)
                 {
                     operation = "Documents.Open(FullDocumentName, OpenVisible=false): " + part; Progress.Report(operation);
-                    doc = app.Documents.Open(part, false);
+                    // Silent: a missing reference must fail the open, not wait on a hidden
+                    // resolve-file dialog until the runner's time limit.
+                    bool silent = app.SilentOperation;
+                    app.SilentOperation = true;
+                    try { doc = app.Documents.Open(part, false); }
+                    finally { app.SilentOperation = silent; }
                     weOpened = true;
                 }
+                // The runner keeps every document this open loaded as its own.
+                operation = "Document.AllReferencedDocuments"; Progress.Report(operation);
+                foreach (Document referenced in doc.AllReferencedDocuments)
+                    Console.WriteLine("refdoc " + referenced.FullFileName);
                 operation = "Document.DocumentType"; Progress.Report(operation);
                 DocumentTypeEnum type = doc.DocumentType;
                 if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)

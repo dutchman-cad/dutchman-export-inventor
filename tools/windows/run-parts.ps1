@@ -82,6 +82,8 @@ try {
       if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } else { $p.WaitForExit(); $p.Refresh(); $code = $p.ExitCode }
       $tail = @(Get-Content "$out\$id.stderr" -Tail 20) -join "`n"
       Add-Content "$out\$id.log" $tail
+      # Parts an assembly loaded by reference are this run's own documents too.
+      Get-Content "$out\$id.log" | Where-Object { $_ -like 'refdoc *' } | ForEach-Object { Add-Content $list $_.Substring(7) }
       @{exit_code=$code;stderr_tail=$tail} | ConvertTo-Json | Set-Content "$out\$id.status.json"
       Check-Documents
       Progress "recipe=[$id] exit=$code"
