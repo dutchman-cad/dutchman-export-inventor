@@ -13,6 +13,10 @@ All notable changes to this project are listed here.
 
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
+### Assemblies
+
+- Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
+
 ### Formats
 
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
