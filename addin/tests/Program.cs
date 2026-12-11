@@ -951,6 +951,25 @@ namespace Dutchman.Export.Tests
                     Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
                         "angle refusal identifies missing orientation semantics");
             }
+            // Two rigid levels: rotate about Z, then about Y, with translations in mm.
+            double[] outer = { 0,-1,0,100, 1,0,0,20, 0,0,1,30 };
+            double[] inner = { 0,0,1,10, 0,1,0,5, -1,0,0,2 };
+            double[] world = AssemblyPlacement.Compose(outer, inner);
+            var a = CE("plane", "block", new double[] { 1,2,3 }, z);
+            var b = CE("plane", "block2", new double[] { 1,2,3 }, z);
+            AssemblyPlacement.ConstraintWorld(a, world, "outer/inner");
+            AssemblyPlacement.ConstraintWorld(b, world, "outer/inner");
+            Near(a.Point[0], 93, "nested mate world X");
+            Near(a.Point[1], 33, "nested mate world Y");
+            Near(a.Point[2], 31, "nested mate world Z");
+            Near(a.Dir[0], 0, "nested normal X");
+            Near(a.Dir[1], 1, "nested normal Y without translation");
+            Near(a.Dir[2], 0, "nested normal Z");
+            joints = new JArr(); refusals.Clear();
+            ConstraintMapper.Map(new[] { CR("outer/inner/Mate:1", "Mate", a, b) }, joints, refusals);
+            Check(joints.Count == 1 && refusals.Count == 0, "nested rigid mate maps");
+            Check(a.Occurrence == "outer/inner/block", "nested mate occurrence path");
+
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");

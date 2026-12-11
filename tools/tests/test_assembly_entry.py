@@ -21,6 +21,15 @@ class AssemblyEntryTests(unittest.TestCase):
         self.assertIn('doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject', source)
         self.assertNotIn('doc is AssemblyDocument', source)
 
+    def test_nested_constraint_context_and_flexible_refusal(self):
+        source = (ROOT / 'addin/inventor/AssemblyExtractor.cs').read_text()
+        self.assertIn('AssemblyPlacement.Compose(world, local)', source)
+        self.assertIn('AssemblyPlacement.ConstraintWorld(record.A, world, path)', source)
+        self.assertIn('AssemblyPlacement.ConstraintWorld(record.B, world, path)', source)
+        self.assertIn('childFlexible = flexible || occ.Flexible', source)
+        self.assertIn('if (flexible) { refusals.Add(path + "/" + constraint.Name', source)
+        self.assertNotIn('constraint inside a nested subassembly has no world placement context', source)
+
     def test_occurrences_dispatch_before_interface_cast(self):
         source = (ROOT / 'addin/inventor/AssemblyExtractor.cs').read_text()
         self.assertNotIn('as AssemblyComponentDefinition', source)
