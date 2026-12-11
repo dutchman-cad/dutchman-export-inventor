@@ -739,19 +739,28 @@ fn sheet_flange_reverse_matches_golden() {
 }
 
 #[test]
+fn inventor_rib_normal_symmetric_matches_golden() {
+    check("inventor_rib_normal_symmetric");
+}
+
+#[test]
 fn inventor_corner_round_matches_golden() {
     check("inventor_corner_round");
 }
+
+#[test]
+fn mirror_bodies_offset_matches_golden() {
+    check("mirror_bodies_offset");
 }
 
 #[test]
-fn mirror_bodies_offset_matches_golden() { check("mirror_bodies_offset"); }
+fn rectangular_pattern_suppressed_matches_golden() {
+    check("rectangular_pattern_suppressed");
+}
 
 #[test]
-fn rectangular_pattern_suppressed_matches_golden() { check("rectangular_pattern_suppressed"); }
-
-#[test]
-fn circular_pattern_suppressed_matches_golden() { check("circular_pattern_suppressed"); }
+fn circular_pattern_suppressed_matches_golden() {
+    check("circular_pattern_suppressed");
 }
 
 #[test]

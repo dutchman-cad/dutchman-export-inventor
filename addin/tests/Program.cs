@@ -174,6 +174,49 @@ namespace Dutchman.Export.Tests
             }
         }
 
+        private static void LoftWallTests()
+        {
+            Func<object, string, object> none = delegate(object o, string n) { throw new InvalidOperationException("unavailable"); };
+            try { LoftWallCompatibility.Read("RibFeature", new object(), none, "Thickness", "RibThickness"); Check(false, "missing rib thickness refused"); }
+            catch (InvalidOperationException ex)
+            {
+                Check(ex.Message.Contains("Thickness | Definition.Thickness | RibThickness | Definition.RibThickness"), "rib refusal names every spelling tried");
+            }
+            Func<object, string, object> second = delegate(object o, string n) {
+                if (n == "RibThickness") return 0.2; throw new InvalidOperationException("x"); };
+            Check((double)LoftWallCompatibility.Read("RibFeature", new object(), second, "Thickness", "RibThickness") == 0.2, "fallback spelling read");
+            Check(LoftWallCompatibility.Optional(new object(), none, "CenterLine") == null, "optional miss is null");
+            JArr profiles = new JArr(new JObj().Add("point", new JArr(1, 1)));
+            IList<JObj> two = new List<JObj> { LoftWallCompatibility.Section("a", profiles), LoftWallCompatibility.Section("b", profiles) };
+            string loft = W(LoftWallCompatibility.Loft("l", "Loft1", false, two,
+                new List<JObj> { LoftWallCompatibility.Rail("a", new[] { "c1" }) }, null, false, "new"));
+            Check(loft.Contains("\"kind\":\"loft\"") && loft.Contains("\"rails\"") && loft.Contains("\"operation\":\"new\""), "loft with rail serialized");
+            try { LoftWallCompatibility.Loft("l", "L", false, two, new List<JObj>(), null, true, "new"); Check(false, "closed loft refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Closed"), "closed loft refused by name"); }
+            try { LoftWallCompatibility.Loft("l", "L", false, new List<JObj> { two[0] }, new List<JObj>(), null, false, "new"); Check(false, "one section refused"); }
+            catch (InvalidOperationException) { Check(true, "one section refused"); }
+            try { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kTangentCondition"); Check(false, "tangent condition refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTangentCondition"), "tangent condition refused by name"); }
+            LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kFreeCondition");
+            string rib = W(LoftWallCompatibility.Wall("r", "Rib1", false, false, "s", new[] { "p1" }, 0.2, 1.2, true, false, true, false));
+            Check(rib.Contains("\"kind\":\"rib\"") && rib.Contains("\"direction\":\"normal\"") && rib.Contains("\"thickness_mm\":2")
+                && rib.Contains("\"depth_mm\":12") && rib.Contains("\"symmetric\":true"), "rib serialized in mm");
+            Check(W(LoftWallCompatibility.Wall("r", "Web1", false, true, "s", new[] { "p1" }, 0.2, null, false, false, false, true))
+                .Contains("\"kind\":\"web\""), "web kind");
+            try { LoftWallCompatibility.Wall("r", "R", false, false, "s", new[] { "p1" }, 0, null, false, false, false, false); Check(false, "zero thickness refused"); }
+            catch (InvalidOperationException) { Check(true, "zero thickness refused"); }
+            Check(LoftWallCompatibility.EmbossMode("kEmbossFromFace") == "emboss", "emboss mode");
+            Check(LoftWallCompatibility.EmbossMode("kEngraveFromFace") == "engrave", "engrave mode");
+            try { LoftWallCompatibility.EmbossMode("kEmbossAndEngraveFromFace"); Check(false, "combined emboss refused"); }
+            catch (InvalidOperationException) { Check(true, "combined emboss refused"); }
+            try { LoftWallCompatibility.EmbossMode("7"); Check(false, "unknown emboss type refused"); }
+            catch (InvalidOperationException) { Check(true, "unknown emboss type refused"); }
+            string emboss = W(LoftWallCompatibility.Emboss("e", "Emboss1", false, "s",
+                new List<IList<string>> { new List<string> { "l1", "l2" } }, new[] { 2.0, 1.5, 1.0 }, 0.1, "engrave"));
+            Check(emboss.Contains("\"kind\":\"emboss\"") && emboss.Contains("\"mode\":\"engrave\"") && emboss.Contains("\"depth\":1")
+                && emboss.Contains("\"face\":[20,15,10]"), "emboss serialized in mm");
+        }
+
         private static void SharedKindTests()
         {
             foreach (string kind in new[] { "ThreadFeature", "FaceDraftFeature", "RibFeature", "EmbossFeature" })
@@ -322,6 +365,7 @@ namespace Dutchman.Export.Tests
             PathFeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            LoftWallTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
                 int attempts = 0;

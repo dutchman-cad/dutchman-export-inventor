@@ -122,8 +122,20 @@ namespace Dutchman.Export.Inv
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
                 return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
             if (typeName == "CombineFeature") return ReadCombine(f, name, suppressed);
-            if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature" ||
-                typeName == "RibFeature" || typeName == "EmbossFeature")
+            if (typeName == "RibFeature" || typeName == "EmbossFeature" || typeName == "LoftFeature")
+            {
+                try
+                {
+                    return typeName == "RibFeature" ? ReadRib(f, name, suppressed)
+                        : typeName == "EmbossFeature" ? ReadEmboss(f, name, suppressed) : ReadLoft(f, name, suppressed);
+                }
+                catch (Exception ex)
+                {
+                    throw new UnsupportedException(ex.Message + "; " + ModelBuilder.FeatureReadRefusal(typeName,
+                        delegate(string path) { return FeatureProperty(f, path); }));
+                }
+            }
+            if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
@@ -138,9 +150,6 @@ namespace Dutchman.Export.Inv
                     delegate(string path) { return FeatureProperty(f, path); })); }
             }
             if (typeName == "MirrorFeature") return ReadMirror(f, name, suppressed);
-            if (typeName == "LoftFeature")
-                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
-                    delegate(string path) { return FeatureProperty(f, path); }));
             switch (f.Type)
             {
                 case ObjectTypeEnum.kExtrudeFeatureObject: return ReadExtrude((ExtrudeFeature)f, name, suppressed);
@@ -1161,6 +1170,192 @@ namespace Dutchman.Export.Inv
             if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
             JObj item = ModelBuilder.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
                 pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        // ---- loft, rib/web, emboss (shared loft / rib / web / emboss kinds) ----
+
+        private static object Need(string feature, object source, params string[] names)
+        {
+            return LoftWallCompatibility.Read(feature, source, Property, names);
+        }
+
+        private static object Maybe(object source, params string[] names)
+        {
+            return LoftWallCompatibility.Optional(source, Property, names);
+        }
+
+        /// <summary>An enum label from a late-bound value: the interop name when it maps, else the number.</summary>
+        private static string Label(object value, string enumType)
+        {
+            if (value == null) return "";
+            try { return EnumName(value, enumType); }
+            catch (Exception) { return value.ToString(); }
+        }
+
+        private static int CountOf(object collection) { return Convert.ToInt32(Property(collection, "Count")); }
+
+        private static bool IsTrue(object value)
+        {
+            return value != null && Convert.ToBoolean(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private void RequireFreeCondition(string what, object holder)
+        {
+            object condition = Maybe(holder, "Condition", "EndCondition", "SectionCondition");
+            if (condition == null) return;
+            object kind = condition.GetType().IsEnum ? condition : (Maybe(condition, "ConditionType", "Type") ?? condition);
+            LoftWallCompatibility.RequireFreeCondition("LoftFeature", what, Label(kind, "LoftConditionEnum"));
+        }
+
+        /// <summary>Sketch curves of a rail or center line (a Path, or a single sketch entity) on one planar sketch.</summary>
+        private JObj ReadLoftPath(object item, string what)
+        {
+            List<SketchEntity> entities = new List<SketchEntity>();
+            SketchEntity single = item as SketchEntity;
+            if (single != null) entities.Add(single);
+            else
+            {
+                int n = CountOf(item);
+                for (int i = 1; i <= n; i++)
+                {
+                    SketchEntity e = Property(Indexed(item, i), "SketchEntity") as SketchEntity;
+                    if (e == null) throw new UnsupportedException("LoftFeature: " + what + " has a non-sketch curve (model edge or 3D spline)");
+                    entities.Add(e);
+                }
+            }
+            SketchBuilder builder = null;
+            List<string> curves = new List<string>();
+            foreach (SketchEntity e in entities)
+            {
+                PlanarSketch plane = e.Parent as PlanarSketch;
+                if (plane == null) throw new UnsupportedException("LoftFeature: " + what + " is on a non-planar sketch");
+                SketchBuilder current = SketchFor(plane);
+                if (builder != null && current != builder) throw new UnsupportedException("LoftFeature: " + what + " spans multiple sketches");
+                builder = current;
+                string key = KeyOf(e);
+                string id = key == null ? null : current.Find(key);
+                if (id == null) throw new UnsupportedException("LoftFeature: " + what + " curve is not an exact line, arc, or circle");
+                curves.Add(id);
+            }
+            if (builder == null) throw new UnsupportedException("LoftFeature: " + what + " is empty");
+            return LoftWallCompatibility.Rail(builder.Id, curves);
+        }
+
+        private IList<Region> ReadSelectedProfile(Profile profile, out SketchBuilder sb)
+        {
+            PlanarSketch sk;
+            IList<Region> regions;
+            _profileOnly = true;
+            try { regions = ReadProfile(profile, out sb, out sk); }
+            finally { _profileOnly = false; }
+            foreach (Region region in regions)
+                if (region.Point == null) region.Point = ModelBuilder.InteriorPoint(region);
+            return regions;
+        }
+
+        private JObj ReadLoft(PartFeature f, string name, bool suppressed)
+        {
+            string type = Label(Maybe(f, "Type", "LoftType"), "LoftTypeEnum");
+            if (type.IndexOf("Area", StringComparison.OrdinalIgnoreCase) >= 0)
+                throw new UnsupportedException("LoftFeature: area loft (Type " + type + ") has no exact mapping");
+            object solid = Maybe(f, "IsSolid", "Solid");
+            if (solid != null && !IsTrue(solid)) throw new UnsupportedException("LoftFeature: a surface loft is not translated");
+            bool closed = IsTrue(Need("LoftFeature", f, "Closed", "IsClosed", "ClosedLoop"));
+            object sections = Need("LoftFeature", f, "Sections");
+            int count = CountOf(sections);
+            List<JObj> outSections = new List<JObj>();
+            for (int i = 1; i <= count; i++)
+            {
+                object section = Indexed(sections, i);
+                Profile profile = Maybe(section, "Profile") as Profile;
+                if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face or edge section, not a sketch profile");
+                RequireFreeCondition("section " + i, section);
+                SketchBuilder sb;
+                IList<Region> regions = ReadSelectedProfile(profile, out sb);
+                outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
+            }
+            List<JObj> rails = new List<JObj>();
+            object railSource = Maybe(f, "LoftRails", "Rails");
+            if (railSource != null)
+            {
+                int n = CountOf(railSource);
+                for (int i = 1; i <= n; i++) rails.Add(ReadLoftPath(Indexed(railSource, i), "rail " + i));
+            }
+            JObj center = null;
+            object centerSource = Maybe(f, "CenterLine", "Centerline", "CenterLinePath", "CenterlinePath");
+            if (centerSource != null) center = ReadLoftPath(centerSource, "center line");
+            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections, rails, center, closed,
+                Operation((PartFeatureOperationEnum)Convert.ToInt32(Need("LoftFeature", f, "Operation"))));
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadRib(PartFeature f, string name, bool suppressed)
+        {
+            Profile profile = Need("RibFeature", f, "Profile") as Profile;
+            if (profile == null) throw new UnsupportedException("RibFeature: Profile is not a sketch profile");
+            if (profile.Count != 1) throw new UnsupportedException("RibFeature: Profile has " + profile.Count + " paths; one open path is supported");
+            PlanarSketch planar = profile.Parent as PlanarSketch;
+            if (planar == null) throw new UnsupportedException("RibFeature: Profile is not on a planar sketch");
+            _profileOnly = true;
+            SketchBuilder sb;
+            try { sb = SketchFor(planar); }
+            finally { _profileOnly = false; }
+            ProfilePath path = profile[1];
+            List<string> curves = new List<string>();
+            for (int i = 1; i <= path.Count; i++)
+            {
+                SketchEntity e = path[i].SketchEntity;
+                string key = e == null ? null : KeyOf(e);
+                string id = key == null ? null : sb.Find(key);
+                if (id == null) throw new UnsupportedException("RibFeature: a profile curve is not an exact line, arc, or circle");
+                curves.Add(id);
+            }
+            bool web = IsTrue(Need("RibFeature", f, "IsWeb", "Web", "IsWebFeature"));
+            double thickness = ParameterValue(Need("RibFeature", f, "Thickness", "RibThickness"));
+            string side = Label(Need("RibFeature", f, "ThicknessDirection"), "PartFeatureExtentDirectionEnum");
+            bool symmetric = side == "kSymmetricExtentDirection", flip = side == "kNegativeExtentDirection";
+            if (!symmetric && !flip && side != "kPositiveExtentDirection")
+                throw new UnsupportedException("RibFeature: ThicknessDirection " + side + " has no exact mapping");
+            string extentType = Label(Need("RibFeature", f, "ExtentType"), "PartFeatureExtentEnum");
+            double? depth = null;
+            if (extentType == "kDistanceExtent")
+                depth = ParameterValue(Need("RibFeature", Need("RibFeature", f, "Extent"), "Distance"));
+            else if (extentType != "kToNextExtent")
+                throw new UnsupportedException("RibFeature: ExtentType " + extentType + " has no exact mapping");
+            bool parallel = IsTrue(Need("RibFeature", f, "ParallelToSketchPlane", "IsParallelToSketchPlane", "ParallelToSketch"));
+            bool extend = IsTrue(Need("RibFeature", f, "ExtendProfile", "ExtendProfileToBody", "Extend"));
+            JObj item = LoftWallCompatibility.Wall(_ctx.NextId(), name, suppressed, web, sb.Id, curves, thickness, depth,
+                !parallel, extend, symmetric, flip);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private JObj ReadEmboss(PartFeature f, string name, bool suppressed)
+        {
+            Profile profile = Need("EmbossFeature", f, "Profile") as Profile;
+            string type = Label(Need("EmbossFeature", f, "EmbossType", "Type"), "EmbossTypeEnum");
+            string mode = LoftWallCompatibility.EmbossMode(type);
+            object wrap = Maybe(f, "WrapFace", "Wrap", "IsWrapped");
+            if (wrap != null && !(wrap is bool && !(bool)wrap))
+                throw new UnsupportedException("EmbossFeature: wrapped emboss (WrapFace/Wrap/IsWrapped present) has no exact mapping");
+            double depth = ParameterValue(Need("EmbossFeature", f, "Depth", "EmbossDepth"));
+            object face = Need("EmbossFeature", f, "Face", "FromFace", "EmbossFace");
+            string surface = Label(Property(face, "SurfaceType"), "SurfaceTypeEnum");
+            if (surface != "kPlaneSurface") throw new UnsupportedException("EmbossFeature: face SurfaceType " + surface + " is not planar");
+            object point = Need("EmbossFeature", face, "PointOnFace");
+            double[] faceCm = { Convert.ToDouble(Property(point, "X")), Convert.ToDouble(Property(point, "Y")), Convert.ToDouble(Property(point, "Z")) };
+            SketchBuilder sb;
+            IList<Region> regions = ReadSelectedProfile(profile, out sb);
+            List<IList<string>> profiles = new List<IList<string>>();
+            foreach (Region region in regions)
+            {
+                if (region.Loops.Count != 1) throw new UnsupportedException("EmbossFeature: a profile region with islands has no exact mapping");
+                profiles.Add(region.Loops[0].Curves);
+            }
+            JObj item = LoftWallCompatibility.Emboss(_ctx.NextId(), name, suppressed, sb.Id, profiles, faceCm, depth, mode);
             if (!suppressed) _hasBody = true;
             return item;
         }
