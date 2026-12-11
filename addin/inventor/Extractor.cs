@@ -663,8 +663,12 @@ namespace Dutchman.Export.Inv
             JObj parameters;
             try
             {
-                parameters = ModelBuilder.FlangeDimensions(height,
-                    Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture), radius);
+                double angleRad = Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture);
+                string datum = extent.HeightDatumType.ToString();
+                if (!contour)
+                    height = ModelBuilder.FlangeHeight(datum, height, angleRad,
+                        ParameterValue(Property((SheetMetalComponentDefinition)f.Parent, "Thickness")));
+                parameters = ModelBuilder.FlangeDimensions(height, angleRad, radius);
                 if (!contour)
                 {
                     object position = null;
@@ -672,8 +676,7 @@ namespace Dutchman.Export.Inv
                     catch (UnsupportedException) { }
                     parameters.Add("position", position == null ? ModelBuilder.FlangeDefaultBendPosition()
                         : ModelBuilder.FlangeOption("bend position", EnumName(position, "BendPositionEnum")));
-                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum",
-                        extent.HeightDatumType.ToString()));
+                    parameters.Add("height_from", ModelBuilder.FlangeHeightFrom(datum));
                 }
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }

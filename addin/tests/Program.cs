@@ -1042,7 +1042,12 @@ namespace Dutchman.Export.Tests
             }
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
             Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "outer", "2016 inner datum is SolidCraft outer");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "inner", "2016 outer datum is SolidCraft inner");
+            Check(ModelBuilder.FlangeHeightFrom("kHeightDatumOuter") == "outer", "2016 outer datum is SolidCraft outer, lowered");
+            Near(ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, Math.PI / 2, 0.2), 1.8, "2016 outer datum at 90 degrees: one thickness lower");
+            Near(ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, Math.PI / 3, 0.2), 2.0 - 0.2 * Math.Tan(Math.PI / 6), "2016 outer datum at 60 degrees: thickness times tan(30)");
+            Near(ModelBuilder.FlangeHeight("kHeightDatumInner", 2.0, Math.PI / 2, 0.2), 2.0, "2016 inner datum keeps its height");
+            try { ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, 2.0 * Math.PI / 3, 0.2); Check(false, "outer datum past 90 refused"); }
+            catch (InvalidOperationException) { }
             foreach (string datum in new[] { "kHeightDatumTangent", "kTangent" })
             {
                 try { ModelBuilder.FlangeOption("height datum", datum); Check(false, datum + " refused"); }

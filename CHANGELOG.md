@@ -14,7 +14,7 @@ All notable changes to this project are listed here.
 
 ### Formats
 
-- Map Inventor 2016 flange height datums to SolidCraft's by measurement: kHeightDatumOuter becomes `inner` and kHeightDatumInner becomes `outer`, which removes a one-thickness error in the flange height at 90 and 60 degrees; refuse the unmeasured tangent datum by name. Add 60-degree outer and inner goldens. See docs/inventor-flange-height.md.
+- Map Inventor 2016 flange height datums to SolidCraft's by measurement: kHeightDatumInner is SolidCraft's `outer`, and kHeightDatumOuter is `outer` lowered by the sheet thickness times tan(angle/2), which removes a one-thickness error in the flange height; refuse outer datums past 90 degrees and the unmeasured tangent datum by name. See docs/inventor-flange-height.md.
 
 - Read Inventor flange widths through the 2016 per-edge API and recover all-face split inputs before the split; refuse partial widths and unavailable selected-face inputs by name. See docs/inventor-width-and-split.md.
 
