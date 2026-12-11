@@ -51,8 +51,6 @@ namespace Dutchman.Export
             foreach (JObj item in occurrences)
             {
                 if (Object.Equals(item.Get("suppressed"), true)) continue;
-                if (Object.Equals(item.Get("visible"), false))
-                    throw new InvalidOperationException((string)item.Get("name") + ": hidden occurrence cannot be omitted while preserving assembly mass; show it in Inventor and export again");
                 var children = item.Get("children") as JArr;
                 if (children != null) { total += Total(documents, children); continue; }
                 var document = documents.Get((string)item.Get("document")) as JObj;

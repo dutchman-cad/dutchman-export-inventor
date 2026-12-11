@@ -13,6 +13,7 @@ namespace Dutchman.Export.Inv
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
         private readonly JArr joints = new JArr();
+        private bool volumeUnverifiable; // an occurrence could not be read, so the exported total cannot be compared
         public AssemblyExtractor(Inventor.Application application, string folder = null) { app = application; snapshotFolder = folder; }
         public JObj Extract(AssemblyDocument doc)
         {
@@ -24,7 +25,11 @@ namespace Dutchman.Export.Inv
                 operation = "AssemblyComponentDefinition.MassProperties"; Progress.Report(operation);
                 var mass = definition.MassProperties;
                 operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
-                AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume));
+                if (!volumeUnverifiable)
+                {
+                    try { AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume)); }
+                    catch (InvalidOperationException ex) { refusals.Add("assembly volume: " + ex.Message); }
+                }
                 var body = ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null);
                 try
                 {
@@ -212,7 +217,9 @@ namespace Dutchman.Export.Inv
                     item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
-                catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
+                catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); volumeUnverifiable = true; continue; }
+                if (!occ.Visible)
+                    refusals.Add(occ.Name + ": hidden occurrence cannot be exported while preserving assembly mass (the target has no component visibility); show it in Inventor and export again");
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
                 if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
@@ -245,9 +252,21 @@ namespace Dutchman.Export.Inv
                 if (type != DocumentTypeEnum.kPartDocumentObject)
                     throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
                 operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)"; Progress.Report(operation);
-                var part = ReadPartDocument(occ);
-                operation = "PartDocument.FullDocumentName"; Progress.Report(operation);
-                string identity = part.FullDocumentName;
+                PartDocument part;
+                string identity;
+                try
+                {
+                    part = ReadPartDocument(occ);
+                    operation = "PartDocument.FullDocumentName"; Progress.Report(operation);
+                    identity = part.FullDocumentName;
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is InvalidOperationException || ex is System.Runtime.InteropServices.COMException || ex is InvalidCastException)) throw;
+                    refusals.Add(occ.Name + ": referenced part document cannot be read (unresolved or unavailable file): " + ex.Message);
+                    volumeUnverifiable = true;
+                    continue;
+                }
                 string key;
                 if (!keys.TryGetValue(identity, out key))
                 {
