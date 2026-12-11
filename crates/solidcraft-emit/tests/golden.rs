@@ -1178,3 +1178,8 @@ fn sheet_partial_bends_are_refused_by_name() {
         );
     }
 }
+
+#[test]
+fn sheet_flange_multiple_matches_golden() {
+    check("sheet_flange_multiple");
+}
