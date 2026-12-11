@@ -940,6 +940,7 @@ namespace Dutchman.Export.Inv
                 new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
             object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
             var parents = new JArr();
+            var parentTypes = new List<string>();
             bool? bodies = null;
             for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
             {
@@ -951,10 +952,19 @@ namespace Dutchman.Export.Inv
                     throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
                 parents.Add(Convert.ToString(Property(parent, "Name")));
+                if (!body) parentTypes.Add(parent is ExtrudeFeature ? "ExtrudeFeature" :
+                    parent is RevolveFeature ? "RevolveFeature" : ((PartFeature)parent).Type.ToString());
             }
             if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
             if (!bodies.GetValueOrDefault())
-                throw new UnsupportedException("Mirror_features: joined feature/cut replay is unverified; mirroring the resulting body would also copy unselected geometry");
+            {
+                try
+                {
+                    ModelBuilder.MirrorFeatureSources(
+                        EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum"), parentTypes);
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            }
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
                 .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
                 .Add("plane", mapped);
