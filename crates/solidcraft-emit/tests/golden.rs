@@ -712,4 +712,6 @@ fn loft_guides_resolve_timeline_sketch_ids() {
 fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
+    check("inventor_fillet_variable");
+    check("inventor_fillet_setback");
 }

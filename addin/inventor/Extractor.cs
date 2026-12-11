@@ -1098,7 +1098,7 @@ namespace Dutchman.Export.Inv
                     });
                     restored = true;
                 }, delegate {
-                    return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, ReadFilletSets(f));
+                    return ReadFilletVariant(f, name, suppressed);
                 }); }
                 catch (Exception ex)
                 {
@@ -1121,8 +1121,9 @@ namespace Dutchman.Export.Inv
                     points.Add(EdgeRead("Fillet", "FilletFeature.Edges.PointOnEdge (input fallback)", delegate { return PointOn((Edge)edges[i]); }));
                 double radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; });
                 foreach (string failure in failures) _ctx.Warn(name + ": " + failure);
-                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
-                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+                return FilletCompatibility.Setbacks(ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) }),
+                    FilletCompatibility.SetbackVertices(fd), FilletPoint);
             }
             catch (Exception ex)
             {
@@ -1131,25 +1132,47 @@ namespace Dutchman.Export.Inv
             }
         }
 
-        private List<KeyValuePair<double, List<double[]>>> ReadFilletSets(FilletFeature f)
+        private static double[] FilletPoint(object value)
+        {
+            var vertex = value as Vertex;
+            Point p = vertex != null ? vertex.Point : value as Point;
+            if (p == null) throw new UnsupportedException("Fillet: input vertex/point is not readable");
+            return new[] { p.X, p.Y, p.Z };
+        }
+
+        private JObj ReadFilletVariant(FilletFeature f, string name, bool suppressed)
         {
             FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition", delegate { return f.FilletDefinition; });
-            if (EdgeRead("Fillet", "FilletDefinition.FilletType", delegate { return fd.FilletType; }) != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
-            List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
-            for (int i = 1; i <= EdgeRead("Fillet", "FilletDefinition.EdgeSetCount", delegate { return fd.EdgeSetCount; }); i++)
+            if (fd.FilletType != FilletTypeEnum.kEdgeFillet)
+                throw new UnsupportedException("FilletDefinition.FilletType=" + fd.FilletType +
+                    ": face/full-round fillet has no verified exact input edge-list mapping");
+            var sets = new List<KeyValuePair<double, List<double[]>>>();
+            JObj variable = null;
+            int n = fd.EdgeSetCount;
+            for (int i = 1; i <= n; i++)
             {
-                FilletConstantRadiusEdgeSet es = EdgeRead("Fillet", "FilletDefinition.EdgeSetItem[" + i + "]", delegate { return fd.EdgeSetItem[i]; }) as FilletConstantRadiusEdgeSet;
-                if (es == null) throw new UnsupportedException("Variable-radius fillet: Inventor radius interpolation and edge orientation are not mapped exactly to SolidCraft variable/spline laws");
-                List<double[]> pts = new List<double[]>();
-                EdgeCollection edges = EdgeRead("Fillet", "EdgeSet.Edges", delegate { return es.Edges; });
-                int count = EdgeRead("Fillet", "EdgeSet.Edges.Count", delegate { return edges.Count; });
-                for (int k = 1; k <= count; k++)
+                object set = fd.EdgeSetItem[i];
+                object edges = FilletCompatibility.Read(set, "Edges", "InputEdges", "EdgeCollection");
+                var points = new List<double[]>();
+                for (int k = 1; k <= FilletCompatibility.Count(edges); k++)
                 {
-                    pts.Add(EdgeRead("Fillet", "EdgeSet.Edges[" + k + "].PointOnEdge", delegate { return PointOn((Edge)edges[k]); }));
+                    var edge = FilletCompatibility.Item(edges, k) as Edge;
+                    if (edge == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
+                    points.Add(PointOn(edge));
                 }
-                sets.Add(new KeyValuePair<double, List<double[]>>(EdgeRead("Fillet", "EdgeSet.Radius.Value", delegate { return (double)es.Radius.Value; }), pts));
+                var constant = set as FilletConstantRadiusEdgeSet;
+                if (constant != null)
+                    sets.Add(new KeyValuePair<double, List<double[]>>((double)constant.Radius.Value, points));
+                else
+                {
+                    if (n != 1) throw new UnsupportedException("Variable-radius fillet: mixed/multiple edge sets");
+                    variable = FilletCompatibility.Variable(_ctx.NextId(), name, suppressed, set, points, FilletPoint);
+                }
             }
-            return sets;
+            JObj result = variable ?? ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+            // Missing metadata must not silently turn a setback into a plain fillet.
+            object setbacks = FilletCompatibility.SetbackVertices(fd);
+            return FilletCompatibility.Setbacks(result, setbacks, FilletPoint);
         }
 
         /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>
