@@ -1773,6 +1773,10 @@
         "kind": {
           "const": "thicken"
         },
+        "remove_source_faces": {
+          "type": "boolean",
+          "description": "Remove temporary source_faces copies after thickening."
+        },
         "surface_bodies": {
           "type": "array",
           "minItems": 1,
