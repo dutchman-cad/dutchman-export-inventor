@@ -915,7 +915,13 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
             Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
 
-            Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
+            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionOutsideBaseFace") == "material_outside", "outside base face bend position");
+            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionInsideBaseFace") == "inside", "inside base face bend position");
+            foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionTangentToSideFace" })
+            {
+                try { ModelBuilder.FlangeOption("bend position", other); Check(false, other + " refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(other), other + " refusal names the value"); }
+            }
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
             Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "inner height datum (2016 enum)");
             Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "outer height datum (2016 enum)");

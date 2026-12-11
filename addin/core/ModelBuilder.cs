@@ -143,9 +143,12 @@ namespace Dutchman.Export
         {
             switch (option + ":" + value)
             {
-                case "bend position:kBendFromAdjacentFace": return "outside";
-                case "bend position:kBendInsideFace": return "inside";
-                case "bend position:kBendOutsideFace": return "material_outside";
+                // Inventor BendPositionEnum. Outside of the base face puts the flange's inner
+                // face at the edge (SolidCraft setback R·tan(θ/2): material_outside); inside
+                // puts its outer face there (setback (R+T)·tan(θ/2): inside). Every other
+                // value is refused by its own name.
+                case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
+                case "bend position:kBendPositionInsideBaseFace": return "inside";
                 case "height datum:kHeightDatumOuter": return "outer";
                 case "height datum:kHeightDatumInner": return "inner";
                 case "height datum:kHeightDatumTangent": return "tangent";
