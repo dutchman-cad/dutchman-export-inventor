@@ -1171,19 +1171,19 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSweep(PartFeature f, string name, bool suppressed)
         {
-            object d = Property(f, "Definition");
-            string type = EnumName(Property(d, "SweepType"), "SweepTypeEnum");
-            if (type != "kPathSweepType") throw new UnsupportedException("sweep guide rails or surface are not translated exactly");
-            string orientation = EnumName(Property(d, "Orientation"), "SweepProfileOrientationEnum");
+            string type = EnumName(PathCompatibility.Read(f, "SweepFeature", "SweepType"), "SweepTypeEnum");
+            // Refuse guide modes before trying path-only settings.
+            if (type != "kPathSweepType") PathCompatibility.SweepOptions(type, 0, 0);
+            string orientation = EnumName(PathCompatibility.Read(f, "SweepFeature", "Orientation", "ProfileOrientation"), "SweepProfileOrientationEnum");
             string mapped = orientation == "kNormalToPath" ? "perpendicular" :
                 orientation == "kParallelToOriginalProfile" ? "parallel" : null;
-            if (mapped == null) throw new UnsupportedException("sweep orientation " + orientation);
-            if (Math.Abs(ParameterValue(Property(d, "TwistAngle"))) > 1e-12 ||
-                Math.Abs(ParameterValue(Property(d, "TaperAngle"))) > 1e-12)
-                throw new UnsupportedException("sweep twist or taper is not translated exactly");
+            if (mapped == null) throw new UnsupportedException("SweepFeature: Orientation/ProfileOrientation " + orientation);
+            PathCompatibility.SweepOptions(type,
+                ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TwistAngle")),
+                ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TaperAngle")));
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile((Profile)Property(d, "Profile"), out sb, out sk);
-            Path path = (Path)Property(d, "Path");
+            IList<Region> regions = ReadProfile((Profile)PathCompatibility.Read(f, "SweepFeature", "Profile"), out sb, out sk);
+            Path path = (Path)PathCompatibility.Read(f, "SweepFeature", "Path");
             List<string> curves = new List<string>();
             SketchBuilder pathBuilder = null;
             for (int i = 1; i <= path.Count; i++)
@@ -1202,7 +1202,7 @@ namespace Dutchman.Export.Inv
             }
             if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
             JObj item = ModelBuilder.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
-                pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)Property(d, "Operation")));
+                pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)PathCompatibility.Read(f, "SweepFeature", "Operation")));
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -1224,17 +1224,31 @@ namespace Dutchman.Export.Inv
             Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
             string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
             if (axisId == null) throw new UnsupportedException("the revolve axis is not a line of the profile's sketch");
-            double angle;
+            double angle, second = 0;
+            bool symmetric = false;
             if (f.ExtentType == PartFeatureExtentEnum.kFullSweepExtent) angle = 2 * Math.PI;
             else if (f.ExtentType == PartFeatureExtentEnum.kAngleExtent)
             {
-                AngleExtent ae = (AngleExtent)f.Extent;
-                if (ae.Direction != PartFeatureExtentDirectionEnum.kPositiveExtentDirection) throw new UnsupportedException("a revolve that is not in the positive direction");
-                angle = (double)ae.Angle.Value;
+                object extent = PathCompatibility.Read(f, "RevolveFeature", "Extent");
+                string direction = EnumName(PathCompatibility.Read(extent, "RevolveFeature Extent", "Direction"), "PartFeatureExtentDirectionEnum");
+                symmetric = direction == "kSymmetricExtentDirection";
+                if (!symmetric && direction != "kPositiveExtentDirection")
+                    throw new UnsupportedException("RevolveFeature: Extent.Direction " + direction);
+                angle = ParameterValue(PathCompatibility.Read(extent, "RevolveFeature Extent", "Angle"));
+                if (Convert.ToBoolean(PathCompatibility.Read(f, "RevolveFeature", "IsTwoDirectional")))
+                {
+                    object extentTwo = PathCompatibility.Read(f, "RevolveFeature", "ExtentTwo", "Extent2");
+                    string directionTwo = EnumName(PathCompatibility.Read(extentTwo, "RevolveFeature ExtentTwo", "Direction"), "PartFeatureExtentDirectionEnum");
+                    if (directionTwo != "kNegativeExtentDirection")
+                        throw new UnsupportedException("RevolveFeature: ExtentTwo.Direction " + directionTwo);
+                    second = ParameterValue(PathCompatibility.Read(extentTwo, "RevolveFeature ExtentTwo", "Angle"));
+                }
             }
-            else throw new UnsupportedException("the revolve extent type " + f.ExtentType + " is not supported");
+            else throw new UnsupportedException("RevolveFeature: ExtentType " + f.ExtentType + ": to/from face extents lack an exact angular boundary mapping");
             if (InventorNormalFlipped(sk)) throw new UnsupportedException("a revolve on a sketch whose normal is flipped");
-            JObj item = ModelBuilder.Revolve(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId, angle, op);
+            JObj item = PathCompatibility.RevolveAngles(
+                ModelBuilder.Revolve(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId, angle, op),
+                angle, second, symmetric);
             if (!suppressed) _hasBody = true;
             return item;
         }
