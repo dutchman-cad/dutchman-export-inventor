@@ -59,6 +59,30 @@ namespace Dutchman.Export
             throw new InvalidOperationException(feature + ": no readable member; tried " + String.Join(", ", failures.ToArray()));
         }
 
+        // A contour flange is refused by name: its width extent kind, edge count, direction and
+        // relief are read from the typed definition and reported, because the profile's
+        // material side and attachment placement are not recoverable exactly and
+        // sheet.path_flange has no width extent, relief or miter equivalent.
+        public static string ContourFlangeRefusal(Func<string, string> read)
+        {
+            var parts = new List<string>();
+            foreach (string field in new[] { "DefaultWidthExtentType", "Edges.Count", "ExtentDirection",
+                "Path.Count", "BendRadius", "BendOptions.BendReliefShape", "ApplyAutoMitering",
+                "ExtendFaces", "MiterGap" })
+            {
+                string value;
+                try { value = read(field); }
+                catch (Exception) { value = "unreadable"; }
+                parts.Add(field + "=" + value);
+            }
+            string width = null;
+            foreach (string p in parts) if (p.StartsWith("DefaultWidthExtentType=")) width = p.Substring(23);
+            string kind = width == "kEdgeWidthExtent" ? "edge-width"
+                : width == null || width == "unreadable" ? "unreadable" : "unsupported (" + width + ")";
+            return "ContourFlange: attachment, material side, extent, and relief require verified source mapping; "
+                + "width extent " + kind + "; " + String.Join("; ", parts.ToArray());
+        }
+
         public static string FlangeAudit(bool contour, Func<string, object> read)
         {
             var paths = new List<string> {
