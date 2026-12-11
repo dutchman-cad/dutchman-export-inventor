@@ -170,6 +170,25 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("Split: the feature turned " + solidsBefore + " solid into " + solidsAfter + " (split-body keeps both sides: expected 2); skipped as an unverified trim");
         }
 
+        // A bounding box wholly in one half-space proves which split piece survives.
+        public static string TrimSide(double[] origin, double[] normal, double[] low, double[] high)
+        {
+            double min = 0, max = 0, norm = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                norm += normal[i] * normal[i];
+                double a = (low[i] - origin[i]) * normal[i];
+                double b = (high[i] - origin[i]) * normal[i];
+                min += Math.Min(a, b); max += Math.Max(a, b);
+            }
+            if (Double.IsNaN(min) || Double.IsNaN(max) || Double.IsInfinity(min) || Double.IsInfinity(max) || !(norm > 1e-12))
+                throw new InvalidOperationException("Split_trim: invalid retained body bounds or plane");
+            double tolerance = 1e-7 * Math.Sqrt(norm);
+            if (min >= -tolerance && max > tolerance) return "positive";
+            if (max <= tolerance && min < -tolerance) return "negative";
+            throw new InvalidOperationException("Split_trim: retained side cannot be proven from body bounds");
+        }
+
         public static JObj SplitBody(string id, string name, bool suppressed, string mode, string replayBody,
             double[] originMm, double[] normal)
         {

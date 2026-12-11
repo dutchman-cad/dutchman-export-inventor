@@ -939,7 +939,7 @@ namespace Dutchman.Export.Inv
             }
             if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
             if (!bodies.GetValueOrDefault())
-                throw new UnsupportedException("Mirror_features: SolidCraft 0.60.2 ignores combine for feature mirrors; joined replay is not exact");
+                throw new UnsupportedException("Mirror_features: joined feature/cut replay is unverified; mirroring the resulting body would also copy unselected geometry");
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
                 .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
                 .Add("plane", mapped);
@@ -1247,7 +1247,7 @@ namespace Dutchman.Export.Inv
                         if (t != null) return Enum.ToObject(t, v).ToString();
                     }
                     return null; });
-                if (kind != "body") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
+                if (kind != "body" && kind != "trim") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
                 object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
                 WorkPlane work = tool as WorkPlane;
                 if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
@@ -1257,8 +1257,26 @@ namespace Dutchman.Export.Inv
                 int before = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                     delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
                     delegate { return CountSolidBodies(); });
-                SolidFeatureCompatibility.CheckSplitBodies(before, CountSolidBodies());
                 Plane plane = WorkPlaneGeometry(work);
+                if (kind == "trim")
+                {
+                    return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                        if (before != 1 || CountSolidBodies() != 1)
+                            throw new UnsupportedException("Split_trim: requires exactly one input and retained solid");
+                        SurfaceBody retained = null;
+                        foreach (SurfaceBody body in _partDefinition.SurfaceBodies) if (body.IsSolid) retained = body;
+                        Box bounds = retained.RangeBox;
+                        double[] origin = { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) };
+                        double[] normal = { plane.Normal.X, plane.Normal.Y, plane.Normal.Z };
+                        string side = SolidFeatureCompatibility.TrimSide(origin, normal,
+                            new[] { Units.CmToMm(bounds.MinPoint.X), Units.CmToMm(bounds.MinPoint.Y), Units.CmToMm(bounds.MinPoint.Z) },
+                            new[] { Units.CmToMm(bounds.MaxPoint.X), Units.CmToMm(bounds.MaxPoint.Y), Units.CmToMm(bounds.MaxPoint.Z) });
+                        return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, "body", "Body1", origin, normal)
+                            .Add("keep_side", side);
+                    });
+                }
+                SolidFeatureCompatibility.CheckSplitBodies(before, CountSolidBodies());
                 return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, "Body1",
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });

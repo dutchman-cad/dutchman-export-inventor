@@ -1751,6 +1751,16 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 }
                 "split" => {
                     let body = need_str(item, "body", "split")?;
+                    let keep = item.get("keep_side").map(|v| v.as_str().unwrap_or(""));
+                    if keep.is_some() && !matches!(keep, Some("positive" | "negative")) {
+                        return Err("Split_trim: keep_side must be positive or negative".into());
+                    }
+                    if keep.is_some() && item.get("result_bodies").is_some() {
+                        return Err("Split_trim: result renaming with trim is not supported".into());
+                    }
+                    if keep.is_some() && !named_bodies.contains(body) {
+                        return Err("Split_trim: input body identity is not established".into());
+                    }
                     let names = split_names(item)?;
                     if !names.is_empty()
                         && (!named_bodies.contains(body)
@@ -1767,6 +1777,23 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }),
                     ));
                     named_bodies.remove(body);
+                    if let Some(side) = keep {
+                        let second = format!("{body} (1)");
+                        if !named_bodies.is_empty() {
+                            return Err("Split_trim: replay requires a single input body".into());
+                        }
+                        let removed = if side == "positive" {
+                            second.as_str()
+                        } else {
+                            body
+                        };
+                        commands.push(cmd("solid.remove", json!({"bodies": [removed]})));
+                        if side == "negative" {
+                            commands
+                                .push(cmd("body.rename", json!({"body": second, "name": body})));
+                        }
+                        named_bodies.insert(body.to_string());
+                    }
                     if !names.is_empty() {
                         // Explicit temporary names prevent swaps from colliding.
                         let temporary = [
