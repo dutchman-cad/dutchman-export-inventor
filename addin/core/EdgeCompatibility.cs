@@ -20,16 +20,11 @@ namespace Dutchman.Export
 
         public static object SelectedEdges(object feature, object definition, IList<string> failures)
         {
-            object[] sources = { definition, feature };
-            for (int i = 0; i < sources.Length; i++)
-                foreach (string member in new[] { "Edges", "ChamferedEdges", "EdgeCollection" })
-                {
-                    object source = sources[i];
-                    string property = member;
-                    object edges = Attempt((i == 0 ? "Definition." : "Feature.") + property,
-                        delegate { return Property(source, property); }, failures);
-                    if (edges != null) return edges;
-                }
+            // Inventor 2016 exposes the original selection on the feature, not
+            // on ChamferDefinition. Read while the history marker is before it.
+            object edges = Attempt("Feature.ChamferedEdges", delegate {
+                return Property(feature, "ChamferedEdges"); }, failures);
+            if (edges != null) return edges;
             throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
         }
 
