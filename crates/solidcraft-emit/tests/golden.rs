@@ -1188,3 +1188,8 @@ fn sheet_flange_multiple_matches_golden() {
 fn assembly_nested_mate_matches_golden() {
     check("assembly_nested_mate");
 }
+
+#[test]
+fn sheet_hem_matches_golden() {
+    check("sheet_hem");
+}

@@ -82,7 +82,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer, and variants that are not listed)
+Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
@@ -126,3 +126,5 @@ model's mass properties.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+Inventor hem coverage and dimension conversion: [single hems](docs/inventor-hem.md). Double, teardrop, rolled, and partial-width hems are refused.
