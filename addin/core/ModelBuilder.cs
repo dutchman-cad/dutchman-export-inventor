@@ -600,7 +600,7 @@ namespace Dutchman.Export
         public static JObj Revolve(string id, string name, bool suppressed, string sketchId, IList<Region> regions, string axisEntityId, double angleRad, string operation)
         {
             double deg = Units.RadToDeg(angleRad);
-            if (double.IsNaN(deg) || double.IsInfinity(deg) || deg <= 0 || deg > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
+            if (double.IsNaN(deg) || double.IsInfinity(deg) || deg == 0 || Math.Abs(deg) > 360 + 1e-9) throw new InvalidOperationException("a revolve angle of " + deg + " degrees");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "revolve").Add("suppressed", suppressed)
                 .Add("sketch", sketchId).Add("profiles", Profiles(regions)).Add("source_region_count", regions.Count == 0 ? 0 : Math.Max(regions.Count, regions[0].SourceRegionCount))
                 .Add("axis", new JObj().Add("type", "sketch_line").Add("entity", axisEntityId))
