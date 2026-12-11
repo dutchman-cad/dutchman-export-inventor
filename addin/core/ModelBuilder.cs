@@ -77,6 +77,8 @@ namespace Dutchman.Export
             switch (feature)
             {
                 case "CornerRoundFeature": paths = new[] { "Definition.Radius", "Definition.Edges", "Definition.CornerRoundEdgeSets", "Definition.CornerRoundEdgeSets.Count" }; break;
+                case "CoilFeature": paths = new[] { "ExtentType", "Profile", "AxisEntity", "Extent", "ClockwiseRotation", "AxisDirectionReversed", "FlatStartType", "FlatEndType", "TaperAngle", "Operation" }; break;
+                case "SweepFeature": paths = new[] { "Definition.Profile", "Definition.Path", "Definition.SweepType", "Definition.Orientation", "Definition.TwistAngle", "Definition.TaperAngle", "Definition.Operation" }; break;
                 case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;
                 case "LoftFeature": paths = new[] { "Definition.Sections", "Definition.LoftRails", "Definition.Closed", "Definition.Operation" }; break;
                 case "FromToExtent": paths = new[] { "FromEntity", "ToEntity", "ExtendFromFace", "ExtendToFace" }; break;

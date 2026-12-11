@@ -126,8 +126,12 @@ namespace Dutchman.Export.Inv
             if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
             if (typeName == "ChamferFeature") return ReadChamfer(f, name, suppressed);
-            if (typeName == "CoilFeature") return ReadCoil(f, name, suppressed);
-            if (typeName == "SweepFeature") return ReadSweep(f, name, suppressed);
+            if (typeName == "CoilFeature" || typeName == "SweepFeature")
+            {
+                try { return typeName == "CoilFeature" ? ReadCoil(f, name, suppressed) : ReadSweep(f, name, suppressed); }
+                catch (Exception ex) { throw new UnsupportedException(ex.Message + "; " + ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return FeatureProperty(f, path); })); }
+            }
             if (typeName == "MirrorFeature") return ReadMirror(f, name, suppressed);
             if (typeName == "LoftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
@@ -302,6 +306,7 @@ namespace Dutchman.Export.Inv
         private IList<Region> ReadProfile(Profile profile, out SketchBuilder sketch, out PlanarSketch planar,
             out IList<Region> sourceRegions)
         {
+            if (profile == null) throw new UnsupportedException("feature-selected profile is null (consumed or unavailable)");
             planar = profile.Parent as PlanarSketch;
             if (planar == null) throw new UnsupportedException("the profile is not on a planar sketch");
             sketch = SketchFor(planar);
@@ -333,7 +338,7 @@ namespace Dutchman.Export.Inv
                         {
                             LineSegment2d piece = pe.Curve as LineSegment2d;
                             if (piece == null) throw new InvalidOperationException("not an exact line segment");
-                            Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
+                            Point2d a = piece.StartPoint, b = piece.EndPoint;
                             // Each occurrence can be a different trimmed piece of one parent.
                             if (SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key) needsPoints = true;
                             // Keep the original curve id for ordinary loops.
@@ -352,7 +357,7 @@ namespace Dutchman.Export.Inv
                             Arc2d arc = pe.Curve as Arc2d;
                             string trimmed = null;
                             if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
-                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, pe.StartSketchPoint.Geometry.X, pe.StartSketchPoint.Geometry.Y, pe.EndSketchPoint.Geometry.X, pe.EndSketchPoint.Geometry.Y);
+                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
                             else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
@@ -367,7 +372,7 @@ namespace Dutchman.Export.Inv
                     Arc2d arcPiece = pe.Curve as Arc2d;
                     if (segment != null)
                     {
-                        Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
+                        Point2d a = segment.StartPoint, b = segment.EndPoint;
                         bool useX = Math.Abs(b.X-a.X) >= Math.Abs(b.Y-a.Y);
                         double u = useX ? a.X : a.Y, v = useX ? b.X : b.Y;
                         loop.Pieces.Add(new BoundaryPiece { Parent = key, Min = Math.Min(u,v), Max = Math.Max(u,v),
@@ -810,8 +815,7 @@ namespace Dutchman.Export.Inv
         {
             object d = Property(f, "Definition");
             // Non-default thicknesses must never be flattened to the nominal thickness.
-            object overrides = Property(d, "ThicknessFaceSets");
-            if (Convert.ToInt32(Property(overrides, "Count")) != 0)
+            if (SolidFeatureCompatibility.ShellFaceSetCount(d) != 0)
                 throw new UnsupportedException("Shell: non-uniform face thickness has no exact SolidCraft shell equivalent");
             string direction = EnumName(Property(d, "Direction"), "ShellDirectionEnum");
             string mapped = direction == "kInsideShellDirection" ? "inside" :
@@ -821,7 +825,7 @@ namespace Dutchman.Export.Inv
             if (!(thickness > 0)) throw new UnsupportedException("Shell: thickness must be positive");
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "shell")
                 .Add("suppressed", suppressed).Add("thickness_mm", Units.CmToMm(thickness))
-                .Add("direction", mapped).Add("faces", FacePoints(Property(d, "RemovedFaces")));
+                .Add("direction", mapped).Add("faces", FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)));
         }
 
         private JObj ReadSplit(PartFeature f, string name, bool suppressed)
@@ -893,7 +897,8 @@ namespace Dutchman.Export.Inv
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
                     string dir2 = Direction(d2.Direction);
-                    extent = ModelBuilder.DirectedTwoSidesExtent(d, (double)d2.Distance.Value, dir, dir2, flip);
+                    try { extent = ModelBuilder.DirectedTwoSidesExtent(d, (double)d2.Distance.Value, dir, dir2, flip); }
+                    catch (InvalidOperationException ex) { throw new UnsupportedException("two-sided extrusion: " + ex.Message); }
                 }
                 else
                 {
