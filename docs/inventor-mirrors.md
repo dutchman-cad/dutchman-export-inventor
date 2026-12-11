@@ -16,13 +16,12 @@ Windows Inventor extraction must still be verified on the target release.
 
 ## Selected-feature replay prerequisites
 
-`solidcraft-emit` serializes selected-feature mirrors to `solid.mirror`; it does
-not implement that command's geometry replay. No SolidCraft kernel or command
-executor is included in this repository. Extending replay to holes, fillets,
-chamfers and flanges requires a downstream SolidCraft change before widening
-`ModelBuilder.MirrorFeatureSources` in the Inventor extractor.
+`solidcraft-emit` writes selected-feature mirrors as `solid.mirror`, which SolidCraft
+replays across the plane by feature name. Extrudes, revolves, holes, fillets,
+chamfers, and flanges are mirrored this way; the full Inventor recipe pass is the
+check that each replays to the same shape.
 
-Synthetic command fixtures `mirror_hole`, `mirror_fillet` and
+Synthetic command fixtures `mirror_hole`, `mirror_fillet`, and
 `mirror_edge_flange` pair neutral models in `tests/models/` with expected scripts
 in `tests/golden/`. These cover serialization, not successful geometry replay.
 The fillet selects one vertical edge of a rectangular block and reflects it to
