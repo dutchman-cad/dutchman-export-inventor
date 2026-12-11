@@ -14,6 +14,7 @@ namespace Dutchman.Export.Inv
     /// </summary>
     public static class Program
     {
+        [STAThread]
         public static int Main(string[] args)
         {
             if (args.Length < 2)
@@ -36,6 +37,7 @@ namespace Dutchman.Export.Inv
             }
             Document doc = null;
             bool weOpened = false;
+            string operation = "Application.Documents enumeration";
             try
             {
                 foreach (Document d in app.Documents)
@@ -44,16 +46,19 @@ namespace Dutchman.Export.Inv
                 }
                 if (doc == null)
                 {
+                    operation = "Documents.Open(FullDocumentName, OpenVisible=false): " + part;
                     doc = app.Documents.Open(part, false);
                     weOpened = true;
                 }
-                PartDocument pd = doc as PartDocument;
-                if (pd == null && !(doc is AssemblyDocument))
+                operation = "Document.DocumentType";
+                DocumentTypeEnum type = doc.DocumentType;
+                if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)
                 {
                     Console.Error.WriteLine("error: not a part or assembly document");
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;
+                operation = "ExportService: " + part;
                 ExportResult r = emit ? ExportService.Export(app, doc, script) : ExportService.ExportModel(app, doc, script);
                 Console.WriteLine("model " + r.ModelPath);
                 foreach (string m in r.Messages) Console.WriteLine("note " + m);
@@ -62,14 +67,15 @@ namespace Dutchman.Export.Inv
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("error: " + ex.Message);
+                Console.Error.WriteLine("error: " + operation + ": " + ex.ToString());
                 return 1;
             }
             finally
             {
                 if (weOpened && doc != null)
                 {
-                    try { doc.Close(true); } catch (Exception) { }
+                    try { doc.Close(true); }
+                    catch (Exception ex) { Console.Error.WriteLine("error: Document.Close(SkipSave=true): " + part + ": " + ex.ToString()); }
                 }
             }
         }
