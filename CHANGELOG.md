@@ -11,6 +11,8 @@ All notable changes to this project are listed here.
 
 ### Docs
 
+- Record synthetic hole, fillet and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
+
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
 ### Assemblies
