@@ -1016,6 +1016,7 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
+            HemRefusalTests();
             FlangeRefusalTests();
             LoftWallTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
@@ -1116,6 +1117,29 @@ namespace Dutchman.Export.Tests
             Check(angle.Contains("\"angle_deg\":30") && angle.Contains("\"reference_flip\":true"), "angle reference and units");
             try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
+        }
+
+        public sealed class SyntheticHemFeature { public object Definition { get; set; } }
+        public sealed class SyntheticHemDefinition { public object HemType { get; set; } }
+        private static void HemRefusalTests()
+        {
+            foreach (string kind in new[] { "kDoubleHem", "kTeardropHem", "kRolledHem", "kSingleHem", "future-hem", "12345" })
+            {
+                string reason = HemCompatibility.Refusal("Synthetic hem", new SyntheticHemFeature {
+                    Definition = new SyntheticHemDefinition { HemType = kind } });
+                Check(reason.Contains("Synthetic hem") && reason.Contains(kind)
+                    && reason.Contains("no exact mapping"), "hem refused by feature name and source type");
+                string json = W(ModelBuilder.Unsupported("hem1", "Synthetic hem", false, "HemFeature", reason));
+                Check(json.Contains(kind) && json.Contains("HemFeature"), "hem type retained in timeline refusal");
+            }
+            foreach (object definition in new object[] { null, new object(), new SyntheticHemDefinition() })
+            {
+                string reason = HemCompatibility.Refusal("Unreadable hem", new SyntheticHemFeature { Definition = definition });
+                Check(reason.Contains("Unreadable hem") && reason.Contains("hem type unavailable")
+                    && reason.Contains("exact hem translation refused"), "missing hem definition or type refused explicitly");
+            }
+            Check(HemCompatibility.Refusal("Missing feature", null).Contains("HemFeature.Definition"),
+                "missing hem feature identifies failed member");
         }
 
         private static void FlangeRefusalTests()

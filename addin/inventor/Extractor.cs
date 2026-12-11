@@ -142,6 +142,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "HemFeature")
+                throw new UnsupportedException(HemCompatibility.Refusal(name, f));
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")

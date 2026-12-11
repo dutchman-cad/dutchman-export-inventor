@@ -16,6 +16,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Refuse Inventor double, teardrop, and rolled hems with the feature name and source hem type rather than approximating their section. See docs/hem-kinds.md.
+
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
