@@ -735,3 +735,8 @@ fn inventor_extrusion_options_match_goldens() {
 fn sheet_flange_reverse_matches_golden() {
     check("sheet_flange_reverse");
 }
+
+#[test]
+fn inventor_corner_round_matches_golden() {
+    check("inventor_corner_round");
+}
