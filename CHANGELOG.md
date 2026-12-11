@@ -11,6 +11,8 @@ All notable changes to this project are listed here.
 
 ### Docs
 
+- Record the source-data requirements for exact flange corner mapping in docs/inventor-flange-corners.md.
+
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
 ### Assemblies
@@ -18,6 +20,8 @@ All notable changes to this project are listed here.
 - Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
 
 ### Formats
+
+- Preserve available Inventor corner option values and parameter values in flange refusal diagnostics. See docs/inventor-flange-corners.md.
 
 - Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
 
