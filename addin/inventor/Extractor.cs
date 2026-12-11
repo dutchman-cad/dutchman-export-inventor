@@ -303,7 +303,7 @@ namespace Dutchman.Export.Inv
             Region current = null;
             Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
             bool needsPoints = false;
-            bool straight = planar.SketchArcs.Count == 0 && planar.SketchCircles.Count == 0;
+            bool straight = true;
             for (int i = 1; i <= profile.Count; i++)
             {
                 ProfilePath path = profile[i];
@@ -321,13 +321,13 @@ namespace Dutchman.Export.Inv
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
                     if (id == null) throw new UnsupportedException("a profile curve is not a line, arc, or circle of its sketch");
-                    if (straight)
+                    if (pe.Curve is LineSegment2d)
                     {
                         try
                         {
                             LineSegment2d piece = pe.Curve as LineSegment2d;
                             if (piece == null) throw new InvalidOperationException("not an exact line segment");
-                            Point2d a = piece.StartPoint, b = piece.EndPoint;
+                            Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
                             // Each occurrence can be a different trimmed piece of one parent.
                             if (SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y) != key) needsPoints = true;
                             // Keep the original curve id for ordinary loops.
@@ -337,22 +337,21 @@ namespace Dutchman.Export.Inv
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
-                    if (!straight)
+                    else
                     {
+                        straight = false;
                         try
                         {
                             LineSegment2d line = pe.Curve as LineSegment2d;
                             Arc2d arc = pe.Curve as Arc2d;
                             string trimmed = null;
                             if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
-                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                            else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, pe.StartSketchPoint.Geometry.X, pe.StartSketchPoint.Geometry.Y, pe.EndSketchPoint.Geometry.X, pe.EndSketchPoint.Geometry.Y);
                             else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
-                                if (line != null) id = sketch.AddLine(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y, false);
-                                else id = sketch.AddArc(arc.Center.X, arc.Center.Y, arc.StartPoint.X, arc.StartPoint.Y,
-                                    arc.EndPoint.X, arc.EndPoint.Y, arc.Radius, arc.SweepAngle, false);
+                                throw new UnsupportedException("profile_region_selection_mismatch: trimmed curved profiles require exact region picks");
                             }
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
@@ -362,7 +361,7 @@ namespace Dutchman.Export.Inv
                     Arc2d arcPiece = pe.Curve as Arc2d;
                     if (segment != null)
                     {
-                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        Point2d a = pe.StartSketchPoint.Geometry, b = pe.EndSketchPoint.Geometry;
                         bool useX = Math.Abs(b.X-a.X) >= Math.Abs(b.Y-a.Y);
                         double u = useX ? a.X : a.Y, v = useX ? b.X : b.Y;
                         loop.Pieces.Add(new BoundaryPiece { Parent = key, Min = Math.Min(u,v), Max = Math.Max(u,v),
@@ -386,7 +385,7 @@ namespace Dutchman.Export.Inv
             }
             sourceRegions = regions;
             if (regions.Count == 0) throw new UnsupportedException("no profile");
-            if (straight && needsPoints)
+            if (straight)
             {
                 List<double[]> lines = new List<double[]>(boundary.Values);
                 foreach (SketchLine line in planar.SketchLines)
@@ -395,9 +394,11 @@ namespace Dutchman.Export.Inv
                     Point2d a = line.StartSketchPoint.Geometry, b = line.EndSketchPoint.Geometry;
                     lines.Add(new double[] { a.X, a.Y, b.X, b.Y });
                 }
-                try { return ModelBuilder.ExactLineRegions(regions, lines, boundary); }
+                try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
                 catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
             }
+            if (needsPoints) throw new UnsupportedException(planar.Name + ": profile_region_selection_mismatch: mixed curved and trimmed boundaries require exact picks");
+            foreach (Region region in regions) region.SourceRegionCount = regions.Count;
             return regions;
         }
 
