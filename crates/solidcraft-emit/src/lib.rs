@@ -316,6 +316,16 @@ fn profiles_param(item: &Value) -> Option<Value> {
     Some(Value::Array(out))
 }
 
+fn validate_region_selection(item: &Value) -> Result<(), String> {
+    let profiles = arr_of(item, "profiles");
+    let source_count = item.get("source_region_count").and_then(Value::as_u64);
+    let mixed = profiles.iter().any(|p| p.get("point").is_some()) && !uses_points(item);
+    if mixed || source_count.map_or(false, |count| count > profiles.len() as u64) {
+        return Err("profile_region_selection_mismatch: source regions cannot become fewer or larger loop selections".into());
+    }
+    Ok(())
+}
+
 /// Whether every profile of the feature is picked by an interior point.
 fn uses_points(item: &Value) -> bool {
     let profiles = arr_of(item, "profiles");
@@ -346,7 +356,7 @@ fn emit_sheet_face(
     let radius = need_num(item, "bend_radius_mm", what)?;
     let k = need_num(item, "k_factor", what)?;
     if thickness <= 0.0 || radius < 0.0 || !(0.0..=1.0).contains(&k) {
-        return Err("sheet face: invalid thickness, radius or K-factor".into());
+        return Err("sheet face: invalid thickness, radius, or K-factor".into());
     }
     let flip = item
         .get("flip")
@@ -379,7 +389,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let angle = need_num(p, "angle", "flange")?;
     let radius = need_num(p, "radius", "flange")?;
     if height <= 0.0 || angle <= 0.0 || angle > 180.0 || radius < 0.0 {
-        return Err("flange: invalid height, angle or radius".into());
+        return Err("flange: invalid height, angle, or radius".into());
     }
     let edges = arr_of(p, "edges");
     if edges.is_empty()
@@ -400,7 +410,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     ) || str_of(p, "bend_relief_shape") != Some("tear")
         || p.get("flip").and_then(Value::as_bool).is_none()
     {
-        return Err("flange: unrecognized position, height datum, direction or relief".into());
+        return Err("flange: unrecognized position, height datum, direction, or relief".into());
     }
     let allowed = [
         "type",
@@ -438,14 +448,27 @@ fn emit_chamfer(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     {
         return Err("chamfer: positive distance and complete edge points required".into());
     }
-    if item.get("angle_deg").is_some() || item.get("distance2_mm").is_some() {
-        return Err("chamfer: asymmetric reference face is not mapped".into());
+    let mut params = json!({"name":need_str(item,"name","chamfer")?,
+        "edges":edges,"distance":distance,"tangent_chain":false});
+    let two = item.get("distance2_mm").is_some();
+    let angle = item.get("angle_deg").is_some();
+    if two || angle {
+        if two && angle {
+            return Err("chamfer: distance2 and angle are mutually exclusive".into());
+        }
+        let flip = item
+            .get("reference_flip")
+            .and_then(Value::as_bool)
+            .ok_or("chamfer: exact reference face ordering required")?;
+        let key = if two { "distance2_mm" } else { "angle_deg" };
+        let size = need_num(item, key, "chamfer")?;
+        if size <= 0.0 || (angle && size >= 180.0) {
+            return Err("chamfer: invalid second distance or angle".into());
+        }
+        params[if two { "distance2" } else { "angle" }] = json!(size);
+        params["flip"] = json!(flip);
     }
-    out.push(cmd(
-        "solid.chamfer",
-        json!({"name":need_str(item,"name","chamfer")?,
-        "edges":edges,"distance":distance,"tangent_chain":false}),
-    ));
+    out.push(cmd("solid.chamfer", params));
     Ok(())
 }
 
@@ -880,6 +903,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         let checkpoint = commands.len();
         let body_checkpoint = named_bodies.clone();
         let result = (|| -> Result<(), String> {
+            validate_region_selection(item)?;
             match kind {
                 "sketch" => {
                     emit_sketch(item, &mut commands)?;
@@ -1221,6 +1245,19 @@ mod wire_tests {
 #[cfg(test)]
 mod profile_compatibility_tests {
     use super::*;
+
+    #[test]
+    fn collapsed_and_mixed_region_selections_refuse() {
+        assert!(validate_region_selection(&json!({"source_region_count":2,
+            "profiles":[{"loops":[{"outer":true,"curves":["outer"]}]}]}))
+        .unwrap_err()
+        .starts_with("profile_region_selection_mismatch:"));
+        assert!(
+            validate_region_selection(&json!({"profiles":[{"point":[1,1]},
+            {"loops":[{"outer":true,"curves":["outer"]}]}]}))
+            .is_err()
+        );
+    }
 
     #[test]
     fn crossed_rectangle_cells_use_exact_region_points() {
