@@ -26,6 +26,13 @@ namespace Dutchman.Export
             throw new InvalidOperationException("CoilFeature: could not read " + String.Join(", ", failures.ToArray()));
         }
 
+        public static object Taper(object feature)
+        {
+            // TaperAngle is unavailable in the full2 2016 diagnostic. Try the
+            // parameter spelling too; never interpret an absent parameter as zero.
+            return Read(feature, "Taper", "TaperAngle", "Extent.Taper", "Extent.TaperAngle");
+        }
+
         // Numeric enum values are evidenced by DE-13; unknown modes are closed failures.
         public static double[] Dimensions(int mode, Func<string, double> read)
         {
