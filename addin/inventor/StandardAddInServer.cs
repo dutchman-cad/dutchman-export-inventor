@@ -153,7 +153,7 @@ namespace Dutchman.Export.Inv
         {
             try
             {
-                ExportService.ExportModel(_server.App, part, scriptPath);
+                ExportService.ExportModel(_server.App, (Document)part, scriptPath);
                 return "";
             }
             catch (Exception ex)
