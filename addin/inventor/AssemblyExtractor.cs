@@ -12,9 +12,6 @@ namespace Dutchman.Export.Inv
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
         private readonly JArr joints = new JArr();
-        public AssemblyExtractor(Inventor.Application application) { app = application; }
-        }
-
         public AssemblyExtractor(Inventor.Application application, string folder = null) { app = application; snapshotFolder = folder; }
         public JObj Extract(AssemblyDocument doc)
         {

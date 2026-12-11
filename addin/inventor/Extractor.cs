@@ -1016,25 +1016,11 @@ namespace Dutchman.Export.Inv
         }
 
         private static readonly string[] SplitToolNames = { "SplitTool", "Tool", "ToolEntity", "SplittingTool", "SplitToolEntity" };
-        private static readonly string[] SplitModeNames = { "SplitType", "SplitMethod", "SplitOperation", "SplitBody", "Operation" };
+        private static readonly string[] SplitModeNames = { "SplitType", "SplitMethod", "SplitOperation", "SplitBody", "IsSplitBody", "Operation" };
         private static readonly string[] SplitModeEnums = { "SplitTypeEnum", "SplitMethodEnum", "SplitOperationEnum", "SplitOperationTypeEnum" };
 
         private JObj ReadSplit(PartFeature f, string name, bool suppressed)
         {
-            object tool = SplitCompatibility.Tool(f);
-            WorkPlane work = tool as WorkPlane;
-            if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
-            if (!SplitCompatibility.IsBodySplit(f))
-                throw new UnsupportedException("Split: face splitting is not yet mapped to solid.split_face");
-            SurfaceBody body = SplitCompatibility.Body(f) as SurfaceBody;
-            if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
-            Plane plane = WorkPlaneGeometry(work);
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "split")
-                .Add("suppressed", suppressed).Add("body", body.Name)
-                .Add("plane", new JObj().Add("origin", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
-                    .Add("normal", new JArr(plane.Normal.X, plane.Normal.Y, plane.Normal.Z)));
-        }
-
             try
             {
                 string used;
@@ -1049,13 +1035,11 @@ namespace Dutchman.Export.Inv
                 if (kind != "body") SolidFeatureCompatibility.SplitBody("", name, suppressed, kind, "x", null, null); // throws by name
                 object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
                 WorkPlane work = tool as WorkPlane;
-                if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly (tool read via " + used + " is " + tool.GetType().Name + ")");
-                // The replay names the first solid body Body1; with several bodies the source name is not a replay name.
-                int bodies = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
-                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
-                    delegate { return Convert.ToInt32(Property(Property(_partDefinition, "SurfaceBodies"), "Count")); });
-                Plane plane = work.Plane;
-                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, bodies == 1 ? "Body1" : null,
+                if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
+                SurfaceBody body = SplitCompatibility.Body(f) as SurfaceBody;
+                if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
+                Plane plane = WorkPlaneGeometry(work);
+                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, body.Name,
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
             }
@@ -1441,7 +1425,7 @@ namespace Dutchman.Export.Inv
             {
                 object section = Indexed(sections, i);
                 Profile profile = Maybe(section, "Profile") as Profile;
-                if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face or edge section, not a sketch profile");
+                if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
                 RequireFreeCondition("section " + i, section);
                 SketchBuilder sb;
                 IList<Region> regions = ReadSelectedProfile(profile, out sb);

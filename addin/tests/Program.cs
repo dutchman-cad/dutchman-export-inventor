@@ -269,7 +269,6 @@ namespace Dutchman.Export.Tests
             shell.InputFaces = null;
             try { SolidFeatureCompatibility.ShellInputFaces(shell); Check(false, "null shell faces refused"); }
             catch (InvalidOperationException) { Check(true, "null shell faces refused"); }
-            ShellThickenSplitTests();
             foreach (string kind in new[] { "CoilFeature", "SweepFeature" })
             {
                 int reads = 0;
@@ -587,14 +586,13 @@ namespace Dutchman.Export.Tests
             SharedKindTests();
             AssemblyPlacementTests();
             ConstraintMapperTests();
-        }
-
             StoredShapeTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
             SolidFeatureTests();
+            ShellThickenSplitTests();
             CurvedRegionTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
