@@ -712,7 +712,7 @@ namespace Dutchman.Export.Inv
                     delegate(object value) {
                         string expression = value as string;
                         if (expression != null)
-                            return sheet.Parameters.GetValueFromExpression(expression, "cm");
+                            return Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);   // 2016 interop returns object
                         // Parameter.Value is already in Inventor database length units (cm).
                         if (value is IConvertible) return Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
                         return ParameterValue(value);
