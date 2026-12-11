@@ -13,6 +13,21 @@ spec.loader.exec_module(archives)
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_an_ipart_factory_sends_its_member_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)
+            for name in ('A26a.iam', 'A26a-block.ipt', 'runner'):
+                (p / name).write_bytes(b'part')
+            (p / 'A26a-block').mkdir()
+            (p / 'A26a-block' / 'A26a-block-02.ipt').write_bytes(b'member')
+            paths, expected = archives.build(['A26a.iam', 'A26a-block.ipt'], p, {}, p / 'runner', p)
+            with zipfile.ZipFile(paths[0]) as z:
+                self.assertIn('A26a-block/A26a-block-02.ipt', z.namelist())
+                self.assertEqual(z.read('A26a-block/A26a-block-02.ipt'), b'member')
+                # the member is sent, never listed as a recipe to export
+                self.assertNotIn(b'A26a-block-02', z.read('ids.txt'))
+            self.assertIn(('A26a-block/A26a-block-02.ipt', 6), expected)
+
     def test_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)

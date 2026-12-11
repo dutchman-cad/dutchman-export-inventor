@@ -54,7 +54,8 @@ else
   wr "New-Item -ItemType Directory '$base' | Out-Null; Set-Content -Path '$base\\.ignore' -Value 'exporter test run, not builder output'; Copy-Item '$deploy\\src\\addin\\out\\*.exe' '$base'; Copy-Item '$deploy\\src\\addin\\out\\*.dll' '$base'"
   have=''
   if [[ -n $from ]]; then
-    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base' }" >/dev/null
+    # top-level parts and assemblies, plus each iPart factory's member folder (<factory>\\<factory>-NN.ipt): assemblies reference the member
+    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base'; Get-ChildItem \$s -Directory | Where-Object { \$_.Name -match '^[A-Za-z0-9_-]+\$' -and @(Get-ChildItem \$_.FullName -Filter *.ipt).Count } | Copy-Item -Destination '$base' -Recurse }" >/dev/null
     have=$(wr "Get-ChildItem '$base' -File | ForEach-Object { \$_.Name + ' ' + \$_.Length }" | tr -d '\r')
   fi
 fi
@@ -63,7 +64,7 @@ python3 -I "$root/tools/run_archives.py" "$manifest" "$3" "$work/have.txt" "$roo
 while IFS= read -r archive; do
   put "$archive"
   archive_name=$(basename "$archive")
-  result=$(wr "\$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; \$z=[IO.Compression.ZipFile]::OpenRead('$base\\$archive_name'); try { \$count=0; foreach (\$e in \$z.Entries) { \$t=Join-Path '$base' \$e.Name; [IO.Compression.ZipFileExtensions]::ExtractToFile(\$e,\$t,\$true); if ((Get-Item -LiteralPath \$t).Length -ne \$e.Length) { throw 'unpacked size mismatch' }; \$count++ }; if (\$count -ne \$z.Entries.Count) { throw 'unpacked count mismatch' } } finally { \$z.Dispose() }; Remove-Item -LiteralPath '$base\\$archive_name'; 'ARCHIVE-OK'")
+  result=$(wr "\$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; \$z=[IO.Compression.ZipFile]::OpenRead('$base\\$archive_name'); try { \$count=0; foreach (\$e in \$z.Entries) { \$r=\$e.FullName.Replace('/','\\'); if (\$r -match '\.\.' -or [IO.Path]::IsPathRooted(\$r)) { throw 'bad archive entry' }; \$t=Join-Path '$base' \$r; \$dir=Split-Path \$t; if (-not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory \$dir | Out-Null }; [IO.Compression.ZipFileExtensions]::ExtractToFile(\$e,\$t,\$true); if ((Get-Item -LiteralPath \$t).Length -ne \$e.Length) { throw 'unpacked size mismatch' }; \$count++ }; if (\$count -ne \$z.Entries.Count) { throw 'unpacked count mismatch' } } finally { \$z.Dispose() }; Remove-Item -LiteralPath '$base\\$archive_name'; 'ARCHIVE-OK'")
   [[ $result == *'ARCHIVE-OK'* ]] || { echo 'archive verification failed'; exit 4; }
 done < "$work/archives.txt"
 put "$work/expected.txt"
