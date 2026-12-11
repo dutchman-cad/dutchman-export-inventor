@@ -14,7 +14,16 @@ $list = "$out\run-docs.txt"
 $own = $null
 $claimed = $false
 function Progress($message) {
-  Set-Content $progress ((Get-Date -Format o) + ' ' + $message)
+  # Readers (a poll, the idle watcher) may hold the file open: write with shared access and
+  # retry, and never let a progress write stop the run.
+  $line = (Get-Date -Format o) + ' ' + $message
+  for ($try = 0; $try -lt 5; $try++) {
+    try {
+      $stream = [IO.File]::Open($progress, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+      try { $bytes = [Text.Encoding]::UTF8.GetBytes($line); $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+      return
+    } catch { Start-Sleep -Milliseconds 200 }
+  }
 }
 function Check-Documents {
   $names = Get-DocNamesBounded 30
