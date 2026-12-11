@@ -471,6 +471,31 @@ namespace Dutchman.Export.Tests
             try { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kTangentCondition"); Check(false, "tangent condition refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTangentCondition"), "tangent condition refused by name"); }
             LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kFreeCondition");
+            LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, null, null, true);
+            LoftWallCompatibility.RegularLoftOptions("kLoftWithRails", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, null, null, true);
+            Check(W(LoftWallCompatibility.EndpointConnector("line", 0, 1)).Contains("\"at\":0"), "map start endpoint at zero");
+            Check(W(LoftWallCompatibility.EndpointConnector("line", 1, 0)).Contains("\"at\":1"), "map end endpoint at one");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 1, 1); }) != null, "interior map point refused");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 0, 0); }) != null, "degenerate map point refused");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector(null, 0, 1); }) != null, "missing map curve refused");
+            foreach (string condition in new[] { "", "kSharpPointLoftCondition", "kSmoothLoftCondition", "kDirectionLoftCondition", "34305" })
+                Check(Refusal(delegate { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "LastSectionCondition", condition); }) != null,
+                    "unknown or constrained loft condition refused: " + condition);
+            foreach (string type in new[] { "kLoftWithCenterline", "kLoftWithAreaGraphSections", "unknown" })
+                Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions(type, "kFreeLoftCondition", "kFreeLoftCondition",
+                    false, null, null, true); }) != null, "loft topology refused: " + type);
+            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kTangentLoftCondition",
+                false, null, null, true); }).Contains("LastSectionCondition"), "definition last condition retained");
+            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, new object(), null, true); }).Contains("MapPointCurves"), "mapping curves never silently dropped");
+            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
+                true, null, null, true); }).Contains("Closed"), "closed option retained");
+            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, null, new object(), true); }).Contains("Centerline"), "centerline never silently dropped");
+            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, null, null, false); }).Contains("MergeTangentFaces"), "face topology option retained");
             string rib = W(LoftWallCompatibility.Wall("r", "Rib1", false, false, "s", new[] { "p1" }, 0.2, 1.2, true, false, true, false));
             Check(rib.Contains("\"kind\":\"rib\"") && rib.Contains("\"direction\":\"normal\"") && rib.Contains("\"thickness_mm\":2")
                 && rib.Contains("\"depth_mm\":12") && rib.Contains("\"symmetric\":true"), "rib serialized in mm");

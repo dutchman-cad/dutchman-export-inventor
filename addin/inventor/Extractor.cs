@@ -1573,39 +1573,88 @@ namespace Dutchman.Export.Inv
             return regions;
         }
 
+        private static double LoftPointDistance(Point a, Point b)
+        {
+            double x = a.X - b.X, y = a.Y - b.Y, z = a.Z - b.Z;
+            return Math.Sqrt(x * x + y * y + z * z);
+        }
+
+        private JArr ReadLoftConnectors(object source, IList<Profile> profiles)
+        {
+            if (source == null || CountOf(source) == 0) return null;
+            JArr result = new JArr();
+            for (int i = 1; i <= CountOf(source); i++)
+            {
+                MapPointCurve map = (MapPointCurve)Indexed(source, i);
+                if (map.PointCount != profiles.Count)
+                    throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " PointCount differs from Sections.Count");
+                JArr connector = new JArr();
+                for (int j = 1; j <= profiles.Count; j++)
+                {
+                    Profile profile = profiles[j - 1];
+                    PlanarSketch sketch = profile.Parent as PlanarSketch;
+                    Point point = map.GetPositionPoint(j);
+                    JObj anchor = null;
+                    foreach (ProfilePath path in profile)
+                        foreach (ProfileEntity entity in path)
+                        {
+                            SketchLine line = entity.SketchEntity as SketchLine;
+                            if (line == null) continue;
+                            double a = LoftPointDistance(point, sketch.SketchToModelSpace(line.StartSketchPoint.Geometry));
+                            double b = LoftPointDistance(point, sketch.SketchToModelSpace(line.EndSketchPoint.Geometry));
+                            if (a > 1e-8 && b > 1e-8) continue;
+                            anchor = LoftWallCompatibility.EndpointConnector(SketchFor(sketch).Find(KeyOf(line)), a, b);
+                            break;
+                        }
+                    if (anchor == null)
+                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline and 3D map points have no verified parameter mapping)");
+                    connector.Add(anchor);
+                }
+                result.Add(connector);
+            }
+            return result;
+        }
+
         private JObj ReadLoft(PartFeature f, string name, bool suppressed)
         {
-            string type = Label(Maybe(f, "Type", "LoftType"), "LoftTypeEnum");
-            if (type.IndexOf("Area", StringComparison.OrdinalIgnoreCase) >= 0)
-                throw new UnsupportedException("LoftFeature: area loft (Type " + type + ") has no exact mapping");
-            object solid = Maybe(f, "IsSolid", "Solid");
-            if (solid != null && !IsTrue(solid)) throw new UnsupportedException("LoftFeature: a surface loft is not translated");
-            bool closed = IsTrue(Need("LoftFeature", f, "Closed", "IsClosed", "ClosedLoop"));
-            object sections = Need("LoftFeature", f, "Sections");
+            object definition = Property(f, "Definition");
+            LoftWallCompatibility.RegularLoftOptions(
+                Label(Property(definition, "LoftType"), "LoftTypeEnum"),
+                Label(Property(definition, "FirstSectionCondition"), "LoftConditionEnum"),
+                Label(Property(definition, "LastSectionCondition"), "LoftConditionEnum"),
+                Convert.ToBoolean(Property(definition, "Closed")),
+                null, Property(definition, "Centerline"),
+                Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
+            object sections = Property(definition, "Sections");
             int count = CountOf(sections);
             List<JObj> outSections = new List<JObj>();
+            List<Profile> profiles = new List<Profile>();
             for (int i = 1; i <= count; i++)
             {
                 object section = Indexed(sections, i);
-                Profile profile = Maybe(section, "Profile") as Profile;
+                Profile profile = section as Profile;
                 if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
-                RequireFreeCondition("section " + i, section);
+                profiles.Add(profile);
                 SketchBuilder sb;
                 IList<Region> regions = ReadSelectedProfile(profile, out sb);
                 outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
             }
             List<JObj> rails = new List<JObj>();
-            object railSource = Maybe(f, "LoftRails", "Rails");
-            if (railSource != null)
+            object sourceRails = Property(definition, "LoftRails");
+            for (int i = 1; i <= CountOf(sourceRails); i++)
             {
-                int n = CountOf(railSource);
-                for (int i = 1; i <= n; i++) rails.Add(ReadLoftPath(Indexed(railSource, i), "rail " + i));
+                object rail = Indexed(sourceRails, i);
+                if (Convert.ToBoolean(Property(rail, "HasConditions")))
+                    LoftWallCompatibility.RequireFreeCondition("LoftFeature", "rail " + i, Label(Property(rail, "Condition"), "LoftConditionEnum"));
+                rails.Add(ReadLoftPath(Property(rail, "Rail"), "rail " + i));
             }
-            JObj center = null;
-            object centerSource = Maybe(f, "CenterLine", "Centerline", "CenterLinePath", "CenterlinePath");
-            if (centerSource != null) center = ReadLoftPath(centerSource, "center line");
-            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections, rails, center, closed,
-                Operation((PartFeatureOperationEnum)Convert.ToInt32(Need("LoftFeature", f, "Operation"))));
+            if (Label(Property(definition, "LoftType"), "LoftTypeEnum") == "kLoftWithRails" && rails.Count == 0)
+                throw new UnsupportedException("LoftFeature: kLoftWithRails has no rails");
+            JArr connectors = ReadLoftConnectors(Property(definition, "MapPointCurves"), profiles);
+            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections,
+                rails, null, false,
+                Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"))));
+            if (connectors != null) item.Add("connectors", connectors);
             if (!suppressed) _hasBody = true;
             return item;
         }
