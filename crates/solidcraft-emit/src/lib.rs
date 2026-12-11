@@ -693,7 +693,20 @@ fn emit_coil(
         ));
     }
     if kind == "coil" {
-        p.insert("axis".into(), json!(need_str(item, "axis", name)?));
+        let axis = need_val(item, "axis", name)?;
+        if !axis.is_string() {
+            for key in ["origin", "dir"] {
+                let v = axis
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .filter(|v| v.len() == 3 && v.iter().all(|n| n.as_f64().is_some()))
+                    .ok_or_else(|| format!("{name}: invalid coil axis {key}"))?;
+                if key == "dir" && v.iter().all(|n| n.as_f64() == Some(0.0)) {
+                    return Err(format!("{name}: zero coil axis direction"));
+                }
+            }
+        }
+        p.insert("axis".into(), axis.clone());
         for (src, dst) in [("pitch_mm", "pitch"), ("revolutions", "revolutions")] {
             let value = need_num(item, src, name)?;
             if value <= 0.0 {

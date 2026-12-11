@@ -1010,3 +1010,36 @@ fn complete_timeline_refuses_active_translation_failures_by_name() {
         assert!(emit(&suppressed).is_ok());
     }
 }
+
+#[test]
+fn inventor_coil_preserves_section_plane_and_axis() {
+    let mut model = read(repo_root().join("tests/models/coil.json"));
+    let coil = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["kind"] == "coil")
+        .unwrap();
+    coil["axis"] = json!({"origin": [10, 20, 30], "dir": [0, 0.6, 0.8]});
+    let result = emit(&model).unwrap();
+    let command = result.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["command"] == "solid.coil")
+        .unwrap();
+    assert_eq!(
+        command["params"]["axis"],
+        json!({"origin": [10, 20, 30], "dir": [0, 0.6, 0.8]})
+    );
+    assert!(command["params"].get("sketch").is_some());
+    assert!(command["params"].get("section_size").is_none());
+    let coil = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["kind"] == "coil")
+        .unwrap();
+    coil["axis"]["dir"] = json!([0, 0, 0]);
+    assert!(emit(&model).unwrap_err().contains("zero coil axis"));
+}
