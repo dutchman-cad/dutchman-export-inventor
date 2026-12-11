@@ -7,6 +7,7 @@ namespace Dutchman.Export.Inv
     public sealed class AssemblyExtractor
     {
         private readonly Inventor.Application app;
+        private string operation = "AssemblyDocument.ComponentDefinition";
         private readonly string snapshotFolder;
         private readonly JObj documents = new JObj();
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -15,11 +16,19 @@ namespace Dutchman.Export.Inv
         public AssemblyExtractor(Inventor.Application application, string folder = null) { app = application; snapshotFolder = folder; }
         public JObj Extract(AssemblyDocument doc)
         {
-            var occurrences = Walk(doc.ComponentDefinition, 0);
-            var mass = doc.ComponentDefinition.MassProperties;
-            var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
-            return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
-                .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
+            try
+            {
+                operation = "AssemblyDocument.ComponentDefinition";
+                var definition = doc.ComponentDefinition;
+                var occurrences = Walk(definition, 0);
+                operation = "AssemblyComponentDefinition.MassProperties";
+                var mass = definition.MassProperties;
+                operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName";
+                var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
+                return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
+                    .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
+            }
+            catch (Exception ex) { throw new InvalidOperationException("Assembly extraction: " + operation + ": " + ex.Message, ex); }
         }
         // Inventor type names, trimmed from ObjectTypeEnum (kMateConstraintObject -> Mate).
         private static string TypeName(AssemblyConstraint c)
@@ -96,7 +105,9 @@ namespace Dutchman.Export.Inv
         private List<ComponentOccurrence> ExpandedOccurrences(AssemblyComponentDefinition def)
         {
             var all = new List<ComponentOccurrence>();
+            operation = "AssemblyComponentDefinition.Occurrences enumeration";
             foreach (ComponentOccurrence occ in def.Occurrences) all.Add(occ);
+            operation = "AssemblyComponentDefinition.OccurrencePatterns enumeration";
             foreach (dynamic pattern in def.OccurrencePatterns)
             {
                 string name = (string)pattern.Name;
@@ -147,8 +158,10 @@ namespace Dutchman.Export.Inv
             }
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
             var records = new List<ConstraintRecord>();
+            operation = "AssemblyComponentDefinition.Constraints enumeration";
             foreach (AssemblyConstraint constraint in def.Constraints)
             {
+                operation = "AssemblyConstraint.Suppressed/ReadConstraint";
                 if (constraint.Suppressed) continue;
                 if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
                 records.Add(ReadConstraint(constraint));
@@ -156,9 +169,10 @@ namespace Dutchman.Export.Inv
             var mapRefusals = new System.Collections.Generic.List<string>();
             ConstraintMapper.Map(records, joints, mapRefusals);
             foreach (string r in mapRefusals) refusals.Add(r);
-            // Joints were added after Inventor 2016; probe without requiring newer interop.
+            // Probe joints dynamically without requiring the interop member.
             try
             {
+                operation = "AssemblyComponentDefinition.Joints enumeration";
                 dynamic d = def;
                 foreach (dynamic joint in d.Joints)
                     if (!joint.Suppressed) refusals.Add((string)joint.Name + ": assembly joint has no verified frame mapping");
@@ -167,28 +181,41 @@ namespace Dutchman.Export.Inv
             var result = new JArr();
             foreach (ComponentOccurrence occ in ExpandedOccurrences(def))
             {
+                operation = "ComponentOccurrence.Name/Suppressed";
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
                 result.Add(item);
                 if (occ.Suppressed) continue; // suppressed references can be unresolved
                 try
                 {
+                    operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)";
                     item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
+                operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType/Flexible";
                 if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
                     refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
                 if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
-                var sub = occ.Definition as AssemblyComponentDefinition;
-                if (sub != null) { item.Add("children", Walk(sub, depth+1)); continue; }
-                var part = occ.Definition.Document as PartDocument;
-                if (part == null) throw new InvalidOperationException(occ.Name + ": unsupported referenced document");
+                operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType";
+                var type = occ.DefinitionDocumentType;
+                operation = "ComponentOccurrence " + occ.Name + ": Definition";
+                if (type == DocumentTypeEnum.kAssemblyDocumentObject)
+                {
+                    item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
+                    continue;
+                }
+                if (type != DocumentTypeEnum.kPartDocumentObject)
+                    throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
+                operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)";
+                var part = (PartDocument)occ.Definition.Document;
+                operation = "PartDocument.FullDocumentName";
                 string identity = part.FullDocumentName;
                 string key;
                 if (!keys.TryGetValue(identity, out key))
                 {
                     key = "part" + keys.Count;
                     keys.Add(identity, key);
+                    operation = "ComponentOccurrence " + occ.Name + ": Extractor.Extract(PartDocument)";
                     documents.Add(key, new Extractor(app, snapshotFolder).Extract(part));
                 }
                 item.Add("document", key);
