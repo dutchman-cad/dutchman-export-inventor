@@ -214,7 +214,9 @@ namespace Dutchman.Export.Inv
             {
                 try
                 {
-                    Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
+                    LineSegment2d geometry = l.Geometry;
+                    if (geometry == null) throw new UnsupportedException("SketchLine.Geometry: null");
+                    Point2d a = geometry.StartPoint, b = geometry.EndPoint;
                     sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction);
                 }
                 catch (Exception) { bad++; }
@@ -306,7 +308,9 @@ namespace Dutchman.Export.Inv
             SketchLine l = e as SketchLine;
             if (l != null)
             {
-                Point2d a = l.StartSketchPoint.Geometry, b = l.EndSketchPoint.Geometry;
+                LineSegment2d geometry = l.Geometry;
+                if (geometry == null) throw new UnsupportedException("SketchLine.Geometry: null");
+                Point2d a = geometry.StartPoint, b = geometry.EndPoint;
                 return SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y);
             }
             SketchArc ar = e as SketchArc;
@@ -372,6 +376,7 @@ namespace Dutchman.Export.Inv
             for (int i = 1; i <= profile.Count; i++)
             {
                 ProfilePath path = profile[i];
+                if (path == null) throw new UnsupportedException("Profile.Item[" + i + "]: null path");
                 if (current == null || path.AddsMaterial)
                 {
                     current = new Region();
@@ -382,15 +387,28 @@ namespace Dutchman.Export.Inv
                 for (int j = 1; j <= path.Count; j++)
                 {
                     ProfileEntity pe = path[j];
+                    if (pe == null) throw new UnsupportedException("ProfilePath.Item[" + j + "]: null entity");
+                    // Curve is Object in the 2016 interop. Dispatch by its declared
+                    // discriminator, then QueryInterface with an explicit cast.
+                    object curve = pe.Curve;
+                    if (curve == null) throw new UnsupportedException("ProfileEntity.Curve: null at path " + i + ", entity " + j);
+                    string curveType = EnumName(pe.CurveType, "Curve2dTypeEnum");
+                    LineSegment2d segment = null;
+                    Arc2d arcPiece = null;
+                    Circle2d circle = null;
+                    if (curveType == "kLineSegmentCurve2d") segment = (LineSegment2d)curve;
+                    else if (curveType == "kCircularArcCurve2d") arcPiece = (Arc2d)curve;
+                    else if (curveType == "kCircleCurve2d") circle = (Circle2d)curve;
+                    else throw new UnsupportedException("ProfileEntity.CurveType: " + curveType);
                     SketchEntity se = pe.SketchEntity;
                     string key = se == null ? null : KeyOf(se);
                     string id = key == null ? null : sketch.Find(key);
                     if (id == null) throw new UnsupportedException("a profile curve is not a line, arc, or circle of its sketch");
-                    if (pe.Curve is LineSegment2d)
+                    if (segment != null)
                     {
                         try
                         {
-                            LineSegment2d piece = pe.Curve as LineSegment2d;
+                            LineSegment2d piece = segment;
                             if (piece == null) throw new InvalidOperationException("not an exact line segment");
                             Point2d a = piece.StartPoint, b = piece.EndPoint;
                             // Each occurrence can be a different trimmed piece of one parent.
@@ -407,12 +425,12 @@ namespace Dutchman.Export.Inv
                         straight = false;
                         try
                         {
-                            LineSegment2d line = pe.Curve as LineSegment2d;
-                            Arc2d arc = pe.Curve as Arc2d;
+                            LineSegment2d line = segment;
+                            Arc2d arc = arcPiece;
                             string trimmed = null;
                             if (line != null) trimmed = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
                             else if (arc != null) trimmed = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
-                            else if (pe.Curve is Circle2d && se is SketchCircle) trimmed = key;
+                            else if (circle != null && se is SketchCircle) trimmed = key;
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
@@ -422,8 +440,6 @@ namespace Dutchman.Export.Inv
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
                     }
                     // Retain topology from each actual profile occurrence, not the whole sketch.
-                    LineSegment2d segment = pe.Curve as LineSegment2d;
-                    Arc2d arcPiece = pe.Curve as Arc2d;
                     if (segment != null)
                     {
                         Point2d a = segment.StartPoint, b = segment.EndPoint;
@@ -454,7 +470,6 @@ namespace Dutchman.Export.Inv
                             Math.Atan2(arcPiece.StartPoint.Y-arcPiece.Center.Y, arcPiece.StartPoint.X-arcPiece.Center.X), arcPiece.SweepAngle);
                     else
                     {
-                        Circle2d circle = (Circle2d)pe.Curve;
                         ModelBuilder.AddArcBoundary(loop, circle.Center.X, circle.Center.Y, circle.Radius, 0, 2*Math.PI);
                     }
                     loop.Curves.Add(id);
@@ -469,7 +484,9 @@ namespace Dutchman.Export.Inv
                 foreach (SketchLine line in planar.SketchLines)
                 {
                     if (line.Construction) continue;
-                    Point2d a = line.StartSketchPoint.Geometry, b = line.EndSketchPoint.Geometry;
+                    LineSegment2d geometry = line.Geometry;
+                    if (geometry == null) throw new UnsupportedException("SketchLine.Geometry: null in profile sketch");
+                    Point2d a = geometry.StartPoint, b = geometry.EndPoint;
                     lines.Add(new double[] { a.X, a.Y, b.X, b.Y });
                 }
                 try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
@@ -1660,7 +1677,12 @@ namespace Dutchman.Export.Inv
             string op = Operation(f.Operation);
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");
-            Point2d a = axis.StartSketchPoint.Geometry, b = axis.EndSketchPoint.Geometry;
+            PlanarSketch axisSketch = axis.Parent as PlanarSketch;
+            if (axisSketch == null || axisSketch.Name != sk.Name)
+                throw new UnsupportedException("the revolve axis is not in the profile sketch");
+            LineSegment2d axisGeometry = axis.Geometry;
+            if (axisGeometry == null) throw new UnsupportedException("SketchLine.Geometry: null revolve axis");
+            Point2d a = axisGeometry.StartPoint, b = axisGeometry.EndPoint;
             string axisId = sb.Find(SketchBuilder.LineKey(a.X, a.Y, b.X, b.Y));
             if (axisId == null) throw new UnsupportedException("the revolve axis is not a line of the profile's sketch");
             double angle, second = 0;
@@ -1668,19 +1690,24 @@ namespace Dutchman.Export.Inv
             if (f.ExtentType == PartFeatureExtentEnum.kFullSweepExtent) angle = 2 * Math.PI;
             else if (f.ExtentType == PartFeatureExtentEnum.kAngleExtent)
             {
-                object extent = PathCompatibility.Read(f, "RevolveFeature", "Extent");
-                string direction = EnumName(PathCompatibility.Read(extent, "RevolveFeature Extent", "Direction"), "PartFeatureExtentDirectionEnum");
+                AngleExtent extent = (AngleExtent)f.Extent;
+                if (extent == null) throw new UnsupportedException("RevolveFeature.Extent: null angle extent");
+                string direction = EnumName(extent.Direction, "PartFeatureExtentDirectionEnum");
                 symmetric = direction == "kSymmetricExtentDirection";
                 if (!symmetric && direction != "kPositiveExtentDirection")
                     throw new UnsupportedException("RevolveFeature: Extent.Direction " + direction);
-                angle = ParameterValue(PathCompatibility.Read(extent, "RevolveFeature Extent", "Angle"));
-                if (Convert.ToBoolean(PathCompatibility.Read(f, "RevolveFeature", "IsTwoDirectional")))
+                angle = ParameterValue(extent.Angle);
+                if (f.IsTwoDirectional)
                 {
-                    object extentTwo = PathCompatibility.Read(f, "RevolveFeature", "ExtentTwo", "Extent2");
-                    string directionTwo = EnumName(PathCompatibility.Read(extentTwo, "RevolveFeature ExtentTwo", "Direction"), "PartFeatureExtentDirectionEnum");
+                    if (f.ExtentTwoType != PartFeatureExtentEnum.kAngleExtent)
+                        throw new UnsupportedException("RevolveFeature.ExtentTwoType: " + f.ExtentTwoType);
+                    if (symmetric) throw new UnsupportedException("RevolveFeature: symmetric extent with ExtentTwo");
+                    AngleExtent extentTwo = (AngleExtent)f.ExtentTwo;
+                    if (extentTwo == null) throw new UnsupportedException("RevolveFeature.ExtentTwo: null angle extent");
+                    string directionTwo = EnumName(extentTwo.Direction, "PartFeatureExtentDirectionEnum");
                     if (directionTwo != "kNegativeExtentDirection")
                         throw new UnsupportedException("RevolveFeature: ExtentTwo.Direction " + directionTwo);
-                    second = ParameterValue(PathCompatibility.Read(extentTwo, "RevolveFeature ExtentTwo", "Angle"));
+                    second = ParameterValue(extentTwo.Angle);
                 }
             }
             else throw new UnsupportedException("RevolveFeature: ExtentType " + f.ExtentType + ": to/from face extents lack an exact angular boundary mapping");
