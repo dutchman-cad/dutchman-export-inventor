@@ -532,9 +532,10 @@ namespace Dutchman.Export.Inv
             if (operation == PartFeatureOperationEnum.kNewBodyOperation || (!_hasBody && operation == PartFeatureOperationEnum.kJoinOperation)) return true;
             return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                    SurfaceBodies affected;
-                    try { affected = feature.AffectedBodies; }
-                    catch (Exception ex) { throw new InvalidOperationException("BooleanBodyScope: AffectedBodies: " + ex.Message); }
+                    // Inventor 2016 has AffectedBodies on ExtrudeDefinition (an ObjectCollection), not on the feature.
+                    ObjectCollection affected;
+                    try { affected = feature.Definition.AffectedBodies; }
+                    catch (Exception ex) { throw new InvalidOperationException("BooleanBodyScope: ExtrudeDefinition.AffectedBodies: " + ex.Message); }
                     var selected = new List<object>();
                     int count = affected.Count;
                     for (int i = 1; i <= count; i++) selected.Add(affected[i]);
