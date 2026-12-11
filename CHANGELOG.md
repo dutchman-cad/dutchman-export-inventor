@@ -20,6 +20,7 @@ All notable changes to this project are listed here.
 ### Formats
 
 - Capture stored iPart member solids using the Inventor body collection API. See docs/inventor-stored-shape.md.
+- Refuse Inventor lofts with differing section edge counts rather than assume equivalent automatic mapping. Preserve extractor warnings in emitted reports and flag legacy Inventor loft mass uncertainty. See docs/inventor-loft-mapping.md.
 
 - Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
 

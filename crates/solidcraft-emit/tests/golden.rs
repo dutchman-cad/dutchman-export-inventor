@@ -1265,3 +1265,16 @@ fn sheet_flange_60_datums_match_golden() {
 fn sheet_flange_multiple_matches_golden() {
     check("sheet_flange_multiple");
 }
+
+#[test]
+fn inventor_loft_mapping_refusal_is_named_and_preserves_source_warnings() {
+    let emitted = check_script("inventor_loft_mapping_refusal");
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Transition:") && w.contains("mass may differ")));
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("automatic section mapping") && w.contains("skipped")));
+}

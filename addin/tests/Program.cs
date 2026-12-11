@@ -626,6 +626,13 @@ namespace Dutchman.Export.Tests
                 if (n == "RibThickness") return 0.2; throw new InvalidOperationException("x"); };
             Check((double)LoftWallCompatibility.Read("RibFeature", new object(), second, "Thickness", "RibThickness") == 0.2, "fallback spelling read");
             Check(LoftWallCompatibility.Optional(new object(), none, "CenterLine") == null, "optional miss is null");
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 3, 3 });
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 1, 1 });
+            foreach (int[] counts in new[] { new[] { 3, 1 }, new[] { 1, 3 }, new[] { 3, 3, 1 } })
+            {
+                try { LoftWallCompatibility.RequireMatchingSectionEdges(counts); Check(false, "mixed loft refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("automatic section mapping") && ex.Message.Contains("mass may differ"), "mixed loft diagnostic"); }
+            }
             JArr profiles = new JArr(new JObj().Add("point", new JArr(1, 1)));
             IList<JObj> two = new List<JObj> { LoftWallCompatibility.Section("a", profiles), LoftWallCompatibility.Section("b", profiles) };
             string loft = W(LoftWallCompatibility.Loft("l", "Loft1", false, two,
