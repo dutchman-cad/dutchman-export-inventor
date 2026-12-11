@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Replay exported parts; preserve the coverage report schema."""
+import argparse
+import datetime
+import math
+import json
+from pathlib import Path
+import subprocess
+
+
+def bodies_match(model, evaluated, tolerance=1e-4):
+    """Compare bodies sorted by volume (the order SolidCraft and Inventor list bodies in may differ). A model read before
+    one-entry-per-solid has a single whole-part entry named Part: then compare SolidCraft's totals with it."""
+    keys = ('volume_mm3', 'area_mm2')
+    expected = sorted(model.get('bodies', []), key=lambda b: b['volume_mm3'])
+    actual = sorted(evaluated.get('bodies', []), key=lambda b: b['volume_mm3'])
+    if len(expected) == 1 and expected[0].get('name') == 'Part' and len(actual) > 1:
+        actual = [{k: sum(b[k] for b in actual) for k in keys}]
+    if not expected or len(expected) != len(actual):
+        return False
+    return all(math.isclose(e[k], a[k], rel_tol=tolerance, abs_tol=1e-9) for e, a in zip(expected, actual) for k in keys)
+
+
+def eval_bodies(cli, script, out):
+    """SolidCraft's own bodies for the script (volume and area per body)."""
+    try:
+        subprocess.run([str(cli), 'eval', str(script), '--json-out', str(out), '--quiet'], capture_output=True, text=True, timeout=900)
+        return json.loads(out.read_text())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}  # no second look: the exporter's own result stands
+
+
+def validate(folder, exporter, cli, run):
+    rows = []
+    ids = (folder / 'ids.txt').read_text().splitlines()
+    for name in ids:
+        ident = Path(name).stem
+        warning = ''
+        result, reason = 'error', ''
+        if name.lower().endswith('.iam'):
+            reason = 'assembly: not run by the parts-only exporter'
+        else:
+            try:
+                status = json.loads((folder / (ident + '.status.json')).read_text())
+                if status['exit_code'] != 0:
+                    raise ValueError('export failed: ' + str(status['exit_code']))
+                model = folder / (ident + '.model.json')
+                script = folder / (ident + '.solidcraft.json')
+                # The model was read on the box; the script is emitted here by the same exporter commit.
+                e = subprocess.run([str(exporter), 'emit', str(model), '-o', str(script)],
+                                   capture_output=True, text=True, timeout=300)
+                warning = next((s[len('warning:'):].strip() for s in e.stderr.splitlines()
+                                if s.startswith('warning:')), '')
+                if e.returncode:
+                    raise ValueError('emit failed: ' + e.stderr.strip()[:500])
+                # The exporter's own check: builds the script in SolidCraft and compares every body with the model.
+                p = subprocess.run([str(exporter), 'validate', str(model),
+                                    str(script), '--solidcraft-cli', str(cli)],
+                                   capture_output=True, text=True, timeout=900)
+                try:
+                    report = json.loads(p.stdout)
+                except ValueError:
+                    raise ValueError('replay error: ' + (p.stderr.strip() or p.stdout.strip())[:500])
+                result = 'match' if report.get('ok') is True else 'mismatch'
+                reason = '' if result == 'match' else 'mass properties differ'
+                if result == 'mismatch' and not (report.get('problems') or [''])[0].startswith('solidcraft-cli eval failed'):
+                    # Second look, per body sorted by volume (or totals against an older whole-part entry).
+                    evaluated = eval_bodies(cli, script, folder / (ident + '.eval.json'))
+                    if bodies_match(json.loads(model.read_text()), evaluated):
+                        result, reason = 'match', 'bodies match per body by volume (validate: ' + '; '.join(report.get('problems', []))[:200] + ')'
+            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+                reason = str(exc)
+        silent = result == 'mismatch' and not warning
+        reason += ('; ' if reason else '') + 'export_warning=' + json.dumps(warning) + '; silent=' + str(silent).lower()
+        rows.append(dict(id=ident, result=result, first_failing_feature='', reason=reason))
+    return dict(program='inventor', exporter='dutchman-export-inventor', run=run,
+                date=datetime.date.today().isoformat(), source='fixture set',
+                tolerance='1e-4 relative, volume and area', results=rows)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('folder', type=Path)
+    p.add_argument('exporter', type=Path, help='the dutchman-export-inventor binary (its validate command)')
+    p.add_argument('cli', type=Path)
+    p.add_argument('--run', required=True)
+    p.add_argument('-o', required=True, type=Path)
+    a = p.parse_args()
+    a.o.write_text(json.dumps(validate(a.folder, a.exporter.resolve(), a.cli.resolve(), a.run), indent=2) + '\n')

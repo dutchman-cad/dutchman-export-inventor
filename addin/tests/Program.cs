@@ -4,7 +4,7 @@ using Dutchman.Export;
 
 namespace Dutchman.Export.Tests
 {
-    /// <summary>A tiny test runner, so CI and the XPS need no test framework.</summary>
+    /// <summary>A tiny test runner, so CI and the Windows test machine need no test framework.</summary>
     public static class Program
     {
         private static void AssemblyPlacementTests()
