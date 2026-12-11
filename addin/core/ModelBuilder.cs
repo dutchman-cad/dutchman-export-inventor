@@ -408,16 +408,52 @@ namespace Dutchman.Export
         }
 
         // All selected regions belong to one source feature and stay together in
-        // one solid.extrude. A new-body extrude of several regions is the exception:
-        // Inventor keeps one multi-lump solid body (X01a/X01b: one 2000 mm3 body),
-        // while SolidCraft makes one body per region (two 1000 mm3 bodies). The
-        // totals agree and the bodies do not, so it is refused by name.
+        // one solid.extrude. A new-body extrude is refused only when its regions
+        // form disconnected groups: Inventor then keeps one multi-lump body
+        // (X01a/X01b: one 2000 mm3 body from two separate squares) while SolidCraft
+        // makes one body per group. Regions that touch (shared curve, overlapping
+        // parent range or shared endpoint) form a single lump in both applications.
+        // Regions selected by interior point carry no loops and cannot be judged here.
         public static string CheckedExtrudeOperation(string operation, IList<Region> regions)
         {
-            if (operation == "new" && regions != null && regions.Count > 1)
+            if (operation != "new" || regions == null || regions.Count < 2) return operation;
+            if (regions.Any(region => region.Point != null && region.Loops.Count == 0)) return operation;
+            bool[] reached = new bool[regions.Count];
+            reached[0] = true;
+            Queue<int> pending = new Queue<int>();
+            pending.Enqueue(0);
+            while (pending.Count > 0)
+            {
+                int i = pending.Dequeue();
+                for (int j = 0; j < regions.Count; j++)
+                    if (!reached[j] && RegionsTouch(regions[i], regions[j]))
+                    { reached[j] = true; pending.Enqueue(j); }
+            }
+            if (reached.Any(value => !value))
                 throw new InvalidOperationException("MultiRegionNewBody: a new-body extrude of " + regions.Count +
-                    " profile regions is one multi-lump body in Inventor but one body per region in SolidCraft; skipped");
+                    " profile regions with disconnected groups is one multi-lump body in Inventor but one body per group in SolidCraft; skipped");
             return operation;
+        }
+
+        private static bool SamePoint(double[] a, double[] b)
+        {
+            return a != null && b != null && Math.Abs(a[0]-b[0]) <= 1e-6 && Math.Abs(a[1]-b[1]) <= 1e-6;
+        }
+
+        private static bool RegionsTouch(Region a, Region b)
+        {
+            foreach (Loop x in a.Loops) foreach (Loop y in b.Loops)
+            {
+                if (x.Curves.Any(id => y.Curves.Contains(id))) return true;
+                foreach (BoundaryPiece p in x.Pieces) foreach (BoundaryPiece q in y.Pieces)
+                {
+                    if (p.Parent != null && p.Parent == q.Parent &&
+                        Math.Max(p.Min, q.Min) <= Math.Min(p.Max, q.Max) + 1e-9) return true;
+                    if (SamePoint(p.Start, q.Start) || SamePoint(p.Start, q.End) ||
+                        SamePoint(p.End, q.Start) || SamePoint(p.End, q.End)) return true;
+                }
+            }
+            return false;
         }
 
         public static JObj ToFaceExtent(double[] pointMm, bool extend, string direction)

@@ -1241,7 +1241,7 @@ namespace Dutchman.Export.Tests
             Region b = Rectangle(3,0,1,1,"b");
             Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {a}) == "new", "one region new body passes");
             Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,b}); }).Contains("MultiRegionNewBody"),
-                "X01 new-body extrude of two regions refused by name");
+                "X01 new-body extrude of two disjoint regions refused by name");
             Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,b}) == "join", "disjoint join regions stay in one extrude");
             Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
             string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
@@ -1285,10 +1285,25 @@ namespace Dutchman.Export.Tests
             u.Pieces.RemoveRange(1,2);
             u.Pieces[0].Min = 0.75;
             u.Pieces[0].Start = new[] {1.5,1.5};
-            refused = false;
+            bool refused = false;
             try { ModelBuilder.CheckedExtrudeOperation("new", new[] {lower,upper}); }
             catch (InvalidOperationException) { refused = true; }
             Check(refused, "disjoint trims of same parent refused");
+            // Nested: a ring region and the island inside it share the island's curves.
+            Region ring = Rectangle(0,0,5,5,"ring");
+            Region island = Rectangle(2,2,1,1,"island");
+            Loop hole = new Loop(false);
+            hole.Curves.AddRange(island.Loops[0].Curves);
+            hole.Pieces.AddRange(island.Loops[0].Pieces);
+            ring.Loops.Add(hole);
+            Check(ModelBuilder.CheckedExtrudeOperation("new", new[] {ring,island}) == "new", "ring and its island form one lump");
+            // Two far-apart groups, each connected internally, are still two lumps.
+            Region far = Rectangle(10,0,1,1,"far");
+            Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,edge,far}); }).Contains("MultiRegionNewBody"),
+                "a disconnected third region refused by name");
+            Check(Refusal(delegate { ModelBuilder.CheckedExtrudeOperation("new", new[] {a,far}); }).Contains("MultiRegionNewBody"),
+                "separate squares refused by name");
+            Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,far}) == "join", "disconnected join regions not refused");
         }
 
         private static void UnitTests()
