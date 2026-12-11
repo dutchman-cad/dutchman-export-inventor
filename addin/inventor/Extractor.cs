@@ -1524,6 +1524,8 @@ namespace Dutchman.Export.Inv
             return item;
         }
 
+        private static double[] Coordinates(Point p) { return new[] { p.X, p.Y, p.Z }; }
+
         private JObj ReadSweep(PartFeature f, string name, bool suppressed)
         {
             string type = EnumName(PathCompatibility.Read(f, "SweepFeature", "SweepType"), "SweepTypeEnum");
@@ -1539,25 +1541,47 @@ namespace Dutchman.Export.Inv
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile((Profile)PathCompatibility.Read(f, "SweepFeature", "Profile"), out sb, out sk);
             Path path = (Path)PathCompatibility.Read(f, "SweepFeature", "Path");
-            List<string> curves = new List<string>();
-            SketchBuilder pathBuilder = null;
+            JArr entries = new JArr();
             for (int i = 1; i <= path.Count; i++)
             {
-                SketchEntity entity = path[i].SketchEntity as SketchEntity;
+                object source = path[i].SketchEntity;
+                SketchEntity entity = source as SketchEntity;
                 PlanarSketch plane = entity == null ? null : entity.Parent as PlanarSketch;
-                if (plane == null) throw new UnsupportedException("non-planar sweep path: fitted 3D splines are inexact");
-                SketchBuilder current = SketchFor(plane);
-                if (pathBuilder != null && current != pathBuilder)
-                    throw new UnsupportedException("sweep path spans multiple sketches");
-                pathBuilder = current;
-                string key = KeyOf(entity);
-                string curve = key == null ? null : current.Find(key);
-                if (curve == null) throw new UnsupportedException("sweep path curve is not an exact line, arc, or circle");
-                curves.Add(curve);
+                SketchBuilder current;
+                string curve;
+                if (plane != null)
+                {
+                    current = SketchFor(plane);
+                    string key = KeyOf(entity);
+                    curve = key == null ? null : current.Find(key);
+                    if (curve == null) throw new UnsupportedException("SweepFeature: path curve is not an exact line, arc, or circle");
+                }
+                else
+                {
+                    current = new SketchBuilder(_ctx.NextId(), name + " path " + i, false);
+                    SketchLine3D line = source as SketchLine3D;
+                    SketchArc3D arc = source as SketchArc3D;
+                    if (line != null)
+                    {
+                        LineSegment g = line.Geometry;
+                        curve = PathCompatibility.SpatialCurve(current,
+                            Coordinates(g.StartPoint), Coordinates(g.EndPoint), null, null, 0);
+                    }
+                    else if (arc != null)
+                    {
+                        Arc3d g = arc.Geometry;
+                        curve = PathCompatibility.SpatialCurve(current,
+                            Coordinates(g.StartPoint), Coordinates(g.EndPoint), Coordinates(g.Center),
+                            new[] { g.Normal.X, g.Normal.Y, g.Normal.Z }, g.SweepAngle);
+                    }
+                    else throw new UnsupportedException("SweepFeature: 3D path entity is not an exact SketchLine3D or SketchArc3D; fitted splines have no identical control-point/knot mapping");
+                    _timeline.Add(current.Build());
+                }
+                entries.Add(new JObj().Add("sketch", current.Id).Add("curve", curve));
             }
-            if (pathBuilder == null) throw new UnsupportedException("empty sweep path");
-            JObj item = ModelBuilder.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
-                pathBuilder.Id, curves, mapped, Operation((PartFeatureOperationEnum)PathCompatibility.Read(f, "SweepFeature", "Operation")));
+            if (entries.Count == 0) throw new UnsupportedException("SweepFeature: empty path");
+            JObj item = PathCompatibility.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
+                entries, mapped, Operation((PartFeatureOperationEnum)PathCompatibility.Read(f, "SweepFeature", "Operation")));
             if (!suppressed) _hasBody = true;
             return item;
         }
