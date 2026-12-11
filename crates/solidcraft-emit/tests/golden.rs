@@ -833,7 +833,10 @@ fn modeled_hole_thread_is_refused() {
         "kind":"hole", "name":"Tap1", "thread":{"modeled":true}
     }]});
     let emitted = emit(&model).unwrap();
-    assert!(emitted.warnings.iter().any(|w| w.contains("Tap1") && w.contains("modeled")));
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("Tap1") && w.contains("modeled")));
 }
 
 #[test]
@@ -855,7 +858,12 @@ fn inventor_hole_variants_match_goldens() {
 
 #[test]
 fn unsupported_hole_bottoms_refuse_by_name() {
-    for (kind, angle) in [("counterbore", 118), ("countersink", 90), ("simple", 0), ("simple", 181)] {
+    for (kind, angle) in [
+        ("counterbore", 118),
+        ("countersink", 90),
+        ("simple", 0),
+        ("simple", 181),
+    ] {
         let model = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [{
             "kind": "hole", "name": "BlindHole", "positions": [[0,0,10]],
             "direction": [0,0,-1], "diameter_mm": 6, "hole_type": kind,
