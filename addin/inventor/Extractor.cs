@@ -688,8 +688,24 @@ namespace Dutchman.Export.Inv
             // Relief width/depth and edge overrides cannot be silently inherited from the target rule.
             // Read the source settings before rejecting options without a proven equivalent.
             string relief = EnumName(ReadFlangeField(d, "bend relief", "BendOptions.ReliefShape", "BendOptions.BendReliefShape", "BendReliefShape"), "BendReliefShapeEnum");
-            if (relief != "kTearReliefShape")
-                throw new UnsupportedException("flange relief width/depth for " + relief + " cannot be overridden exactly by sheet.flange");
+            JObj reliefRule;
+            try
+            {
+                bool tear = relief == "kTearReliefShape" || relief == "kTearBendReliefShape";
+                // Resolved parameter values include the sheet-metal style defaults.
+                reliefRule = ModelBuilder.FlangeRelief(relief,
+                    tear ? 0 : ParameterValue(ReadFlangeField(d, "relief width", "BendOptions.ReliefWidth", "BendOptions.BendReliefWidth")),
+                    tear ? 0 : ParameterValue(ReadFlangeField(d, "relief depth", "BendOptions.ReliefDepth", "BendOptions.BendReliefDepth")));
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
+            object unfold = Property(sheet, "UnfoldMethod");
+            if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                throw new UnsupportedException("flange requires a linear K-factor rule");
+            reliefRule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
+                .Add("bend_radius", Units.CmToMm(radius))
+                .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture))
+                .Add("unfold_method", "k_factor");
             object edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges");
             int edgeCount = Convert.ToInt32(Property(edges, "Count"));
             if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
@@ -706,9 +722,9 @@ namespace Dutchman.Export.Inv
             object edgeSet = FlangeProperty(d, "EdgeSet");
             if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
             parameters.Add("type", "edge").Add("edges", points).Add("flip", flip)
-                .Add("bend_relief_shape", "tear").Add("name", name);
+                .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
-                .Add("suppressed", suppressed).Add("parameters", parameters);
+                .Add("suppressed", suppressed).Add("parameters", parameters).Add("relief_rule", reliefRule);
         }
 
         private static object Indexed(object source, int index)
