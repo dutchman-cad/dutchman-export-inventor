@@ -328,11 +328,17 @@ namespace Dutchman.Export.Inv
             if (point != null) entity.Point = Pt(point);
             else if (entity.Kind != "point")
             {
-                // Name the intent kind so the face-centre case can be mapped from the next run.
-                string kind = "unknown";
-                try { kind = Convert.ToString((object)intent.IntentType) + "/" + Convert.ToString((object)intent.Intent); }
+                string type = "unknown", value = "unknown";
+                try
+                {
+                    type = ((IntentTypeEnum)intent.IntentType).ToString();
+                    object raw = intent.Intent;
+                    // COM returns enum-valued variants as integers in Inventor 2016.
+                    value = raw is int || raw is PointIntentEnum
+                        ? ((PointIntentEnum)Convert.ToInt32(raw)).ToString() : Convert.ToString(raw);
+                }
                 catch (Exception) { }
-                throw new InvalidOperationException("joint origin intent has no evaluated point (" + entity.Description + ", intent " + kind + ")");
+                throw new InvalidOperationException(JointCompatibility.MissingPoint(entity.Description, type, value));
             }
             return entity;
         }
