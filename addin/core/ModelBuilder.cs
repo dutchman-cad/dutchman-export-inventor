@@ -341,11 +341,7 @@ namespace Dutchman.Export
                     bool selected = false;
                     foreach (Region region in regions)
                     {
-                        foreach (double[] e in r.Loops.SelectMany(l => l.Boundary))
-                if (Math.Abs(Cross(x-e[0],y-e[1],e[2]-e[0],e[3]-e[1])) < 1e-12 &&
-                    x >= Math.Min(e[0],e[2])-1e-9 && x <= Math.Max(e[0],e[2])+1e-9 &&
-                    y >= Math.Min(e[1],e[3])-1e-9 && y <= Math.Max(e[1],e[3])+1e-9) return false;
-            bool inside = false;
+                        bool inside = false;
                         foreach (Loop loop in region.Loops) foreach (string id in loop.Curves)
                         {
                             double[] a = boundary[id];
@@ -441,8 +437,6 @@ namespace Dutchman.Export
             return operation;
         }
 
-        // Filled-area containment uses all loops, so an island inside an unselected
-        // hole is still disconnected. Boundary is also available for circles.
         public static JObj FlangeRelief(string shape, double widthCm, double depthCm)
         {
             string mapped = shape == "kStraightBendReliefShape" || shape == "kRectangularReliefShape" ? "rectangular" :
@@ -458,6 +452,8 @@ namespace Dutchman.Export
             return result;
         }
 
+        // Filled-area containment uses all loops, so an island inside an unselected
+        // hole is still disconnected. Boundary is also available for circles.
         private static bool Inside(Region r, double x, double y)
         {
             foreach (double[] e in r.Loops.SelectMany(l => l.Boundary))
