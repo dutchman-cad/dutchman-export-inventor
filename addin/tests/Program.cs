@@ -174,8 +174,29 @@ namespace Dutchman.Export.Tests
             }
         }
 
+        private static void SharedKindTests()
+        {
+            foreach (string kind in new[] { "ThreadFeature", "FaceDraftFeature", "RibFeature", "EmbossFeature" })
+            {
+                int reads = 0;
+                string reason = ModelBuilder.FeatureReadRefusal(kind, delegate(string path) {
+                    reads++; throw new InvalidOperationException("unavailable"); });
+                Check(reads >= 5 && reason.Contains(kind) && reason.Contains("unavailable"), kind + " independently audits missing inputs");
+            }
+            string combined = W(SolidFeatureCompatibility.Combine("c", "Combine", false,
+                "base", new[] { "tool" }, "cut", true));
+            Check(combined.Contains("\"kind\":\"combine\"") && combined.Contains("\"keep_tools\":true"), "shared combine serialization");
+            foreach (string op in new[] { "join", "cut", "intersect" })
+                Check(W(SolidFeatureCompatibility.Combine("c", "C", true, "a", new[] { "b" }, op, false)).Contains(op), "combine " + op);
+            try { SolidFeatureCompatibility.Combine("c", "C", false, "a", new[] { "a" }, "join", false); Check(false, "self combine refused"); }
+            catch (InvalidOperationException) { Check(true, "self combine refused"); }
+            try { SolidFeatureCompatibility.RequiredInput(new object(), "Modeled"); Check(false, "missing modeled flag refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Modeled"), "missing flag named"); }
+        }
+
         public static int Main()
         {
+            SharedKindTests();
             AssemblyPlacementTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
