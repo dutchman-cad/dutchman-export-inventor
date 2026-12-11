@@ -733,28 +733,33 @@ namespace Dutchman.Export.Inv
                 .Add("bend_radius", Units.CmToMm(radius))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture))
                 .Add("unfold_method", "k_factor");
-            // Typed first: the late-bound path reads fail on Inventor 2016 even though
-            // FlangeDefinition.Edges exists in its interop.
-            object edges = null;
-            string typedEdges = null;
-            try { edges = fd.Edges; }
-            catch (Exception ex) { typedEdges = ex.GetType().Name + ": " + ex.Message; }
-            if (edges == null)
-            {
-                try { edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges"); }
-                catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges: " + (typedEdges ?? "null")); }
-            }
-            int edgeCount = Convert.ToInt32(Property(edges, "Count"));
-            if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
-            if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
-            JArr points = new JArr();
-            for (int i = 1; i <= edgeCount; i++)
-            {
-                Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
-                if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
-                double[] point = PointOn(edge);
-                points.Add(Units.Point3Mm(point[0], point[1], point[2]));
-            }
+            // The flange consumes its attachment edges, so they exist only with the end of
+            // part rolled back to just before the flange. Typed first: the late-bound reads
+            // fail on Inventor 2016 even though FlangeDefinition.Edges exists in its interop.
+            JArr points = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    object edges = null;
+                    string typedEdges = null;
+                    try { edges = fd.Edges; }
+                    catch (Exception ex) { typedEdges = ex.GetType().Name + ": " + ex.Message; }
+                    if (edges == null)
+                    {
+                        try { edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges"); }
+                        catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges before the flange: " + (typedEdges ?? "null")); }
+                    }
+                    int edgeCount = Convert.ToInt32(Property(edges, "Count"));
+                    if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
+                    if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
+                    JArr found = new JArr();
+                    for (int i = 1; i <= edgeCount; i++)
+                    {
+                        Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
+                        if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
+                        double[] point = PointOn(edge);
+                        found.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                    }
+                    return found;
+                });
             // Non-default edge extents can trim or split a flange independently of its height.
             object edgeSet = FlangeProperty(d, "EdgeSet");
             if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
