@@ -19,13 +19,6 @@ All notable changes to this project are listed here.
 
 ### Docs
 
-- Describe nested placement composition and private replay requirements in docs/inventor-nested.md.
-
-- Describe Inventor 2016 relief access and remaining runtime verification in docs/inventor-relief.md.
-- Document Inventor joint mappings and validation requirements in docs/inventor-joints.md.
-
-- Document assembly name scoping, placement metadata, and the collision replay fixture in docs/assembly-name-scoping.md.
-
 - A new-body extrude of several profile regions is refused (`MultiRegionNewBody`) only when
   the regions form disconnected groups; touching or nested regions form one lump and export.
 - Shell (inside, outside, both sides, any removed faces including none), Thicken/Offset on
