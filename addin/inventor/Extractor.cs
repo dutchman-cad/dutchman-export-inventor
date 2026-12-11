@@ -889,7 +889,9 @@ namespace Dutchman.Export.Inv
                 object single = definition.HemTypeDefinition;
                 JObj parameters = HemCompatibility.Dimensions(
                     ParameterValue(EdgeCompatibility.Property(single, "Length")),
-                    ParameterValue(EdgeCompatibility.Property(single, "Gap")), definition.IsOnEdgeSide);
+                    ParameterValue(EdgeCompatibility.Property(single, "Gap")),
+                    ParameterValue(Property((SheetMetalComponentDefinition)feature.Parent, "Thickness")),
+                    definition.IsOnEdgeSide);
                 JArr points = EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
                     delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                         EdgeCollection edges = definition.Edges;

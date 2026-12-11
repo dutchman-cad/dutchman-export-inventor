@@ -1225,16 +1225,18 @@ namespace Dutchman.Export.Tests
             HemCompatibility.RequireSingle(75265);
             HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
             HemCompatibility.RequireFullEdge("20751");
+            // Derivation: Inventor Length 8 mm, gap g, thickness 2 mm -> SolidCraft length 8 - 2 - g/2.
             foreach (double gap in new[] { 0.1, 0.15, 0.0 })
             {
-                JObj p = HemCompatibility.Dimensions(0.8, gap, false);
-                Near((double)p.Get("length"), 8, "hem outer length mm");
+                JObj p = HemCompatibility.Dimensions(0.8, gap, 0.2, false);
+                Near((double)p.Get("length"), 8 - 2 - gap * 10 / 2, "hem leg past the outer bend mm");
                 Near((double)p.Get("gap"), gap * 10, "hem gap mm, twice inner radius");
                 Check(!(bool)p.Get("flip"), "hem negative side");
             }
-            JObj flipped = HemCompatibility.Dimensions(1.2, 0.1, true);
-            Near((double)flipped.Get("length"), 12, "hem longer leg");
+            JObj flipped = HemCompatibility.Dimensions(1.2, 0.1, 0.2, true);
+            Near((double)flipped.Get("length"), 12 - 2 - 0.5, "hem longer leg");
             Check((bool)flipped.Get("flip"), "hem positive side");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0.2, 0.1, 0.2, false); }).Contains("shorter than its bend"), "hem shorter than its bend refused");
             long[] types = { 75268, 75266, 75267 };
             string[] names = { "double", "teardrop", "rolled" };
             for (int i = 0; i < types.Length; i++)
@@ -1245,8 +1247,8 @@ namespace Dutchman.Export.Tests
             }
             foreach (string width in new[] { "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "kCutAcrossBendsExtent", "unknown" })
                 Check(Refusal(delegate { HemCompatibility.RequireFullEdge(width); }).Contains(width), "hem named width refusal");
-            Check(Refusal(delegate { HemCompatibility.Dimensions(0, 0.1, false); }) != null, "hem invalid length");
-            Check(Refusal(delegate { HemCompatibility.Dimensions(0.8, -0.1, false); }) != null, "hem invalid gap");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0, 0.1, 0.2, false); }) != null, "hem invalid length");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0.8, -0.1, 0.2, false); }) != null, "hem invalid gap");
         }
 
         private static void FlangeRefusalTests()

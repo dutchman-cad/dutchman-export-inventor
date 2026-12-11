@@ -17,14 +17,19 @@ namespace Dutchman.Export
             throw new InvalidOperationException("hem width " + width + " not supported: full edge (kEdgeWidthExtent) required");
         }
 
-        public static JObj Dimensions(double lengthCm, double gapCm, bool flip)
+        public static JObj Dimensions(double lengthCm, double gapCm, double thicknessCm, bool flip)
         {
-            double length = Units.CmToMm(lengthCm), gap = Units.CmToMm(gapCm);
+            double length = Units.CmToMm(lengthCm), gap = Units.CmToMm(gapCm), thickness = Units.CmToMm(thicknessCm);
             if (Double.IsNaN(length) || Double.IsInfinity(length) || length <= 0
-                || Double.IsNaN(gap) || Double.IsInfinity(gap) || gap < 0)
-                throw new InvalidOperationException("hem length or gap is invalid");
-            // Both lengths include the outer bend face; both gaps are face-to-face.
-            return new JObj().Add("length", length).Add("gap", gap).Add("flip", flip);
+                || Double.IsNaN(gap) || Double.IsInfinity(gap) || gap < 0
+                || Double.IsNaN(thickness) || Double.IsInfinity(thickness) || thickness <= 0)
+                throw new InvalidOperationException("hem length, gap or thickness is invalid");
+            // Inventor's single-hem Length runs past SolidCraft's by the outer bend radius
+            // (thickness + gap/2); both gaps are face-to-face.
+            double leg = length - thickness - gap / 2;
+            if (leg <= 0)
+                throw new InvalidOperationException("hem length is shorter than its bend (thickness + gap/2), not supported yet");
+            return new JObj().Add("length", leg).Add("gap", gap).Add("flip", flip);
         }
     }
 }
