@@ -1372,7 +1372,7 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadHole(HoleFeature f, string name, bool suppressed)
         {
-            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("only holes placed on sketch points are supported");
+            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("HoleFeature.PlacementType " + f.PlacementType + ": linear, concentric and on-point placement require an evaluated entry plane; only sketch placement is supported");
             PlanarSketch sk = f.Sketch;
             string holeType;
             switch (f.HoleType)
@@ -1380,11 +1380,13 @@ namespace Dutchman.Export.Inv
                 case HoleTypeEnum.kDrilledHole: holeType = "simple"; break;
                 case HoleTypeEnum.kCounterBoreHole: holeType = "counterbore"; break;
                 case HoleTypeEnum.kCounterSinkHole: holeType = "countersink"; break;
-                default: throw new UnsupportedException("a spot-face hole");
+                default:
+                    if (f.HoleType.ToString() == "kSpotFaceHole") holeType = "counterbore";
+                    else throw new UnsupportedException("HoleFeature.HoleType " + f.HoleType);
+                    break;
             }
             if (f.Tapped) throw new UnsupportedException("a tapped hole requires thread geometry that is not translated");
-            if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
-                throw new UnsupportedException("a blind hole requires its drill-point geometry, which is not translated");
+
             List<double[]> positions = new List<double[]>();
             foreach (object o in f.HoleCenterPoints)
             {
@@ -1414,9 +1416,27 @@ namespace Dutchman.Export.Inv
             double[] direction = dir == "positive" ? Geo.Negate(normal) : normal;
 
             double cbd = 0, cbh = 0, csd = 0, csa = 0;
-            if (holeType == "counterbore") { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
+            if (holeType == "counterbore")
+            {
+                if (f.HoleType.ToString() == "kSpotFaceHole")
+                {
+                    try
+                    {
+                        cbd = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDiameter", "CBoreDiameter"), "Value"));
+                        cbh = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDepth", "CBoreDepth"), "Value"));
+                    }
+                    catch (Exception ex) { throw new UnsupportedException(ex.Message); }
+                }
+                else { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
+            }
             if (holeType == "countersink") { csd = (double)f.CSinkDiameter.Value; csa = (double)f.CSinkAngle.Value; }
-            return ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
+            JObj hole = ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
+            if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+            {
+                try { hole.Add("tip_angle_deg", HoleCompatibility.TipAngleDegrees(f, holeType)); }
+                catch (Exception ex) { throw new UnsupportedException(ex.Message); }
+            }
+            return hole;
         }
 
         // ---- parameters, bodies, work geometry ----
