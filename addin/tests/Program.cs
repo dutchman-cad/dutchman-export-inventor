@@ -493,6 +493,9 @@ namespace Dutchman.Export.Tests
                     "split body count " + counts[0] + "->" + counts[1] + " refused");
             Check(SolidFeatureCompatibility.SplitMode("kSplitFacesSplit", null) == "face", "face mode");
             double[] o = { 20, 0, 0 }; double[] n = { 1, 0, 0 };
+            Check(SolidFeatureCompatibility.TrimSide(o, n, new[] { 20.0, -3, -4 }, new[] { 30.0, 3, 4 }) == "positive", "trim positive side");
+            Check(SolidFeatureCompatibility.TrimSide(o, n, new[] { 10.0, -3, -4 }, new[] { 20.0, 3, 4 }) == "negative", "trim negative side");
+            Check(Refusal(delegate { SolidFeatureCompatibility.TrimSide(o, n, new[] { 10.0, -3, -4 }, new[] { 30.0, 3, 4 }); }).Contains("Split_trim"), "ambiguous trim refused");
             string split = W(SolidFeatureCompatibility.SplitBody("t4", "Split1", false, "body", "Body1", o, n));
             Check(split.Contains("\"kind\":\"split\"") && split.Contains("\"body\":\"Body1\"") && split.Contains("\"normal\":[1,0,0]"), "split body: " + split);
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "trim", "Body1", o, n); }) != null, "trim refused");
