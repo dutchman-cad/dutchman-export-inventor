@@ -160,6 +160,10 @@ namespace Dutchman.Export.Inv
                     delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
             if (typeName == "ThickenFeature") return ReadThicken(f, name, suppressed);
+            if (typeName == "BoundaryPatchFeature" || typeName == "StitchFeature" || typeName == "KnitFeature"
+                || typeName == "SculptFeature" || typeName == "TrimFeature" || typeName == "ExtendFeature"
+                || typeName == "TrimSurfaceFeature" || typeName == "ExtendSurfaceFeature")
+                throw new UnsupportedException(SurfaceCompatibility.Refusal(typeName));
             if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
             if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
@@ -1007,7 +1011,45 @@ namespace Dutchman.Export.Inv
                     bool chain = ShellStep("AutomaticFaceChain", delegate { return Convert.ToBoolean(Property(f, "AutomaticFaceChain")); });
                     bool vertical = ShellStep("CreateVerticalSurfaces", delegate { return Convert.ToBoolean(Property(f, "CreateVerticalSurfaces")); });
                     bool blending = ShellStep("AutomaticBlending", delegate { return Convert.ToBoolean(Property(f, "AutomaticBlending")); });
-                    JArr faces = ShellStep("InputFaces", delegate { return FacePoints(Property(f, "InputFaces")); });
+                    object inputFaces = ShellStep("InputFaces", delegate { return Property(f, "InputFaces"); });
+                    if (operation == 20485)
+                    {
+                        // Only a single replayed extrusion has a proven body identity here.
+                        // Name that producer explicitly instead of relying on kernel auto-naming.
+                        JObj producer = null;
+                        foreach (object item in _timeline)
+                        {
+                            JObj row = item as JObj;
+                            if (row == null || Object.Equals(row.Get("suppressed"), true) || Object.Equals(row.Get("kind"), "sketch")) continue;
+                            if (producer != null || !Object.Equals(row.Get("kind"), "extrude") || !Object.Equals(row.Get("operation"), "new"))
+                                throw new InvalidOperationException("ThickenFeature: source body identity requires one preceding new extrusion");
+                            producer = row;
+                        }
+                        if (producer == null) throw new InvalidOperationException("ThickenFeature: no replayed source body; surface-body producers are not mapped");
+                        JArr profiles = producer.Get("profiles") as JArr;
+                        if (profiles == null || profiles.Count != 1 || _partDefinition.SurfaceBodies.Count != 1)
+                            throw new InvalidOperationException("ThickenFeature: source extrusion must produce exactly one solid body");
+                        JArr sources = new JArr();
+                        for (int i = 1; i <= Convert.ToInt32(Property(inputFaces, "Count")); i++)
+                        {
+                            // Inventor 2016 exposes indexed access as get_Item on interop collections.
+                            object selected;
+                            try { selected = inputFaces.GetType().InvokeMember("get_Item", System.Reflection.BindingFlags.InvokeMethod,
+                                null, inputFaces, new object[] { i }); }
+                            catch (Exception) { selected = Indexed(inputFaces, i); }
+                            Face face = selected as Face;
+                            if (face == null || !face.SurfaceBody.IsSolid)
+                                throw new InvalidOperationException("ThickenFeature: InputFaces must belong to the replayed solid; unreplayed surface body refused");
+                            Point point = face.PointOnFace;
+                            sources.Add(new JObj().Add("body", face.SurfaceBody.Name)
+                                .Add("point", Units.Point3Mm(point.X, point.Y, point.Z)));
+                        }
+                        JObj result = SurfaceCompatibility.Thicken(_ctx.NextId(), name, suppressed,
+                            Units.CmToMm(distance), direction, operation, chain, blending, sources);
+                        producer.Add("body_name", ((JObj)sources[0]).Get("body"));
+                        return result;
+                    }
+                    JArr faces = ShellStep("InputFaces", delegate { return FacePoints(inputFaces); });
                     return SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
                         direction, operation, chain, vertical, blending, faces);
                 }
