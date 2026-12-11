@@ -982,7 +982,9 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
                 return Err(format!("{what}: invalid tip_angle_deg {angle}"));
             }
             if hole_type != "simple" && angle < 180.0 {
-                return Err(format!("{what}: conical bottom for {hole_type} is unsupported"));
+                return Err(format!(
+                    "{what}: conical bottom for {hole_type} is unsupported"
+                ));
             }
             p.insert("tip_angle".into(), json!(angle));
             if hole_type == "simple" && angle < 180.0 {
