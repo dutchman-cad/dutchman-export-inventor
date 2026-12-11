@@ -41,6 +41,24 @@ namespace Dutchman.Export
         // The caller supplies the CAD property accessor so this diagnostic contract can
         // be exercised without Inventor. Probe names are not claims of API availability:
         // failed reads are included explicitly and must never authorize emission.
+        // Only missing/null members advance the chain. Once a value is read,
+        // semantic validation belongs to the caller and must not select another alias.
+        public static object ReadAlias(string feature, Func<string, object> read, params string[] paths)
+        {
+            var failures = new List<string>();
+            foreach (string path in paths)
+            {
+                try
+                {
+                    object value = read(path);
+                    if (value != null) return value;
+                    failures.Add(path + "=null");
+                }
+                catch (Exception) { failures.Add(path + "=unavailable"); }
+            }
+            throw new InvalidOperationException(feature + ": no readable member; tried " + String.Join(", ", failures.ToArray()));
+        }
+
         public static string FlangeAudit(bool contour, Func<string, object> read)
         {
             var paths = new List<string> {
