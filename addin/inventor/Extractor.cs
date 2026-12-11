@@ -846,7 +846,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadMirror(PartFeature feature, string name, bool suppressed)
         {
-            object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlane");
+            // Inventor 2016 exposes MirrorPlaneEntity on MirrorFeature itself.
+            object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
             WorkPlane work = entity as WorkPlane;
             if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
             Plane plane = WorkPlaneGeometry(work);

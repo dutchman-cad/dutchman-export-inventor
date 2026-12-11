@@ -259,8 +259,25 @@ namespace Dutchman.Export.Tests
             public int XCount { get { return 99; } }
         }
 
+        // Inventor 2016 has neither Definition nor MirrorPlane on MirrorFeature.
+        public sealed class LegacyMirrorInput
+        {
+            public object MirrorPlaneEntity { get; set; }
+        }
+
         private static void FeatureInputTests()
         {
+            object planeEntity = new object();
+            var mirror = new LegacyMirrorInput { MirrorPlaneEntity = planeEntity };
+            Check(object.ReferenceEquals(EdgeCompatibility.FeatureInput(mirror, "MirrorPlaneEntity"), planeEntity),
+                "Inventor 2016 mirror reads exact plane entity without Definition");
+            try { EdgeCompatibility.FeatureInput(new LegacyMirrorInput(), "MirrorPlaneEntity");
+                Check(false, "missing mirror plane refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("MirrorPlaneEntity"),
+                "missing mirror plane diagnostic names actual member"); }
+            string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
+            Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
+                "mirror preserves offset and oblique geometry in millimetres");
             Check((int)EdgeCompatibility.FeatureInput(new LegacyPatternInput(), "XCount") == 4, "legacy direct input");
             Check((int)EdgeCompatibility.FeatureInput(new PartialPatternInput(), "XCount") == 5, "partial definition fallback");
             Check((int)EdgeCompatibility.FeatureInput(new ModernPatternInput(), "XCount") == 6, "definition wins");
