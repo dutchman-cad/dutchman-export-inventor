@@ -147,6 +147,23 @@ namespace Dutchman.Export.Tests
             Near(rows[3], 40, "X cm to mm");
             Near(rows[7], 20, "Y cm to mm");
             Near(rows[11], 30, "Z cm to mm");
+            foreach (double bad in new[] { 0.0, 2.0 })
+            {
+                try { AssemblyPlacement.Rows((r,c) => c == 4 ? 0 : (r == c ? bad : 0)); Check(false, "non-rigid refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("non-rigid"), "scale/singular refusal"); }
+            }
+            var docs = new JObj().Add("p", new JObj().Add("bodies", new JArr(new JObj().Add("volume_mm3", 1000.0))));
+            var leaf = new JObj().Add("name", "P:1").Add("document", "p").Add("visible", true);
+            var items = new JArr(leaf, new JObj().Add("children", new JArr(leaf)),
+                new JObj().Add("suppressed", true));
+            AssemblyVolume.Validate(docs, items, 2000.0);
+            AssemblyVolume.Validate(docs, items, 2000.1);
+            try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
+            leaf.Add("visible", false);
+            try { AssemblyVolume.Validate(docs, items, 2000); Check(false, "hidden refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("P:1") && ex.Message.Contains("show it"), "hidden refusal actionable"); }
+
         }
         public sealed class FlatHole { public bool FlatBottom { get { return true; } } }
         public sealed class AngleParameter { public double Value { get { return Math.PI * 118 / 180; } } }
@@ -832,7 +849,7 @@ namespace Dutchman.Export.Tests
             joints = new JArr(); refusals = new List<string>();
             ConstraintMapper.Map(new[] { CR("An", "Angle", null, null), CR("Tg", "Tangent", null, null), CR("Tr", "Transitional", null, null),
                                          CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
-            Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:")
+            Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:") && refusals[0].Contains("suppress") && refusals[1].Contains("suppress")
                 && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));

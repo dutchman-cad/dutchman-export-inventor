@@ -917,3 +917,11 @@ fn inventor_expanded_occurrences_match_goldens() {
 fn inventor_thread_reader_matches_golden() {
     check("inventor_thread_reader");
 }
+
+#[test]
+fn assembly_volume_mismatch_refuses_before_emission() {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    model["bodies"] = json!([{"volume_mm3": 999999999.0}]);
+    let error = emit(&model).unwrap_err();
+    assert!(error.contains("assembly volume mismatch") && error.contains("999999999.000000"));
+}
