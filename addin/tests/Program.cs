@@ -921,8 +921,8 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "outer height datum (2016 enum)");
             Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumTangent") == "tangent", "tangent height datum (2016 enum)");
             Check(ModelBuilder.FlangeDefaultBendPosition() == "outside", "2016 flange bend starts at the adjacent face");
-            ModelBuilder.FlangeRequireDistanceExtent("kDistanceExtent");
-            foreach (string ext in new[] { "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
+            ModelBuilder.FlangeRequireDistanceExtent("kFlangeDistanceExtent");
+            foreach (string ext in new[] { "kDistanceExtent", "kFlangeLegacyDistanceExtent", "kFlangeToExtent", "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
             {
                 try { ModelBuilder.FlangeRequireDistanceExtent(ext); Check(false, ext + " flange extent refused"); }
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains(ext), ext + " flange extent refused by name"); }
@@ -994,42 +994,12 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
         }
 
-        public enum FlangeTestDirection { Positive = 20993, Negative = 20994, Symmetric = 20995 }
-        public interface IFlangeTestExtent { FlangeTestDirection SourceSide { get; } }
-        public interface IFlangeOtherExtent { FlangeTestDirection OtherSide { get; } }
-        public sealed class FlangeTestExtent : IFlangeTestExtent
-        {
-            public FlangeTestDirection Value;
-            public bool Unreadable;
-            public FlangeTestDirection SourceSide { get {
-                if (Unreadable) throw new InvalidOperationException("COM getter failed");
-                return Value;
-            } }
-        }
-        public sealed class AmbiguousFlangeExtent : IFlangeTestExtent, IFlangeOtherExtent
-        {
-            public FlangeTestDirection SourceSide { get { return FlangeTestDirection.Positive; } }
-            public FlangeTestDirection OtherSide { get { return FlangeTestDirection.Negative; } }
-        }
-
         private static void FlangeRefusalTests()
         {
-            Type direction = typeof(FlangeTestDirection);
-            Type[] interfaces = { typeof(IFlangeTestExtent), typeof(IFlangeOtherExtent) };
-            var extent = new FlangeTestExtent { Value = FlangeTestDirection.Positive };
-            Check(!FlangeCompatibility.ReadFlip(extent, direction, interfaces), "positive flange side");
-            extent.Value = FlangeTestDirection.Negative;
-            Check(FlangeCompatibility.ReadFlip(extent, direction, interfaces), "negative flange side");
-            extent.Value = FlangeTestDirection.Symmetric;
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(extent, direction, interfaces); }) != null, "symmetric flange refused");
-            extent.Value = (FlangeTestDirection)123;
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(extent, direction, interfaces); }) != null, "unknown flange side refused");
-            extent.Unreadable = true;
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(extent, direction, interfaces); }) != null, "unreadable flange side refused");
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(new object(), direction, interfaces); }) != null, "missing flange side refused");
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(null, direction, interfaces); }) != null, "null flange extent refused");
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(extent, typeof(int), interfaces); }) != null, "invalid direction metadata refused");
-            Check(Refusal(delegate { FlangeCompatibility.ReadFlip(new AmbiguousFlangeExtent(), direction, interfaces); }) != null, "ambiguous flange side refused");
+            Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
+            Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
+            Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");
+            Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(123); }) != null, "unknown flange side refused");
             var attempts = new List<string>();
             object height = ModelBuilder.FlangeRead("height", delegate(string path) {
                 attempts.Add(path);
