@@ -875,3 +875,13 @@ fn extrude_two_tapers_match_golden() {
 fn sheet_flange_inner_matches_golden() {
     check("sheet_flange_inner");
 }
+
+#[test]
+fn rectangular_pattern_inventor_fitted_matches_golden() {
+    check("rectangular_pattern_inventor_fitted");
+}
+
+#[test]
+fn rectangular_pattern_inventor_bodies_matches_golden() {
+    check("rectangular_pattern_inventor_bodies");
+}

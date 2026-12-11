@@ -727,8 +727,12 @@ namespace Dutchman.Export.Inv
         private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
         {
             string compute = EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
-            if (compute != "kIdenticalCompute")
-                throw new UnsupportedException("pattern_compute_type: " + compute);
+            if (circular)
+            {
+                if (compute != "kIdenticalCompute")
+                    throw new UnsupportedException("pattern_compute_type: " + compute);
+            }
+            else ModelBuilder.RectangularPatternOptions(compute, false);
             object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
             JArr parents = new JArr();
             bool? bodies = null;
@@ -775,12 +779,14 @@ namespace Dutchman.Export.Inv
                 {
                     double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Count"));
                     if (axis == "Y" && count == 1) continue;
+                    ModelBuilder.RectangularPatternOptions(compute,
+                        Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
+                            axis + "DirectionMidPlanePattern", axis + "MidPlanePattern")));
                     string mode = EnumName(EdgeCompatibility.FeatureInput(feature, axis + "SpacingType"), "PatternSpacingTypeEnum");
-                    if (mode != "kDefault" && mode != "kFitToPathLength")
-                        throw new UnsupportedException("pattern_spacing_type: " + mode);
+                    bool extent = ModelBuilder.RectangularPatternExtent(mode);
                     double[] vector = PatternVector(EdgeCompatibility.FeatureInput(feature, axis + "DirectionEntity"), out origin);
                     JObj d = ModelBuilder.PatternDirection(vector, count,
-                        ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Spacing")), mode == "kFitToPathLength",
+                        ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Spacing")), extent,
                         Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "Natural" + axis + "Direction")));
                     string suffix = axis == "X" ? "1" : "2";
                     foreach (KeyValuePair<string, object> pair in d.Items)
