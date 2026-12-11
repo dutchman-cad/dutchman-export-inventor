@@ -292,6 +292,7 @@ fn body_remove_matches_golden() {
 #[test]
 fn two_sided_revolve_matches_golden() {
     check("revolve_two_sides");
+    check("revolve_inventor_two_sides");
 }
 
 #[test]

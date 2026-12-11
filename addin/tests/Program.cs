@@ -522,6 +522,34 @@ namespace Dutchman.Export.Tests
             string sweep = W(ModelBuilder.Sweep("w", "Sweep", false, "s", regions, "p",
                 new List<string> { "l2", "a1" }, "parallel", "new"));
             Check(sweep.Contains("\"path\":[\"l2\",\"a1\"]"), "ordered sweep path preserved");
+            Check((int)PathCompatibility.Read(new ModernPatternInput(), "SweepFeature", "Missing", "XCount") == 99,
+                "path reader tries alternate names and prefers feature members");
+            try { PathCompatibility.Read(new object(), "SweepFeature", "Orientation", "ProfileOrientation"); Check(false, "missing path option refused"); }
+            catch (InvalidOperationException ex) {
+                Check(ex.Message.Contains("Definition.Orientation") && ex.Message.Contains("Definition.ProfileOrientation"), "all path spellings named");
+            }
+            foreach (double bad in new[] { Double.NaN, Double.PositiveInfinity, 0.1 })
+            {
+                try { PathCompatibility.SweepOptions("kPathSweepType", bad, 0); Check(false, "twist refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("TwistAngle"), "twist refusal named"); }
+                try { PathCompatibility.SweepOptions("kPathSweepType", 0, bad); Check(false, "taper refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("TaperAngle"), "taper refusal named"); }
+            }
+            try { PathCompatibility.SweepOptions("kPathAndGuideRailSweepType", 0, 0); Check(false, "rail refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kPathAndGuideRailSweepType"), "rail mode named"); }
+            PathCompatibility.SweepOptions("kPathSweepType", 0, 0);
+            Check((int)PathCompatibility.Read(new ModernPatternInput(), "SweepFeature", "Definition.XCount") == 6,
+                "path reader accepts definition members");
+            Check(W(PathCompatibility.RevolveAngles(new JObj(), Math.PI, 0, true)).Contains("\"symmetric\":true"), "symmetric revolve direction retained");
+
+            JObj rev = ModelBuilder.Revolve("r", "Rev", false, "s", regions, "axis", Math.PI / 2, "new");
+            Check(W(PathCompatibility.RevolveAngles(rev, Math.PI / 2, Math.PI / 4, false)).Contains("\"angle2_deg\":45"), "second revolve angle retained");
+            foreach (double bad in new[] { Double.NaN, Double.PositiveInfinity, -1, 2 * Math.PI })
+            {
+                try { PathCompatibility.RevolveAngles(new JObj(), Math.PI, bad, false); Check(false, "invalid second angle refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("AngleTwo"), "second angle refusal named"); }
+            }
+
         }
 
         private static Region Rectangle(double x, double y, double width, double height, string prefix)
