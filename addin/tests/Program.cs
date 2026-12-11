@@ -21,10 +21,11 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing reference refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("Face1")
                 && ex.Message.Contains("Face:") && ex.Message.Contains("ReferenceFace"), "all reference probes named"); }
-            string thread = W(ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", false,
-                "Body1", new[] { 1.0, 0.0, 0.5 }));
-            Check(thread.Contains("\"kind\":\"thread\"") && thread.Contains("[10,0,5]")
-                && thread.Contains("\"modeled\":false"), "cosmetic shared thread with millimetre selector");
+            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "10-32 UNF", false,
+                "Body1", new[] { 1.952158007, -1.418325814, 10.0 });
+                Check(false, "P17e cosmetic replay refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1")
+                && ex.Message.Contains("CosmeticReplay"), "P17e warning named"); }
             try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", true, "Body1", new[] { 1.0, 0.0, 0.5 });
                 Check(false, "modeled thread refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1") && ex.Message.Contains("Modeled"), "modeled refusal named"); }
@@ -72,6 +73,14 @@ namespace Dutchman.Export.Tests
 
         private static void BooleanBodyScopeTests()
         {
+            object a = new object(), b = new object(), c = new object();
+            SolidFeatureCompatibility.CheckAffectedBodies(new[] { a, b }, new[] { b, a });
+            foreach (var selected in new[] { new object[0], new[] { b }, new[] { a, c }, new[] { a, a } })
+            {
+                try { SolidFeatureCompatibility.CheckAffectedBodies(selected, new[] { a, b });
+                    Check(false, "subset or invalid scope refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("BooleanBodyScope"), "scope warning named"); }
+            }
             // P20b: two 2000 mm3 blocks, but only Solid2 participates in Extrusion3.
             // An unscoped replay cuts both to 1750 mm3 instead of preserving Solid1.
             foreach (string operation in new[] { "join", "cut", "intersect" })

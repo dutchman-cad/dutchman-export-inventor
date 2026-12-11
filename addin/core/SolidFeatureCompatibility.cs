@@ -25,6 +25,17 @@ namespace Dutchman.Export
                     " with " + solidBodyCount + " solid bodies; affected-body selection has no verified exact replay mapping");
         }
 
+        // RCW equality compares COM identity, not body names or just cardinality.
+        public static void CheckAffectedBodies(System.Collections.Generic.IList<object> affected,
+            System.Collections.Generic.IList<object> solids)
+        {
+            var actual = affected == null ? new System.Collections.Generic.HashSet<object>()
+                : new System.Collections.Generic.HashSet<object>(affected);
+            if (solids == null || solids.Count == 0 || actual.Count == 0
+                || actual.Count != affected.Count || !actual.SetEquals(solids))
+                throw new InvalidOperationException("BooleanBodyScope: affected-body selection is unreadable or a subset; source-to-replay body names are not established");
+        }
+
         public static JObj Combine(string id, string name, bool suppressed, string target,
             System.Collections.Generic.IList<string> tools, string operation, bool keepTools)
         {
