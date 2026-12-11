@@ -6,6 +6,7 @@ All notable changes to this project are listed here.
 
 ### Command line and install
 
+- The installer says when the folder passed with -InventorPath has no Inventor in it, and which folder to pass instead.
 - The installer runs on Windows PowerShell 4.0 and installs nothing when a step fails. The export button writes the file name you chose.
 - Ship source releases with a Windows installer that compiles against the local Inventor interop, a batch exporter, and checksums.
 
