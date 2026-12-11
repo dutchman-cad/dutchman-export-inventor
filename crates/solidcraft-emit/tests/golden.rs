@@ -865,3 +865,11 @@ fn extrude_two_tapers_match_golden() {
     check("extrude_two_tapers");
     check("extrude_two_tapers_zero");
 }
+
+#[test]
+fn inventor_expanded_occurrences_match_goldens() {
+    check("assembly_rectangular_occurrences");
+    check("assembly_circular_occurrences");
+    check("assembly_feature_based_occurrences");
+    check("assembly_mirrored_occurrences");
+}

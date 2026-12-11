@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Inventor;
 namespace Dutchman.Export.Inv
 {
-    // Occurrences includes expanded pattern elements; never walk OccurrencePatterns too.
+    // Merge evaluated pattern elements with Occurrences exactly once per occurrence name.
     public sealed class AssemblyExtractor
     {
         private readonly Inventor.Application app;
@@ -92,6 +92,43 @@ namespace Dutchman.Export.Inv
             return new ConstraintEntity { Kind = kind, Point = p, Dir = dir, Occurrence = occ == null ? null : occ.Name, Description = description };
         }
 
+        private List<ComponentOccurrence> ExpandedOccurrences(AssemblyComponentDefinition def)
+        {
+            var all = new List<ComponentOccurrence>();
+            foreach (ComponentOccurrence occ in def.Occurrences) all.Add(occ);
+            foreach (dynamic pattern in def.OccurrencePatterns)
+            {
+                string name = (string)pattern.Name;
+                try
+                {
+                    if ((bool)pattern.Suppressed) continue;
+                    string type = pattern.Type.ToString();
+                    if (!OccurrencePatternCompatibility.Supported(type))
+                        throw new InvalidOperationException(name + ": unsupported occurrence pattern " + type);
+                    var elements = OccurrencePatternCompatibility.Collection(name, alias => {
+                        if (alias == "OccurrencePatternElements") return (object)pattern.OccurrencePatternElements;
+                        return (object)pattern.PatternElements;
+                    }, "OccurrencePatternElements", "PatternElements");
+                    foreach (dynamic element in elements)
+                    {
+                        if ((bool)element.Suppressed) continue;
+                        var occurrences = OccurrencePatternCompatibility.Collection(name, alias => {
+                            if (alias == "Occurrences") return (object)element.Occurrences;
+                            return (object)element.ComponentOccurrences;
+                        }, "Occurrences", "ComponentOccurrences");
+                        foreach (object value in occurrences)
+                        {
+                            var occurrence = value as ComponentOccurrence;
+                            if (occurrence == null) throw new InvalidOperationException(name + ": pattern element is not a ComponentOccurrence");
+                            all.Add(occurrence);
+                        }
+                    }
+                }
+                catch (Exception ex) { refusals.Add(name + ": " + ex.Message); }
+            }
+            return OccurrencePatternCompatibility.Unique(all, occ => occ.Name);
+        }
+
         private JArr Walk(AssemblyComponentDefinition def, int depth)
         {
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
@@ -112,13 +149,17 @@ namespace Dutchman.Export.Inv
             }
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
             var result = new JArr();
-            foreach (ComponentOccurrence occ in def.Occurrences)
+            foreach (ComponentOccurrence occ in ExpandedOccurrences(def))
             {
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
                 result.Add(item);
                 if (occ.Suppressed) continue; // suppressed references can be unresolved
-                item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
-                    .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
+                try
+                {
+                    item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
+                        .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
+                }
+                catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); continue; }
                 if (occ.AppearanceSourceType.ToString().IndexOf("Occurrence", StringComparison.OrdinalIgnoreCase) >= 0)
                     refusals.Add(occ.Name + ": assembly occurrence appearance override is not translated");
                 if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
