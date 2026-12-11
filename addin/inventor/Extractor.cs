@@ -624,12 +624,14 @@ namespace Dutchman.Export.Inv
             double height = Convert.ToDouble(ReadFlangeField(d, "height distance",
                 "HeightExtent.Distance.Value", "HeightExtent.Height.Value", "HeightExtent.Distance"),
                 System.Globalization.CultureInfo.InvariantCulture);
-            string directionName = EnumName(ReadFlangeField(d, "direction",
-                "HeightExtent.Direction", "HeightExtentDirection", "FlangeDirection", "Direction"), "PartFeatureExtentDirectionEnum");
             bool flip;
-            if (directionName == "kPositiveExtentDirection") flip = false;
-            else if (directionName == "kNegativeExtentDirection") flip = true;
-            else throw new UnsupportedException("flange direction has no exact mapping: " + directionName);
+            try
+            {
+                var interop = typeof(PartFeature).Assembly;
+                flip = FlangeCompatibility.ReadFlip(ReadFlangeField(d, "height extent", "HeightExtent"),
+                    typeof(PartFeatureExtentDirectionEnum), interop.GetTypes());
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             double radius = Convert.ToDouble(ReadFlangeField(d, "bend radius", "BendRadius.Value", "BendRadius"), System.Globalization.CultureInfo.InvariantCulture);
             JObj parameters;
             try
