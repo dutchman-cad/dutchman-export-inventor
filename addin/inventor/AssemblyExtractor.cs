@@ -325,6 +325,14 @@ namespace Dutchman.Export.Inv
                 try { point = intent.PointOnEdge; }
                 catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { point = null; }
             }
+            if (point == null)
+            {
+                // Some intents (IntentType 58118 seen) carry the evaluated point itself as Intent.
+                object direct = null;
+                try { direct = (object)intent.Intent; }
+                catch (Exception) { direct = null; }
+                if (direct is Point) point = direct;
+            }
             if (point != null) entity.Point = Pt(point);
             else if (entity.Kind != "point")
             {
@@ -335,7 +343,8 @@ namespace Dutchman.Export.Inv
                     object raw = intent.Intent;
                     // COM returns enum-valued variants as integers in Inventor 2016.
                     value = raw is int || raw is PointIntentEnum
-                        ? ((PointIntentEnum)Convert.ToInt32(raw)).ToString() : Convert.ToString(raw);
+                        ? ((PointIntentEnum)Convert.ToInt32(raw)).ToString()
+                        : raw is Face ? "Face" : raw is Edge ? "Edge" : raw is Vertex ? "Vertex" : Convert.ToString(raw);
                 }
                 catch (Exception) { }
                 throw new InvalidOperationException(JointCompatibility.MissingPoint(entity.Description, type, value));
