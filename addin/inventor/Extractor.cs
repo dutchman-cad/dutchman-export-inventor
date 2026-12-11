@@ -354,7 +354,7 @@ namespace Dutchman.Export.Inv
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
-                                throw new UnsupportedException("profile_region_selection_mismatch: trimmed curved profiles require exact region picks");
+                                needsPoints = true;
                             }
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": profile curve " + id + ": " + ex.Message); }
@@ -382,6 +382,19 @@ namespace Dutchman.Export.Inv
                                 Min = lo + shift*2*Math.PI, Max = hi + shift*2*Math.PI,
                                 Start = new[] { a.X,a.Y }, End = new[] { b.X,b.Y } });
                     }
+                    if (segment != null)
+                    {
+                        Point2d a = segment.StartPoint, b = segment.EndPoint;
+                        loop.Boundary.Add(new[] { a.X,a.Y,b.X,b.Y });
+                    }
+                    else if (arcPiece != null)
+                        ModelBuilder.AddArcBoundary(loop, arcPiece.Center.X, arcPiece.Center.Y, arcPiece.Radius,
+                            Math.Atan2(arcPiece.StartPoint.Y-arcPiece.Center.Y, arcPiece.StartPoint.X-arcPiece.Center.X), arcPiece.SweepAngle);
+                    else
+                    {
+                        Circle2d circle = (Circle2d)pe.Curve;
+                        ModelBuilder.AddArcBoundary(loop, circle.Center.X, circle.Center.Y, circle.Radius, 0, 2*Math.PI);
+                    }
                     loop.Curves.Add(id);
                 }
                 current.Loops.Add(loop);
@@ -400,7 +413,8 @@ namespace Dutchman.Export.Inv
                 try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
                 catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
             }
-            if (needsPoints) throw new UnsupportedException(planar.Name + ": profile_region_selection_mismatch: mixed curved and trimmed boundaries require exact picks");
+            if (needsPoints || _profileOnly)
+                foreach (Region region in regions) region.Point = ModelBuilder.InteriorPoint(region);
             foreach (Region region in regions) region.SourceRegionCount = regions.Count;
             return regions;
         }
@@ -908,8 +922,11 @@ namespace Dutchman.Export.Inv
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions;
             _profileOnly = true;
+            // f.Profile enumerates only the feature-selected ProfilePaths.
             try { regions = ReadProfile(profile, out sb, out sk); }
             finally { _profileOnly = false; }
+            foreach (Region region in regions)
+                if (region.Point == null) region.Point = ModelBuilder.InteriorPoint(region);
             string op = Operation(f.Operation);
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");

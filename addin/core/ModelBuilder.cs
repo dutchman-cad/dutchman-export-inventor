@@ -9,6 +9,8 @@ namespace Dutchman.Export
     {
         public bool Outer;
         public List<string> Curves = new List<string>();
+        public List<double[]> Boundary = new List<double[]>();
+        public double BoundaryError;
         public List<BoundaryPiece> Pieces = new List<BoundaryPiece>();
 
         public Loop(bool outer) { Outer = outer; }
@@ -138,6 +140,50 @@ namespace Dutchman.Export
                 plane.Add("offset_mm", offset);
             }
             return plane;
+        }
+
+        // Chords approximate only the containment query, never the exported geometry.
+        // Clearance exceeds the arc sagitta, so accepted points are inside the true boundary.
+        public static void AddArcBoundary(Loop loop, double x, double y, double radius, double start, double sweep)
+        {
+            int n = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweep) / 0.006));
+            loop.BoundaryError = Math.Max(loop.BoundaryError, radius * (1 - Math.Cos(Math.Abs(sweep) / n / 2)));
+            for (int i = 0; i < n; i++)
+            {
+                double a = start + sweep*i/n, b = start + sweep*(i+1)/n;
+                loop.Boundary.Add(new[] { x+radius*Math.Cos(a), y+radius*Math.Sin(a),
+                    x+radius*Math.Cos(b), y+radius*Math.Sin(b) });
+            }
+        }
+
+        public static double[] InteriorPoint(Region region)
+        {
+            var edges = region.Loops.SelectMany(l => l.Boundary).ToList();
+            if (edges.Count == 0) throw new InvalidOperationException("empty region boundary");
+            double scale = edges.Max(e => Math.Max(Math.Abs(e[2]-e[0]), Math.Abs(e[3]-e[1])));
+            double margin = Math.Max(1e-7, Math.Max(scale*1e-7, region.Loops.Max(l => l.BoundaryError)*4));
+            foreach (double[] edge in edges)
+            {
+                double dx = edge[2]-edge[0], dy = edge[3]-edge[1], length = Math.Sqrt(dx*dx+dy*dy);
+                if (length == 0) continue;
+                for (double offset = length/4; offset > margin*2; offset /= 2)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double x = (edge[0]+edge[2])/2-side*dy/length*offset;
+                    double y = (edge[1]+edge[3])/2+side*dx/length*offset;
+                    bool inside = false, safe = true;
+                    foreach (double[] e in edges)
+                    {
+                        if ((e[1]>y) != (e[3]>y) && x < e[0]+(y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+                        double vx=e[2]-e[0], vy=e[3]-e[1], d=vx*vx+vy*vy;
+                        double t=d==0 ? 0 : Math.Max(0, Math.Min(1, ((x-e[0])*vx+(y-e[1])*vy)/d));
+                        double ax=x-e[0]-t*vx, ay=y-e[1]-t*vy;
+                        if (ax*ax+ay*ay <= margin*margin) { safe=false; break; }
+                    }
+                    if (safe && inside) return new[] { x,y };
+                }
+            }
+            throw new InvalidOperationException("no interior point with verified boundary clearance");
         }
 
         public static JArr Profiles(IList<Region> regions)
