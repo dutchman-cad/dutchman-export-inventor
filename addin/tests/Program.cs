@@ -42,6 +42,21 @@ namespace Dutchman.Export.Tests
             PathFeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
+            {
+                int attempts = 0;
+                string reason = ModelBuilder.FeatureReadRefusal(feature, delegate(string path) {
+                    attempts++;
+                    if (attempts == 1) throw new InvalidOperationException("private source");
+                    return attempts == 2 ? null : new object();
+                });
+                Check(attempts == 4, feature + " attempts every source field");
+                Check(reason.Contains(feature) && reason.Contains("=unavailable") && reason.Contains("=null")
+                    && reason.Contains("=read") && !reason.Contains("private source"), feature + " safe named refusal");
+            }
+            Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
+            Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
+
             Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
             Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("height"), 20, "flange height mm");
