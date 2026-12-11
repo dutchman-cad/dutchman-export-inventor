@@ -412,6 +412,18 @@ namespace Dutchman.Export.Tests
                                          CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
             Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:")
                 && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
+            foreach (string type in new[] { "Mate", "Flush", "Insert" })
+            {
+                foreach (bool missingA in new[] { true, false })
+                {
+                    joints = new JArr(); refusals = new List<string>();
+                    var entity = CE("plane", "A:1", o, z);
+                    ConstraintMapper.Map(new[] { CR("Unread", type, missingA ? null : entity, missingA ? entity : null) }, joints, refusals);
+                    Check(joints.Count == 0 && refusals.Count == 1 &&
+                        refusals[0] == "Unread: " + type + " constraint has an operand that could not be read",
+                        type + " missing operand refused before geometry");
+                }
+            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");

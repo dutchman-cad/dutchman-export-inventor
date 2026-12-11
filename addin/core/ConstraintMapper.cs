@@ -40,6 +40,7 @@ namespace Dutchman.Export
             var groups = new Dictionary<string, List<ConstraintRecord>>();
             foreach (ConstraintRecord r in records)
             {
+                // Refuse unsupported types before inspecting their potentially unread operands.
                 string unsupported = UnsupportedType(r);
                 if (unsupported != null) { refusals.Add(unsupported); continue; }
                 string why = Operands(r);
@@ -160,7 +161,9 @@ namespace Dutchman.Export
 
         private static JObj Joint(string name, string type, ConstraintEntity a, ConstraintEntity b)
         {
-            double[] z = Unit(a.Dir);
+            // A point mate has no direction. A ball joint leaves all rotations free,
+            // so use the same arbitrary orthonormal frame for both occurrences.
+            double[] z = type == "ball" ? new[] { 0.0, 0, 1 } : Unit(a.Dir);
             double[] x = Perpendicular(z);
             return new JObj().Add("name", name).Add("type", type).Add("as_built", true)
                 .Add("a", Frame(a.Occurrence, a.Point, x, z)).Add("b", Frame(b.Occurrence, a.Point, x, z));
