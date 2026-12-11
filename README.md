@@ -40,7 +40,7 @@ The release contains source and the Rust module executable; it includes no Autod
 If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2025" -Version 2025`.
 The installer prints the per-user installation folder and uninstall instructions.
 Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
-If the installer fails, it installs nothing and says why.
+A failed install says why and leaves nothing behind.
 
 ## Use
 
