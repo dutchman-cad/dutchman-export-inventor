@@ -1576,7 +1576,7 @@ namespace Dutchman.Export.Inv
                             double a = LoftPointDistance(point, sketch.SketchToModelSpace(line.StartSketchPoint.Geometry));
                             double b = LoftPointDistance(point, sketch.SketchToModelSpace(line.EndSketchPoint.Geometry));
                             if (a > 1e-8 && b > 1e-8) continue;
-                            anchor = LoftWallCompatibility.EndpointConnector(SketchFor(sketch).Find(KeyOf(line)), a, b);
+                            anchor = LoftWallCompatibility.EndpointConnector(SketchFor(sketch).Find(KeyOf((SketchEntity)line)), a, b);
                             break;
                         }
                     if (anchor == null)
