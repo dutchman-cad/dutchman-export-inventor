@@ -1,6 +1,9 @@
 # Clicks "Allow" on Inventor's unsigned add-in prompt, but only for OUR recorded Inventor pid and only when the prompt is about
 # the Dutchman Export add-in. Loops for up to $Minutes. Log: allow-addin.log beside this script.
-param([int]$Minutes = 6)
+# -GuardDir: folder with inv-guard.ps1; -GuardBase: folder the guard keeps its pid files in.
+param([int]$Minutes = 6,
+      [Parameter(Mandatory=$true)][string]$GuardDir,
+      [Parameter(Mandatory=$true)][string]$GuardBase)
 $cs = @'
 using System;using System.Text;using System.Runtime.InteropServices;
 public class A{
@@ -28,11 +31,11 @@ public class A{
 }
 '@
 Add-Type -TypeDefinition $cs
-. 'C:\Users\Ray\FixtureBuilder\runner\inv-guard.ps1'
+. (Join-Path $GuardDir 'inv-guard.ps1')
 $log = Join-Path $PSScriptRoot 'allow-addin.log'
 $end = (Get-Date).AddMinutes($Minutes); $last = ''; $loggedNoPid = $false
 while ((Get-Date) -lt $end) {
-  $p = Get-OwnPid 'C:\Users\Ray\FixtureBuilder'
+  $p = Get-OwnPid $GuardBase
   if ($p) { $r = [A]::Run([uint32]$p).Trim(); if ($r -and $r -ne $last) { Add-Content $log ("{0} pid {1}`n{2}" -f (Get-Date -Format o), $p, $r); $last = $r } }
   elseif (-not $loggedNoPid) { Add-Content $log ("{0} no own pid yet" -f (Get-Date -Format o)); $loggedNoPid = $true }
   Start-Sleep 3
