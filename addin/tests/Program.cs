@@ -45,6 +45,47 @@ namespace Dutchman.Export.Tests
             Check(r > 1+1e-6 && r < 4-1e-6, "annulus avoids hole and boundaries");
         }
 
+        public sealed class OldChamfer { public double Distance { get { return 0.2; } } }
+        public sealed class NewChamfer { public string ChamferType { get { return "new-kind"; } } }
+        public sealed class FeatureChamfer { public string DefinitionType { get { return "feature-kind"; } } }
+        public sealed class TwoChamfer
+        {
+            public double Distance1 { get { return 1; } }
+            public double Distance2 { get { return 2; } }
+        }
+        public sealed class AngleChamfer { public double Angle { get { return 0.5; } } }
+        public sealed class RollbackEdgeSet
+        {
+            public bool RolledBack;
+            public int Edges { get { if (!RolledBack) throw new InvalidOperationException("consumed"); return 3; } }
+        }
+        private static void CompatibilityTests()
+        {
+            var failures = new List<string>();
+            Func<object, string> name = delegate(object value) { return (string)value; };
+            Check(EdgeCompatibility.ChamferKind(new FeatureChamfer(), new NewChamfer(), name, failures) == "new-kind" && failures.Count == 0, "definition type takes priority");
+            Check(EdgeCompatibility.ChamferKind(new FeatureChamfer(), new OldChamfer(), name, failures) == "feature-kind", "feature type fallback");
+            failures.Clear();
+            Check(EdgeCompatibility.ChamferKind(new object(), new OldChamfer(), name, failures) == "kEqualDistanceChamfer", "2016 Distance signature");
+            Check(failures[0].Contains("Definition.ChamferType"), "failed property and step retained");
+            Check(EdgeCompatibility.ChamferKind(new object(), new TwoChamfer(), name, failures) == "kTwoDistancesChamfer", "two distance signature");
+            Check(EdgeCompatibility.ChamferKind(new object(), new AngleChamfer(), name, failures) == "kDistanceAndAngleChamfer", "angle signature");
+            try { EdgeCompatibility.ChamferKind(new object(), new object(), name, failures); Check(false, "missing kind refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.Distance"), "missing kind names probes"); }
+            var edges = new RollbackEdgeSet();
+            try { int unused = edges.Edges; Check(unused < 0, "final edges should fail"); }
+            catch (InvalidOperationException) { Check(true, "consumed edges fail before rollback"); }
+            int count = EdgeCompatibility.WithRollback(delegate { edges.RolledBack = true; },
+                delegate { edges.RolledBack = false; }, delegate { return edges.Edges; });
+            Check(count == 3 && !edges.RolledBack, "rollback reads edges and restores");
+            try { EdgeCompatibility.WithRollback<int>(delegate { edges.RolledBack = true; },
+                delegate { edges.RolledBack = false; }, delegate { throw new InvalidOperationException("read"); }); }
+            catch (InvalidOperationException) { Check(!edges.RolledBack, "failed read restores"); }
+            try { EdgeCompatibility.WithRollback<int>(delegate { edges.RolledBack = true; throw new InvalidOperationException("move"); },
+                delegate { edges.RolledBack = false; }, delegate { return 0; }); }
+            catch (InvalidOperationException) { Check(!edges.RolledBack, "failed marker move restores"); }
+        }
+
         public static int Main()
         {
             var one = new List<Region> { new Region() };
@@ -55,6 +96,7 @@ namespace Dutchman.Export.Tests
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();
+            CompatibilityTests();
             PatternTests();
             UnitTests();
             JsonTests();

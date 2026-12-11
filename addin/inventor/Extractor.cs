@@ -13,6 +13,7 @@ namespace Dutchman.Export.Inv
         private readonly JArr _timeline = new JArr();
         private bool _hasBody;
         private bool _profileOnly;
+        private PartComponentDefinition _partDefinition;
         private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app)
@@ -27,6 +28,7 @@ namespace Dutchman.Export.Inv
         public JObj Extract(PartDocument doc)
         {
             PartComponentDefinition def = doc.ComponentDefinition;
+            _partDefinition = def;
             JArr parameters = new JArr();
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
@@ -451,8 +453,7 @@ namespace Dutchman.Export.Inv
         // A missing property fails the whole feature; never substitute a style default.
         private static object Property(object source, string name)
         {
-            return source.GetType().InvokeMember(name,
-                System.Reflection.BindingFlags.GetProperty, null, source, null);
+            return EdgeCompatibility.Property(source, name);
         }
 
         private static object FeatureProperty(object source, string path)
@@ -688,8 +689,12 @@ namespace Dutchman.Export.Inv
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
             object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
-            string type = EdgeRead("Chamfer", "Definition.ChamferType", delegate {
-                return EnumName(Property(definition, "ChamferType"), "ChamferTypeEnum"); });
+            var failures = new List<string>();
+            string type = EdgeRead("Chamfer", "type fallback chain", delegate {
+                return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
+                    return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
+            foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
+            if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
             // Do not read equal-distance-only properties on other definitions.
             if (type != "kEqualDistanceChamfer")
                 throw new UnsupportedException("Chamfer_definition: " + type + ": reference face is not mapped exactly");
@@ -950,6 +955,77 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
+            var failures = new List<string>();
+            // Capture both neighbours before changing the marker, preserving a middle-of-tree position.
+            PartFeature before = null, after = null;
+            bool captured = false;
+            try
+            {
+                EdgeRead("Fillet", "GetEndOfPartPosition (capture)", delegate {
+                    object[] neighbours = new object[] { null, null };
+                    var modifier = new System.Reflection.ParameterModifier(2);
+                    modifier[0] = true; modifier[1] = true;
+                    _partDefinition.GetType().InvokeMember("GetEndOfPartPosition",
+                        System.Reflection.BindingFlags.InvokeMethod, null, _partDefinition, neighbours,
+                        new[] { modifier }, null, null);
+                    before = neighbours[0] as PartFeature;
+                    after = neighbours[1] as PartFeature;
+                    if ((neighbours[0] != null && before == null) || (neighbours[1] != null && after == null))
+                        throw new InvalidOperationException("marker neighbours are not PartFeature objects");
+                    return true; });
+                captured = true;
+            }
+            catch (Exception ex) { failures.Add(ex.Message); }
+            if (captured)
+            {
+                // A restoration failure must escape: do not continue exporting a modified history.
+                bool restored = false;
+                try { return EdgeCompatibility.WithRollback(delegate {
+                    EdgeRead("Fillet", "SetEndOfPart(true) (rollback)", delegate { f.SetEndOfPart(true); return true; });
+                }, delegate {
+                    EdgeRead("Fillet", "SetEndOfPart (restore original marker)", delegate {
+                        if (before != null) before.SetEndOfPart(false);
+                        else if (after != null) after.SetEndOfPart(true);
+                        else _partDefinition.SetEndOfPartToTopOrBottom(false);
+                        return true;
+                    });
+                    restored = true;
+                }, delegate {
+                    return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, ReadFilletSets(f));
+                }); }
+                catch (Exception ex)
+                {
+                    if (!restored) throw;
+                    failures.Add(ex.Message);
+                }
+            }
+            // Feature input edges are safe only for a single constant-radius set.
+            try
+            {
+                FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition (input fallback)", delegate { return f.FilletDefinition; });
+                int count = EdgeRead("Fillet", "EdgeSetCount (input fallback)", delegate { return fd.EdgeSetCount; });
+                if (count != 1) throw new UnsupportedException("FilletFeature.Edges fallback requires one constant-radius EdgeSet");
+                var es = EdgeRead("Fillet", "EdgeSetItem[1] (input fallback)", delegate { return fd.EdgeSetItem[1]; }) as FilletConstantRadiusEdgeSet;
+                if (es == null) throw new UnsupportedException("Fillet EdgeSetItem[1]: variable radius input fallback unsupported");
+                var edges = EdgeRead("Fillet", "FilletFeature.Edges (input fallback)", delegate { return (EdgeCollection)Property(f, "Edges"); });
+                var points = new List<double[]>();
+                int n = EdgeRead("Fillet", "FilletFeature.Edges.Count (input fallback)", delegate { return edges.Count; });
+                for (int i = 1; i <= n; i++)
+                    points.Add(EdgeRead("Fillet", "FilletFeature.Edges.PointOnEdge (input fallback)", delegate { return PointOn((Edge)edges[i]); }));
+                double radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; });
+                foreach (string failure in failures) _ctx.Warn(name + ": " + failure);
+                return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) });
+            }
+            catch (Exception ex)
+            {
+                throw new UnsupportedException(string.Join("; ", failures) + "; " + ex.Message +
+                    "; FilletFeature.Faces fallback refused: generated face boundaries do not identify consumed input edges exactly");
+            }
+        }
+
+        private List<KeyValuePair<double, List<double[]>>> ReadFilletSets(FilletFeature f)
+        {
             FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition", delegate { return f.FilletDefinition; });
             if (EdgeRead("Fillet", "FilletDefinition.FilletType", delegate { return fd.FilletType; }) != FilletTypeEnum.kEdgeFillet) throw new UnsupportedException("a face or full-round fillet");
             List<KeyValuePair<double, List<double[]>>> sets = new List<KeyValuePair<double, List<double[]>>>();
@@ -966,7 +1042,7 @@ namespace Dutchman.Export.Inv
                 }
                 sets.Add(new KeyValuePair<double, List<double[]>>(EdgeRead("Fillet", "EdgeSet.Radius.Value", delegate { return (double)es.Radius.Value; }), pts));
             }
-            return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+            return sets;
         }
 
         /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>
