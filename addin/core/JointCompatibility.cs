@@ -1,0 +1,59 @@
+using System;
+
+namespace Dutchman.Export
+{
+    // Origin geometry is resolved by the Inventor adapter in assembly coordinates, in mm.
+    public static class JointCompatibility
+    {
+        public static string Kind(string type)
+        {
+            switch (type)
+            {
+                case "kRigidJointType": return "rigid";
+                case "kRotationalJointType": return "revolute";
+                case "kSliderJointType": return "slider";
+                case "kCylindricalJointType": return "cylindrical";
+                case "kPlanarJointType": return "planar";
+                case "kBallJointType": return "ball";
+                default: throw new InvalidOperationException("unsupported assembly joint type " + type);
+            }
+        }
+
+        public static JObj Frame(ConstraintEntity e, string kind)
+        {
+            if (e == null || String.IsNullOrEmpty(e.Occurrence) || e.Point == null || e.Point.Length != 3)
+                throw new InvalidOperationException("joint origin is not on a top-level occurrence");
+            foreach (double n in e.Point) if (Double.IsNaN(n) || Double.IsInfinity(n))
+                throw new InvalidOperationException("non-finite joint origin");
+            if (e.Kind != "point" && e.Kind != "axis" && e.Kind != "plane")
+                throw new InvalidOperationException("unsupported joint origin geometry " + e.Description);
+            if (e.Kind == "point" && kind != "rigid" && kind != "ball")
+                throw new InvalidOperationException("point origin has no joint axis for " + kind);
+            double[] z = e.Kind == "point" ? new[] { 0.0, 0, 1 } : Unit(e.Dir);
+            // Choose a stable perpendicular, including for axes parallel to world X.
+            double[] seed = Math.Abs(z[0]) < 0.8 ? new[] { 1.0, 0, 0 } : new[] { 0.0, 1, 0 };
+            double dot = seed[0]*z[0] + seed[1]*z[1] + seed[2]*z[2];
+            double[] x = Unit(new[] { seed[0]-dot*z[0], seed[1]-dot*z[1], seed[2]-dot*z[2] });
+            return new JObj().Add("occurrence", e.Occurrence).Add("point", e.Point).Add("x", x).Add("z", z);
+        }
+
+        private static double[] Unit(double[] v)
+        {
+            if (v == null || v.Length != 3) throw new InvalidOperationException("missing joint axis");
+            double length = Math.Sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+            if (Double.IsNaN(length) || Double.IsInfinity(length) || length < 1e-12)
+                throw new InvalidOperationException("invalid joint axis");
+            return new[] { v[0]/length, v[1]/length, v[2]/length };
+        }
+
+        public static JArr Bounds(bool enabled, double low, double high, bool angular)
+        {
+            if (!enabled) return null;
+            double scale = angular ? 180 / Math.PI : 10;
+            low *= scale; high *= scale;
+            if (Double.IsNaN(low) || Double.IsInfinity(low) || Double.IsNaN(high) || Double.IsInfinity(high) || low > high)
+                throw new InvalidOperationException("invalid joint limits");
+            return new JArr(low, high);
+        }
+    }
+}

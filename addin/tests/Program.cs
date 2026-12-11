@@ -10,6 +10,42 @@ namespace Dutchman.Export.Tests
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
         public sealed class LegacyThreadInfo { public string Designation { get { return "M20"; } } }
+        private static void AssemblyJointTests()
+        {
+            string[] types = { "Rigid", "Rotational", "Slider", "Cylindrical", "Planar", "Ball" };
+            string[] kinds = { "rigid", "revolute", "slider", "cylindrical", "planar", "ball" };
+            for (int i = 0; i < types.Length; ++i)
+            {
+                string kind = JointCompatibility.Kind("k" + types[i] + "JointType");
+                Check(kind == kinds[i], "joint type " + types[i]);
+                foreach (double[] axis in new[] { new[] { 1.0, 0, 0 }, new[] { 0.0, 0, -2 }, new[] { 2.0, 3, 4 } })
+                {
+                    var e = new ConstraintEntity { Kind = "axis", Point = new[] { 12.0, -34, 56 }, Dir = axis, Occurrence = "Block:2" };
+                    JObj frame = JointCompatibility.Frame(e, kind);
+                    double[] x = (double[])frame.Get("x"), z = (double[])frame.Get("z");
+                    double dot = 0, xx = 0, zz = 0;
+                    for (int j = 0; j < 3; ++j) { dot += x[j]*z[j]; xx += x[j]*x[j]; zz += z[j]*z[j]; }
+                    Check(Math.Abs(dot) < 1e-12 && Math.Abs(xx-1) < 1e-12 && Math.Abs(zz-1) < 1e-12, types[i] + " orthonormal frame");
+                    Check(((double[])frame.Get("point"))[1] == -34, types[i] + " assembly space point");
+                    Check((string)frame.Get("occurrence") == "Block:2", types[i] + " owner");
+                }
+            }
+            JArr angle = JointCompatibility.Bounds(true, -Math.PI/2, Math.PI, true);
+            Check(Math.Abs((double)angle[0]+90) < 1e-10 && Math.Abs((double)angle[1]-180) < 1e-10, "joint radians to degrees");
+            JArr distance = JointCompatibility.Bounds(true, -2, 3, false);
+            Check((double)distance[0] == -20 && (double)distance[1] == 30, "joint cm to mm");
+            Check(JointCompatibility.Bounds(false, 0, 0, false) == null, "unbounded channel");
+            foreach (string geometry in new[] { "other", "point", "axis" })
+            {
+                try
+                {
+                    JointCompatibility.Frame(new ConstraintEntity { Kind = geometry, Point = new double[3], Dir = new double[3], Occurrence = "Block:1" }, "slider");
+                    Check(false, "ambiguous or degenerate origin refused");
+                }
+                catch (InvalidOperationException) { }
+            }
+        }
+
         private static void ThreadChamferTests()
         {
             ThreadChamferCompatibility.CheckSetback("Chamfer1", new NoSetbackChamfer());
@@ -892,6 +928,7 @@ namespace Dutchman.Export.Tests
             OccurrencePatternTests();
             AssemblyPlacementTests();
             ConstraintMapperTests();
+            AssemblyJointTests();
             StoredShapeTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };

@@ -6,9 +6,13 @@ All notable changes to this project are listed here.
 
 ### Assemblies
 
+- Map Inventor assembly joints to shared as-built joints with evaluated origin frames and limits; try referenced document descriptors before occurrence definitions.
+
 - Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
 
 ### Docs
+
+- Document Inventor joint mappings and validation requirements in docs/inventor-joints.md.
 
 - Document assembly name scoping, placement metadata, and the collision replay fixture in docs/assembly-name-scoping.md.
 
