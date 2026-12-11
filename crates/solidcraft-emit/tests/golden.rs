@@ -740,6 +740,11 @@ fn sheet_flange_reverse_matches_golden() {
 }
 
 #[test]
+fn inventor_rib_normal_symmetric_matches_golden() {
+    check("inventor_rib_normal_symmetric");
+}
+
+#[test]
 fn inventor_corner_round_matches_golden() {
     check("inventor_corner_round");
 }
