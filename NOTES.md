@@ -1,0 +1,15 @@
+# Full4 to full6 regression review
+
+| Row | Cause | Change |
+| --- | --- | --- |
+| P20a | The BooleanBodyScope guard rejects any multi-body boolean, even an all-body cut. It also substitutes a historical new-body operation count for the actual input set. | Extrusions read Definition.AffectedBodies and compare COM identities against solid SurfaceBodies before the feature, with history restored afterward. Exact all-body selection replays unscoped. |
+| P20b | Only one of two blocks participates in Extrusion3. An unscoped cut changes the other block too. | A proper subset still raises BooleanBodyScope. Source body names are not proven replay names, so this lane does not emit speculative targets. |
+| P17e | The model diff contains only Thread1 changing from unsupported to thread, plus removal of its warning. The 72b2e44 cosmetic-thread mapping (and subsequent b8f7801 compilation fix) enabled this path. Chamfer geometry is unchanged. | Cosmetic threads now raise ThreadFeature.CosmeticReplay, restoring a named warning rather than silently claiming exact replay. Modeled threads remain refused separately. |
+
+Evidence: fixture invexp-full4 and invexp-full6 P17e.model.json diff and full6 summary.txt. Both P17e process status files report exit 0; process success does not establish mass agreement. Full4 already skipped the thread with a warning and matched mass. This change intentionally restores that conservative behavior; it does not claim to fix the replay engine's thread implementation.
+
+Members checked against inv2016-members.txt: ExtrudeDefinition.AffectedBodies (ObjectCollection, get/set); ExtrudeFeature.Definition; ExtrudeFeature.SetAffectedBodies is a setter method, not an affected-body getter. The existing RequiredInput helper dispatches Definition first, then feature. Collection Count/Item and SurfaceBody.IsSolid provide the input set; COM wrapper identity, not count or display name, establishes equality. PartFeature.SetEndOfPart(true) and PartComponentDefinition.SetEndOfPartToTopOrBottom(false) bracket the read. ThreadFeature.ThreadInfo and ThreadInfo designation compatibility enabled the P17e export; no chamfer member changes are needed.
+
+Regression assertions added to the C# runner: all-body selection in either order succeeds; a subset (P20b), equal-sized wrong set, duplicate selection, and empty selection fail by name; P17e's 10-32 UNF cosmetic thread fails with CosmeticReplay. Existing modeled-thread and invalid-point assertions remain.
+
+Validation: three existing Python revolve source guards passed; git diff --check passed. Prose lint reports two pre-existing findings in SurfaceCompatibility.cs and Extractor.cs. No cargo was run. No C# toolchain is installed here, so the C# regression runner and Inventor XPS compilation remain to run on Windows/CI. Rerun P20a, P20b, and P17e in Inventor and replay: verify P20a mass match, P20b remains non-silent, and P17e has CosmeticReplay. Runtime COM identity and affected-body availability at the rollback position require that fixture validation.
