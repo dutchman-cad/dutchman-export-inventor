@@ -494,10 +494,10 @@ namespace Dutchman.Export.Tests
             Check(true, "identical extrude/revolve feature mirror accepted");
             try { ModelBuilder.MirrorFeatureSources("kAdjustToModelCompute", new[] { "ExtrudeFeature" }); Check(false, "adjust compute refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_features") && ex.Message.Contains("kAdjustToModelCompute"), "adjust compute refusal named"); }
-            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature", "FilletFeature", "ChamferFeature", "FlangeFeature" });
-            Check(true, "identical hole/fillet/chamfer/flange feature mirror accepted");
-            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "LoftFeature" }); Check(false, "loft source refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("LoftFeature"), "unreplayable source kind named"); }
+            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature", "FilletFeature", "ChamferFeature" });
+            Check(true, "identical hole/fillet/chamfer feature mirror accepted");
+            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FlangeFeature" }); Check(false, "flange source refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlangeFeature"), "unreplayable source kind named"); }
             string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
             Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
                 "mirror preserves offset and oblique geometry in millimetres");

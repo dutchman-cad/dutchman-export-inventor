@@ -1305,7 +1305,7 @@ fn mirror_combine_requires_body_selection_and_boolean() {
 // Command serialization coverage only: geometry replay belongs to SolidCraft.
 #[test]
 fn selected_feature_mirror_command_goldens() {
-    for name in ["mirror_hole", "mirror_fillet", "mirror_edge_flange"] {
+    for name in ["mirror_hole", "mirror_fillet"] {
         check(name);
     }
 }

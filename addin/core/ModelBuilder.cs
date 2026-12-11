@@ -799,7 +799,7 @@ namespace Dutchman.Export
         }
 
         static readonly string[] MirrorReplayable = {
-            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature", "FlangeFeature" };
+            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature" };
 
         public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
         {

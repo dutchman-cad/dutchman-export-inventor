@@ -18,11 +18,11 @@ Windows Inventor extraction must still be verified on the target release.
 
 `solidcraft-emit` writes selected-feature mirrors as `solid.mirror`, which SolidCraft
 replays across the plane by feature name. Extrudes, revolves, holes, fillets,
-chamfers, and flanges are mirrored this way; the full Inventor recipe pass is the
-check that each replays to the same shape.
+and chamfers are mirrored this way; the full Inventor recipe pass is the check that
+each replays to the same shape. SolidCraft 0.61 does not mirror sheet-metal flanges
+yet, so a mirrored flange stays refused by name.
 
-Synthetic command fixtures `mirror_hole`, `mirror_fillet`, and
-`mirror_edge_flange` pair neutral models in `tests/models/` with expected scripts
+Synthetic command fixtures `mirror_hole` and `mirror_fillet` pair neutral models in `tests/models/` with expected scripts
 in `tests/golden/`. These cover serialization, not successful geometry replay.
 The fillet selects one vertical edge of a rectangular block and reflects it to
 the opposite edge; the flange reflects a boundary edge to its opposite boundary.
