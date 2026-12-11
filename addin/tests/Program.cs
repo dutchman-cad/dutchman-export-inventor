@@ -386,10 +386,17 @@ namespace Dutchman.Export.Tests
             LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kFreeCondition");
             LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
                 false, null, null, true);
+            LoftWallCompatibility.RegularLoftOptions("kLoftWithRails", "kFreeLoftCondition", "kFreeLoftCondition",
+                false, null, null, true);
+            Check(W(LoftWallCompatibility.EndpointConnector("line", 0, 1)).Contains("\"at\":0"), "map start endpoint at zero");
+            Check(W(LoftWallCompatibility.EndpointConnector("line", 1, 0)).Contains("\"at\":1"), "map end endpoint at one");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 1, 1); }) != null, "interior map point refused");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 0, 0); }) != null, "degenerate map point refused");
+            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector(null, 0, 1); }) != null, "missing map curve refused");
             foreach (string condition in new[] { "", "kSharpPointLoftCondition", "kSmoothLoftCondition", "kDirectionLoftCondition", "34305" })
                 Check(Refusal(delegate { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "LastSectionCondition", condition); }) != null,
                     "unknown or constrained loft condition refused: " + condition);
-            foreach (string type in new[] { "kLoftWithRails", "kLoftWithCenterline", "kLoftWithAreaGraphSections", "unknown" })
+            foreach (string type in new[] { "kLoftWithCenterline", "kLoftWithAreaGraphSections", "unknown" })
                 Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions(type, "kFreeLoftCondition", "kFreeLoftCondition",
                     false, null, null, true); }) != null, "loft topology refused: " + type);
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kTangentLoftCondition",

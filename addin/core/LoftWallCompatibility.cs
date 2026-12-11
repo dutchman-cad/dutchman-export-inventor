@@ -60,18 +60,30 @@ namespace Dutchman.Export
         public static void RegularLoftOptions(string type, string first, string last, bool closed,
             object mapPointCurves, object centerline, bool mergeTangentFaces)
         {
-            if (type != "kRegularLoft")
+            if (type != "kRegularLoft" && type != "kLoftWithRails")
                 throw new InvalidOperationException("LoftFeature: LoftType " + type
-                    + " has no verified exact mapping (rail, centerline or area-graph topology)");
+                    + " has no exact mapping (centerline or area-graph section dimensions)");
             RequireFreeCondition("LoftFeature", "FirstSectionCondition", first);
             RequireFreeCondition("LoftFeature", "LastSectionCondition", last);
             if (closed) throw new InvalidOperationException("LoftFeature: Closed has no shared loft flag");
             if (mapPointCurves != null)
-                throw new InvalidOperationException("LoftFeature: MapPointCurves is non-null; MapPointCurves collection members are not verified");
+                throw new InvalidOperationException("LoftFeature: MapPointCurves is non-null; must be translated to connectors before option validation");
             if (centerline != null)
                 throw new InvalidOperationException("LoftFeature: Centerline is non-null for kRegularLoft");
             if (!mergeTangentFaces)
                 throw new InvalidOperationException("LoftFeature: MergeTangentFaces=false has no shared loft option");
+        }
+
+        // Endpoints avoid assuming Inventor's curve parameter convention.
+        public static JObj EndpointConnector(string curve, double distanceToStart, double distanceToEnd)
+        {
+            const double toleranceCm = 1e-8;
+            if (String.IsNullOrEmpty(curve)) throw new InvalidOperationException("LoftFeature: map point curve is not exported");
+            if (distanceToStart <= toleranceCm && distanceToEnd > toleranceCm)
+                return new JObj().Add("curve", curve).Add("at", 0);
+            if (distanceToEnd <= toleranceCm && distanceToStart > toleranceCm)
+                return new JObj().Add("curve", curve).Add("at", 1);
+            throw new InvalidOperationException("LoftFeature: map point is not a unique nondegenerate line endpoint");
         }
 
         public static JObj Section(string sketchId, JArr profiles)

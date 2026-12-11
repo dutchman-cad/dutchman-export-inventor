@@ -1,39 +1,46 @@
-# Loft mapping
+# Loft mapping, round 2
 
-Cause: ReadLoft preferred the feature's generic Type over LoftType, expected
-section.Profile instead of direct Profile entries in Sections, and looked for
-conditions on section objects instead of the definition's first/last conditions.
-Optional probing could silently discard endpoint constraints.
+Cause: round 1 conservatively rejected rail lofts and every non-null
+MapPointCurves collection because their members were absent from the original
+interop inventory. The expanded Inventor 2016 inventory supplies those members.
+Sections remain LoftDefinition.Sections (ObjectCollection), with direct Profile
+items; no LoftSections type is assumed. Regular loft support is retained.
 
-Implemented: definition-based regular loft extraction, ordered direct Profile
-sections, exact free endpoint validation, explicit refusals for closed lofts,
-non-regular topology, non-null custom mapping/centerline, and unmerged tangent
-faces. Existing profile extraction and operation mapping remain in use.
+Implemented: kLoftWithRails reads LoftRails.Count / Item, then LoftRail.Rail.
+HasConditions gates validation of Condition; only free conditions are accepted.
+Rails must consist of exported exact planar sketch lines/arcs/circles on one
+sketch. Existing Path.SketchEntity extraction is reused. No tessellation occurs.
 
-Verified Inventor 2016 members used: LoftFeature.Definition;
-LoftDefinition.LoftType, Sections, FirstSectionCondition, LastSectionCondition,
-Closed, MapPointCurves, Centerline, MergeTangentFaces, Operation;
-kRegularLoft and kFreeLoftCondition. No private member-list content was copied.
+MapPointCurves.Count / Item, MapPointCurve.PointCount and GetPositionPoint(index)
+produce ordered connectors, one anchor per section. Each position must match an
+exported line endpoint in that section's selected Profile (1e-8 cm tolerance).
+Anchors use the exported sketch line orientation and at=0 or at=1. This avoids
+assuming GetPosition's numeric parameter has the shared connector convention.
+Empty/null map collections produce no connectors. Incomplete maps are refused.
 
-Blocked: LoftRails and MapPointCurves collection types have no member blocks in
-the supplied list. Their Count/Item access and empty/default semantics cannot be
-verified. Rail/centerline/area-graph lofts and non-null MapPointCurves therefore
-remain refused; collection traversal was not guessed. Further mapping stops at
-this evidence boundary. A non-null default MapPointCurves may conservatively
-refuse even a regular loft until its collection API is supplied.
+Other verified members retained: LoftFeature.Definition; LoftDefinition.LoftType,
+FirstSectionCondition, LastSectionCondition, Closed, Centerline,
+MergeTangentFaces, Operation; Profile.Parent and profile paths/entities.
+No private inventory content was copied into the repository.
 
-Rows targeted: P11a, P11b, P32a, P32b. Each is expected to lose the generic refusal
-only if it is an open regular loft with direct sketch profiles, free endpoints,
-null mapping/centerline and merged tangent faces. No individual row flip or mass
-match is claimed without an Inventor rerun; the supplied summary does not expose
-these option values. Other cases now name the precise unmapped option.
+Precisely unsupported: kLoftWithCenterline; kLoftWithAreaGraphSections (including
+LoftSectionDimensions driving/driven position/size constraints); closed lofts;
+non-free section/rail conditions; MergeTangentFaces=false; point/face/edge
+sections; interior/arc/spline/3D map positions; model-edge or 3D rail paths;
+rails spanning sketches or using unexported curves. A rail loft with no rails
+is refused. LoftSectionDimension and 3D sketch APIs are available, but the
+shared mapping does not establish equivalent area-graph or 3D sketch behavior.
+No required type is missing for the implemented subset.
 
-Tests added to LoftWallTests: valid regular/free options; unknown and constrained
-conditions; rails, centerline, area graph and unknown types; last condition;
-custom mapping; closed loft; centerline; unmerged tangent faces.
-Validation: git diff --check passed. No cargo was run. C# tests and the XPS
-Inventor build were not run on this machine. Still required: C# regression run,
-XPS compilation, and export/mass comparison for all four fixture rows.
+Rows expected to flip: P11a, P11b, P32a, P32b are the four loft-warning rows in
+invexp-full4/summary.txt. They are candidates, not verified passes: a row flips
+only if all its loft inputs fit the exact subsets above and no other feature
+blocks it. Runtime Inventor export and mass-property comparison are still needed.
 
-Shared crates/solidcraft-emit, model-schema, tests/golden and tests/models were
-not changed.
+Tests: LoftWallTests retains regular-loft option/refusal coverage and rail JSON
+serialization; adds acceptance of rail topology, endpoint connector orientation,
+and rejection of interior, degenerate and unexported endpoint anchors. Tests
+are written but not executed (lane instruction: no cargo). git diff --check
+passed. XPS compilation and COM fixture export remain to run on Windows.
+Shared solidcraft-emit, model-schema, tests/golden and tests/models are unchanged;
+existing emitter connector and rail pass-through requires no shared-file change.
