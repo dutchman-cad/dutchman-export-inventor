@@ -218,8 +218,6 @@ namespace Dutchman.Export.Inv
                         .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); volumeUnverifiable = true; continue; }
-                if (!occ.Visible)
-                    refusals.Add(occ.Name + ": hidden occurrence cannot be exported while preserving assembly mass (the target has no component visibility); show it in Inventor and export again");
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
                 if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)

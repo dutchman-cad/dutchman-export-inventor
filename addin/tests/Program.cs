@@ -218,7 +218,7 @@ namespace Dutchman.Export.Tests
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
             leaf.Add("visible", false);
-            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; the extractor records the refusal
+            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; visibility does not remove geometry
 
         }
         public sealed class FlatHole { public bool FlatBottom { get { return true; } } }

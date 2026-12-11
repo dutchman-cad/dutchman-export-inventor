@@ -652,10 +652,46 @@ fn assembly_suppressed_unresolved_reference_is_not_dereferenced() {
 }
 
 #[test]
-fn assembly_hidden_occurrence_refuses_by_name() {
+fn assembly_hidden_occurrence_keeps_geometry_with_info() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let visible = emit(&model).unwrap();
     model["assembly"]["occurrences"][0]["visible"] = json!(false);
-    assert!(emit(&model).unwrap_err().contains("block: hidden"));
+    let hidden = emit(&model).unwrap();
+    assert_eq!(hidden.script, visible.script);
+    assert!(hidden.warnings.is_empty());
+    assert!(hidden
+        .infos
+        .iter()
+        .any(|s| s.contains("block: hidden occurrence exported visible")));
+}
+
+#[test]
+fn hidden_body_in_referenced_part_is_informational() {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let visible = emit(&model).unwrap();
+    for (_, document) in model["assembly"]["documents"].as_object_mut().unwrap() {
+        for body in document["bodies"].as_array_mut().unwrap() {
+            body["name"] = json!("Synthetic solid");
+            body["visible"] = json!(false);
+        }
+    }
+    let hidden = emit(&model).unwrap();
+    assert_eq!(hidden.script, visible.script);
+    assert!(hidden.warnings.is_empty());
+    assert!(hidden
+        .infos
+        .iter()
+        .any(|s| s.contains("Synthetic solid: hidden solid body exported visible")));
+}
+
+#[test]
+fn hidden_parent_keeps_nested_geometry_with_info() {
+    let mut model = read(repo_root().join("tests/models/assembly_nested.json"));
+    let visible = emit(&model).unwrap();
+    model["assembly"]["occurrences"][0]["visible"] = json!(false);
+    let hidden = emit(&model).unwrap();
+    assert_eq!(hidden.script, visible.script);
+    assert_eq!(hidden.infos.len(), 1);
 }
 
 #[test]

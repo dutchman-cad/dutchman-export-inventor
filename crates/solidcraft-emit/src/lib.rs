@@ -16,6 +16,8 @@ pub struct Emitted {
     pub script: Value,
     pub sidecars: Vec<Sidecar>,
     pub warnings: Vec<String>,
+    /// Informational losses that do not prevent geometry emission.
+    pub infos: Vec<String>,
 }
 
 /// A relative, generated filename and its STEP contents. Writers save these
@@ -1230,10 +1232,8 @@ fn flatten_placements(
         } else {
             format!("{path}/{name}")
         };
-        if item["visible"].as_bool() != Some(true) {
-            return Err(format!(
-                "{name}: hidden occurrence cannot preserve assembly mass"
-            ));
+        if item["visible"].as_bool().is_none() {
+            return Err(format!("{name}: occurrence missing visible"));
         }
         let values = item["matrix_mm"]
             .as_array()
@@ -1281,6 +1281,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         copies: HashMap<String, u64>,
         commands: Vec<Value>,
         warnings: Vec<String>,
+        infos: Vec<String>,
         next: u64,
         occurrences: HashMap<String, String>,
     }
@@ -1315,9 +1316,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 let component = format!("__inv_component_{id}");
                 let mut occurrence = format!("{component}:1");
                 if !visible {
-                    return Err(format!(
-                        "{name}: hidden occurrence cannot preserve assembly mass with the current visibility mapping; show it in Inventor and export again"
-                    ));
+                    self.infos.push(format!("{name}: hidden occurrence exported visible; target visibility is not mapped"));
                 }
                 if let Some(doc) = item["document"].as_str() {
                     if let Some(first) = self.definitions.get(doc) {
@@ -1337,6 +1336,8 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                         if !emitted.sidecars.is_empty() || !emitted.warnings.is_empty() {
                             return Err(format!("{name}: referenced part requires sidecars or has refused features: {:?}", emitted.warnings));
                         }
+                        self.infos
+                            .extend(emitted.infos.iter().map(|note| format!("{name}: {note}")));
                         self.commands.push(cmd(
                             "component.create",
                             json!({"name":component,"parent":parent,"grounded":false}),
@@ -1396,6 +1397,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         copies: HashMap::new(),
         commands: Vec::new(),
         warnings: Vec::new(),
+        infos: Vec::new(),
         next: 0,
         occurrences: HashMap::new(),
     };
@@ -1522,6 +1524,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     Ok(Emitted {
         script: json!({"commands":builder.commands}),
         warnings: builder.warnings,
+        infos: builder.infos,
         sidecars: Vec::new(),
     })
 }
@@ -2021,6 +2024,16 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     Ok(Emitted {
         script: json!({ "commands": commands }),
         warnings,
+        infos: arr_of(model, "bodies")
+            .iter()
+            .filter(|body| body["visible"].as_bool() == Some(false))
+            .map(|body| {
+                format!(
+                    "{}: hidden solid body exported visible; target visibility is not mapped",
+                    str_of(body, "name").unwrap_or("unnamed body")
+                )
+            })
+            .collect(),
         sidecars,
     })
 }

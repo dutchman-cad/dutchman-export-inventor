@@ -2218,7 +2218,7 @@ namespace Dutchman.Export.Inv
                 double area = 0;
                 foreach (Face face in body.Faces) area += face.Evaluator.Area;
                 // SurfaceBody has no per-body center-of-mass API. Never use the part center.
-                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null));
+                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null).Add("visible", body.Visible));
             }
         }
 
