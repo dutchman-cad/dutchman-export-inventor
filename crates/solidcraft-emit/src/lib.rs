@@ -1155,16 +1155,13 @@ fn qualify_commands(commands: &[Value], id: u64) -> Vec<Value> {
                     // (L must not rewrite Length or the mm unit).
                     *text = text
                         .split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .map(|part| {
+                        .fold(String::new(), |mut out, part| {
                             let end =
                                 part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-                            format!(
-                                "{}{}",
-                                parameters.get(end).map(String::as_str).unwrap_or(end),
-                                &part[end.len()..]
-                            )
-                        })
-                        .collect();
+                            out.push_str(parameters.get(end).map(String::as_str).unwrap_or(end));
+                            out.push_str(&part[end.len()..]);
+                            out
+                        });
                 }
             }
             Value::Array(values) => {
@@ -1367,14 +1364,13 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                     self.walk(arr_of(item, "children"), &component, depth + 1)?;
                 }
 
-                if depth == 0 {
-                    if self
+                if depth == 0
+                    && self
                         .occurrences
                         .insert(name.into(), occurrence.clone())
                         .is_some()
-                    {
-                        return Err(format!("{name}: ambiguous occurrence name"));
-                    }
+                {
+                    return Err(format!("{name}: ambiguous occurrence name"));
                 }
                 self.commands.push(cmd(
                     "occurrence.move",
@@ -1557,7 +1553,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         if min
                             .iter()
                             .zip(max)
-                            .any(|(a, b)| a.as_f64().zip(b.as_f64()).map_or(false, |(a, b)| a > b))
+                            .any(|(a, b)| a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a > b))
                         {
                             return Err("assembly placement metadata: inverted range box".into());
                         }
@@ -1836,6 +1832,42 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }
                     }
                 }
+                "split_face" => {
+                    let body = need_str(item, "body", "split_face")?;
+                    if !named_bodies.contains(body) {
+                        return Err(
+                            "Split: face split input body identity is not established".into()
+                        );
+                    }
+                    let faces = need_val(item, "faces", "split_face")?;
+                    if !faces.as_array().is_some_and(|a| !a.is_empty()) {
+                        return Err("Split: face split needs at least one face".into());
+                    }
+                    let mut params = Map::new();
+                    params.insert("body".into(), json!(body));
+                    params.insert("faces".into(), faces.clone());
+                    match (
+                        item.get("plane"),
+                        item.get("sketch").and_then(Value::as_str),
+                    ) {
+                        (Some(plane), None) => {
+                            params.insert("plane".into(), plane.clone());
+                        }
+                        (None, Some(id)) => {
+                            let sketch = sketches
+                                .get(id)
+                                .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
+                            params.insert("sketch".into(), json!(sketch));
+                        }
+                        _ => {
+                            return Err(
+                                "Split: face split takes exactly one tool, a plane or a sketch"
+                                    .into(),
+                            )
+                        }
+                    }
+                    commands.push(cmd("solid.split_face", Value::Object(params)));
+                }
                 "revolve" => emit_revolve(item, &sketches, &mut commands)?,
                 "coil" => emit_coil(item, &sketches, &mut commands)?,
                 "coil_native" | "thread" | "emboss" | "draft" => {
@@ -1967,6 +1999,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 == Some(true)
                 || reason.contains("two-sided extrusion extents must have opposite directions")
                 || reason.contains("extrude_new_body_result_unverified")
+                || reason.contains("zero coil axis")
             {
                 return Err(format!("{name}: {reason}"));
             }
