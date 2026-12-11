@@ -1166,6 +1166,14 @@ namespace Dutchman.Export.Tests
             foreach (string option in new[] { "edges", "distance/extent type", "height reference",
                 "angle", "bend radius", "bend position", "side/direction", "relief" })
                 Check(edge.Contains(option), "edge flange refusal names " + option);
+            string cfr = ModelBuilder.ContourFlangeRefusal(delegate(string field) {
+                if (field == "DefaultWidthExtentType") return "kOffsetWidthExtent";
+                if (field == "Edges.Count") return "2";
+                throw new InvalidOperationException(field);
+            });
+            Check(cfr.Contains("unsupported (kOffsetWidthExtent)"), "contour flange names its unsupported width extent");
+            Check(cfr.Contains("Edges.Count=2") && cfr.Contains("ExtentDirection=unreadable"), "contour flange reports typed reads and unreadable members");
+            Check(ModelBuilder.ContourFlangeRefusal(delegate(string field) { return "kEdgeWidthExtent"; }).Contains("width extent edge-width"), "edge-width extent is named, still refused");
             string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
             foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
                 "side/direction", "bend radius", "relief", "unfold rule" })

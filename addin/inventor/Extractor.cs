@@ -628,27 +628,25 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
         {
-            object definition = SourceAlias(f, "ContourFlange definition", "Definition", "ContourFlangeDefinition");
-            // Each category is independent: a missing profile must not hide the
-            // extent or attachment candidates needed by the next property dump.
-            var results = new List<string>();
-            string[][] categories = {
-                new[] { "Profile", "Path", "ContourFlangePath", "Sketch" },
-                new[] { "Extent", "DistanceExtent", "WidthExtent", "Distance" },
-                new[] { "Edge", "Edges", "AttachmentEdge", "EdgeSet.Edges" },
-                new[] { "ThicknessDirection", "MaterialSide", "Direction" },
-                new[] { "BendOptions.ReliefShape", "BendReliefShape", "ReliefShape" }
-            };
-            foreach (string[] paths in categories)
+            ContourFlangeFeature feature = (ContourFlangeFeature)f;
+            ContourFlangeDefinition def = (ContourFlangeDefinition)feature.Definition;
+            throw new UnsupportedException(ModelBuilder.ContourFlangeRefusal(delegate(string field)
             {
-                try {
-                    SourceAlias(definition, "ContourFlange " + paths[0], paths);
-                    results.Add(String.Join("/", paths) + "=read (exact mapping unverified)");
+                switch (field)
+                {
+                    case "DefaultWidthExtentType": return def.DefaultWidthExtentType.ToString();
+                    case "Edges.Count": return def.Edges.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    case "ExtentDirection": return def.ExtentDirection.ToString();
+                    case "Path.Count": return def.Path.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    case "BendRadius": return "read";
+                    case "BendOptions.BendReliefShape":
+                        return EnumName(FeatureProperty(def, "BendOptions.BendReliefShape"), "BendReliefShapeEnum");
+                    case "ApplyAutoMitering": return def.ApplyAutoMitering.ToString();
+                    case "ExtendFaces": return def.ExtendFaces.ToString();
+                    case "MiterGap": return "read";
                 }
-                catch (UnsupportedException ex) { results.Add(ex.Message); }
-            }
-            throw new UnsupportedException("ContourFlange: attachment, material side, extent, and relief require verified source mapping; "
-                + String.Join("; ", results.ToArray()));
+                throw new InvalidOperationException(field);
+            }));
         }
 
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
