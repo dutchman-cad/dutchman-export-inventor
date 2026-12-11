@@ -22,8 +22,8 @@ L - R = L - t - G/2, and its gap is G. Convert from cm to mm:
 - `flip = IsOnEdgeSide`
 
 A hem whose Length is not longer than its outer bend radius is refused by name.
-For a 2 mm sheet with an 8 mm hem and a 1 mm gap, SolidCraft gets length 5.5 mm
-and gap 1 mm; the rebuilt part's volume matches Inventor's.
+A 2 mm sheet with an 8 mm hem and a 1 mm gap gives SolidCraft a 5.5 mm length
+with a 1 mm gap; the rebuilt part's volume matches Inventor's.
 The definition dump establishes parameter values and side flags; it is not a
 geometric comparison of the two kernels. Live Inventor versus SolidCraft shape
 comparison remains a follow-up validation.
