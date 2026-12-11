@@ -78,7 +78,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Anything else (chamfer, shell, patterns, mirror, sweep, loft, and the variants above that are not listed)
+Shells, thicken and offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
@@ -89,8 +89,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Inventor 2016 only (other releases need their own interop and a test run).
-- Parts only, no assemblies.
+- Tested on Inventor 2016; the installer compiles against newer releases too, but they are not tested yet.
 - The add-in is unsigned (see Install).
 
 ## Build and test
