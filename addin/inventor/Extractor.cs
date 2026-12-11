@@ -221,12 +221,20 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadPlane(PlanarSketch sk)
         {
+            try { return ReadEvaluatedPlane(sk); }
+            catch (Exception ex) { throw new UnsupportedException(sk.Name + ": unresolved model-space sketch frame (SketchToModelSpace): " + ex.Message); }
+        }
+
+        private JObj ReadEvaluatedPlane(PlanarSketch sk)
+        {
             Point o = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
             Point px = sk.SketchToModelSpace(_tg.CreatePoint2d(1, 0));
             Point py = sk.SketchToModelSpace(_tg.CreatePoint2d(0, 1));
             double[] origin = new double[] { o.X, o.Y, o.Z };
             double[] x = new double[] { px.X - o.X, px.Y - o.Y, px.Z - o.Z };
             double[] y = new double[] { py.X - o.X, py.Y - o.Y, py.Z - o.Z };
+            try { WorkGeometryCompatibility.Frame(origin, x, y); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(sk.Name + ": unresolved sketch frame: " + ex.Message); }
             return ModelBuilder.Plane(origin, x, y);
         }
 
@@ -613,11 +621,45 @@ namespace Dutchman.Export.Inv
                 null, source, new object[] { index });
         }
 
+        private static double[] Coordinates(Point p) { return new[] { p.X, p.Y, p.Z }; }
+        private static double[] Coordinates(UnitVector v) { return new[] { v.X, v.Y, v.Z }; }
+
+        private static T WorkGeometry<T>(object work, string kind, Action<T> validate,
+            params string[] aliases) where T : class
+        {
+            string name = kind;
+            try { name += " '" + Convert.ToString(Property(work, "Name")) + "'"; } catch (Exception) { }
+            try { return WorkGeometryCompatibility.Resolve<T>(name, a => Property(work, a), validate, aliases); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static Plane WorkPlaneGeometry(WorkPlane work)
+        {
+            return WorkGeometry<Plane>(work, "work plane", p => {
+                WorkGeometryCompatibility.Vector(Coordinates(p.RootPoint), false);
+                WorkGeometryCompatibility.Vector(Coordinates(p.Normal), true);
+            }, "Plane", "Geometry");
+        }
+
+        private static Line WorkAxisGeometry(WorkAxis work)
+        {
+            return WorkGeometry<Line>(work, "work axis", l => {
+                WorkGeometryCompatibility.Vector(Coordinates(l.RootPoint), false);
+                WorkGeometryCompatibility.Vector(Coordinates(l.Direction), true);
+            }, "Line", "Geometry");
+        }
+
+        private static Point WorkPointGeometry(WorkPoint work)
+        {
+            return WorkGeometry<Point>(work, "work point", p =>
+                WorkGeometryCompatibility.Vector(Coordinates(p), false), "Point", "Geometry");
+        }
+
         private static double[] PatternVector(object entity, out double[] origin)
         {
             WorkAxis workAxis = entity as WorkAxis;
             SketchLine sketchLine = entity as SketchLine;
-            object geometry = workAxis != null ? (object)workAxis.Line :
+            object geometry = workAxis != null ? (object)WorkAxisGeometry(workAxis) :
                 sketchLine != null ? (object)sketchLine.Geometry3d : Property(entity, "Geometry");
             Line line = geometry as Line;
             LineSegment segment = geometry as LineSegment;
@@ -707,7 +749,7 @@ namespace Dutchman.Export.Inv
             object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlane");
             WorkPlane work = entity as WorkPlane;
             if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
-            Plane plane = work.Plane;
+            Plane plane = WorkPlaneGeometry(work);
             JObj mapped = ModelBuilder.MirrorPlane(
                 new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
                 new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
@@ -893,7 +935,7 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException("Split: face splitting is not yet mapped to solid.split_face");
             SurfaceBody body = Property(f, "SurfaceBody") as SurfaceBody;
             if (body == null) throw new UnsupportedException("Split: a unique input solid body could not be read");
-            Plane plane = work.Plane;
+            Plane plane = WorkPlaneGeometry(work);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "split")
                 .Add("suppressed", suppressed).Add("body", body.Name)
                 .Add("plane", new JObj().Add("origin", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
@@ -969,7 +1011,7 @@ namespace Dutchman.Export.Inv
         // Finite faces keep the existing face selection path; never flatten them.
         private double ExtrusionPlaneOffset(WorkPlane work, PlanarSketch sketch)
         {
-            Plane plane = work.Plane;
+            Plane plane = WorkPlaneGeometry(work);
             double[] normal = SketchNormal(sketch);
             if (Math.Abs(Math.Abs(Geo.Dot(normal, new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z })) - 1) > 1e-9)
                 throw new UnsupportedException("Extrusion: slanted work plane has no fixed distance mapping");
@@ -1393,20 +1435,32 @@ namespace Dutchman.Export.Inv
         {
             foreach (WorkPlane w in def.WorkPlanes)
             {
-                Plane p = w.Plane;
-                outList.Add(ModelBuilder.WorkGeometry("work_plane", w.Name, false,
-                    new double[] { p.RootPoint.X, p.RootPoint.Y, p.RootPoint.Z }, new double[] { p.Normal.X, p.Normal.Y, p.Normal.Z }));
+                try
+                {
+                    Plane p = WorkPlaneGeometry(w);
+                    outList.Add(ModelBuilder.WorkGeometry("work_plane", w.Name, false,
+                        new double[] { p.RootPoint.X, p.RootPoint.Y, p.RootPoint.Z }, new double[] { p.Normal.X, p.Normal.Y, p.Normal.Z }));
+                }
+                catch (Exception ex) { _ctx.Warn(w.Name + ": " + ex.Message); }
             }
             foreach (WorkAxis w in def.WorkAxes)
             {
-                Line l = w.Line;
-                outList.Add(ModelBuilder.WorkGeometry("work_axis", w.Name, false,
-                    new double[] { l.RootPoint.X, l.RootPoint.Y, l.RootPoint.Z }, new double[] { l.Direction.X, l.Direction.Y, l.Direction.Z }));
+                try
+                {
+                    Line l = WorkAxisGeometry(w);
+                    outList.Add(ModelBuilder.WorkGeometry("work_axis", w.Name, false,
+                        new double[] { l.RootPoint.X, l.RootPoint.Y, l.RootPoint.Z }, new double[] { l.Direction.X, l.Direction.Y, l.Direction.Z }));
+                }
+                catch (Exception ex) { _ctx.Warn(w.Name + ": " + ex.Message); }
             }
             foreach (WorkPoint w in def.WorkPoints)
             {
-                Point p = w.Point;
-                outList.Add(ModelBuilder.WorkGeometry("work_point", w.Name, false, new double[] { p.X, p.Y, p.Z }, null));
+                try
+                {
+                    Point p = WorkPointGeometry(w);
+                    outList.Add(ModelBuilder.WorkGeometry("work_point", w.Name, false, new double[] { p.X, p.Y, p.Z }, null));
+                }
+                catch (Exception ex) { _ctx.Warn(w.Name + ": " + ex.Message); }
             }
         }
     }
