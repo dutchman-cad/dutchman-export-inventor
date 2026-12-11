@@ -187,6 +187,12 @@ namespace Dutchman.Export.Tests
         public sealed class OldEdges { public object ChamferedEdgesValue = new object();
             public object ChamferedEdges { get { return ChamferedEdgesValue; } } }
         public sealed class CollectionEdges { public object EdgeCollection { get { return this; } } }
+        public sealed class RollbackChamfer
+        {
+            public bool Before;
+            public readonly object Selection = new object();
+            public object ChamferedEdges { get { return Before ? Selection : null; } }
+        }
         public sealed class RollbackEdgeSet
         {
             public bool RolledBack;
@@ -209,15 +215,23 @@ namespace Dutchman.Export.Tests
             string[] kinds = { "kEqualDistanceChamfer", "kTwoDistancesChamfer", "kDistanceAndAngleChamfer" };
             for (int i = 0; i < definitions.Length; i++)
                 Check(EdgeCompatibility.ChamferKind(new object(), definitions[i], name, failures) == kinds[i], "runtime subtype " + kinds[i]);
-            foreach (object source in new object[] { new DirectEdges(), new OldEdges(), new CollectionEdges() })
-            {
-                Check(EdgeCompatibility.SelectedEdges(new object(), source, failures) != null, "definition edge property " + source.GetType().Name);
-                Check(EdgeCompatibility.SelectedEdges(source, new object(), failures) != null, "feature edge property " + source.GetType().Name);
-            }
-            var preferred = new DirectEdges();
-            Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(new CollectionEdges(), preferred, failures), preferred), "definition edges take priority");
-            try { EdgeCompatibility.SelectedEdges(new object(), new object(), failures); Check(false, "missing edges refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Definition.Edges") && ex.Message.Contains("Feature.EdgeCollection"), "all edge probes named"); }
+            var selected = new OldEdges();
+            failures.Clear();
+            Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(selected, new DirectEdges(), failures),
+                selected.ChamferedEdgesValue) && failures.Count == 0, "2016 feature selection without guessed definition members");
+            try { EdgeCompatibility.SelectedEdges(new DirectEdges(), new OldEdges(), failures); Check(false, "missing feature edges refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Feature.ChamferedEdges")
+                && !ex.Message.Contains("Definition.Edges"), "only actual 2016 member named"); }
+            selected.ChamferedEdgesValue = null;
+            try { EdgeCompatibility.SelectedEdges(selected, new DirectEdges(), failures); Check(false, "null consumed selection refused"); }
+            catch (InvalidOperationException) { Check(true, "no fabricated edge fallback"); }
+            var consumed = new RollbackChamfer();
+            object recovered = EdgeCompatibility.WithRollback(delegate { consumed.Before = true; },
+                delegate { consumed.Before = false; }, delegate {
+                    return EdgeCompatibility.SelectedEdges(consumed, new object(), new List<string>());
+                });
+            Check(object.ReferenceEquals(recovered, consumed.Selection) && !consumed.Before,
+                "2016 consumed chamfer selection recovered and marker restored");
             var edges = new RollbackEdgeSet();
             try { int unused = edges.Edges; Check(unused < 0, "final edges should fail"); }
             catch (InvalidOperationException) { Check(true, "consumed edges fail before rollback"); }

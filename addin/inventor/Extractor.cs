@@ -925,6 +925,19 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
+            // ChamferedEdges refers to input topology, which is consumed at the
+            // end of the history. Materialize selectors before restoring it.
+            return EdgeCompatibility.WithRollback(delegate {
+                EdgeRead("Chamfer", "SetEndOfPart(true)", delegate { f.SetEndOfPart(true); return true; });
+            }, delegate {
+                EdgeRead("Chamfer", "SetEndOfPartToTopOrBottom(false)", delegate {
+                    _partDefinition.SetEndOfPartToTopOrBottom(false); return true;
+                });
+            }, delegate { return ReadChamferInputs(f, name, suppressed); });
+        }
+
+        private JObj ReadChamferInputs(PartFeature f, string name, bool suppressed)
+        {
             object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
             EdgeRead("Chamfer", "corner setbacks", delegate {
                 ThreadChamferCompatibility.CheckSetback(name, definition); return true; });
@@ -953,11 +966,11 @@ namespace Dutchman.Export.Inv
                 return EdgeCompatibility.SelectedEdges(f, definition, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
             var points = new List<double[]>();
-            int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
+            int count = EdgeRead("Chamfer", "Feature.ChamferedEdges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
             for (int i = 1; i <= count; i++)
             {
                 Edge edge = (Edge)Indexed(edges, i);
-                points.Add(EdgeRead("Chamfer", "Definition.Edges.PointOnEdge", delegate { return PointOn(edge); }));
+                points.Add(EdgeRead("Chamfer", "Feature.ChamferedEdges.PointOnEdge", delegate { return PointOn(edge); }));
                 if (reference != null)
                 {
                     bool selectedFlip = EdgeRead("Chamfer", "reference face ordering", delegate {
