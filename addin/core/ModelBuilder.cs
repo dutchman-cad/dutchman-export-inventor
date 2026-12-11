@@ -173,12 +173,11 @@ namespace Dutchman.Export
                 // value is refused by its own name.
                 case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
                 case "bend position:kBendPositionInsideBaseFace": return "inside";
-                case "height datum:kHeightDatumOuter": return "outer";
-                case "height datum:kHeightDatumInner": return "inner";
-                case "height datum:kHeightDatumTangent": return "tangent";
+                // Inventor 2016's own datum names need the height adjusted too: see
+                // FlangeHeight. Its tangent datum was never measured, so it is refused by name.
+                case "height datum:kHeightDatumInner": return "outer";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
-                case "height datum:kTangent": return "tangent";
                 case "relief:kRectangularReliefShape": return "rectangular";
                 case "relief:kRoundReliefShape": return "obround";
                 case "relief:kTearReliefShape": return "tear";
@@ -211,6 +210,34 @@ namespace Dutchman.Export
         // probes this: HeightDatumType is its only placement option), so the one bend
         // behaviour Inventor has, starting at the adjacent face, is "outside".
         public static string FlangeDefaultBendPosition() { return "outside"; }
+
+        /// <summary>
+        /// Inventor 2016 flange height in SolidCraft terms, measured on Inventor 2016 parts at 90
+        /// and 60 degrees: kHeightDatumInner stands exactly at SolidCraft's outer virtual sharp,
+        /// and kHeightDatumOuter stands one thickness times tan(angle/2) short of it, so it maps
+        /// to an outer height that much lower. Angles past 90 degrees were never measured and are
+        /// refused by name. Other datum names keep their height and go through FlangeOption.
+        /// </summary>
+        public static double FlangeHeight(string datum, double heightCm, double angleRad, double thicknessCm)
+        {
+            if (datum != "kHeightDatumOuter") return heightCm;
+            double angle = Units.RadToDeg(angleRad);
+            if (!(angle > 0 && angle <= 90))
+                throw new InvalidOperationException("flange height datum kHeightDatumOuter past 90 degrees has no measured mapping yet");
+            if (!(thicknessCm > 0) || double.IsInfinity(thicknessCm))
+                throw new InvalidOperationException("flange height datum kHeightDatumOuter needs the sheet thickness");
+            double adjusted = heightCm - thicknessCm * Math.Tan(angleRad / 2);
+            if (!(adjusted > 0))
+                throw new InvalidOperationException("flange height is not longer than its outer datum offset");
+            return adjusted;
+        }
+
+        /// <summary>SolidCraft height_from for an Inventor height datum (after FlangeHeight).</summary>
+        public static string FlangeHeightFrom(string datum)
+        {
+            if (datum == "kHeightDatumOuter") return "outer";
+            return FlangeOption("height datum", datum);
+        }
 
         public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
         {
@@ -764,13 +791,25 @@ namespace Dutchman.Export
         // Feature mirror replays each selected feature across the plane with its own operation, so
         // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
         // and optimized compute can re-terminate on faces the replay cannot see.
+        public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
+        {
+            if (removeOriginal)
+                throw new InvalidOperationException("Mirror_remove_original: source removal has no exact mirror command mapping");
+            return !newBody;
+        }
+
+        static readonly string[] MirrorReplayable = {
+            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature", "FlangeFeature" };
+
         public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
         {
             if (compute != "kIdenticalCompute")
                 throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
+            // SolidCraft's solid.mirror replays the named features across the plane; these kinds are
+            // ones the exporter writes as named timeline features of their own.
             foreach (string type in parentTypes)
-                if (type != "ExtrudeFeature" && type != "RevolveFeature")
-                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path (only extrude and revolve)");
+                if (Array.IndexOf(MirrorReplayable, type) < 0)
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path");
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)

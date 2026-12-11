@@ -21,7 +21,7 @@ namespace Dutchman.Export.Inv
             string id, string name, string folder)
         {
             string tried = "SurfaceBodies; SurfaceBody.IsSolid; TransientBRep.Copy; "
-                + "NonParametricBaseFeatures.CreateDefinition; BRepEntities; NonParametricBaseFeatures.Add; STEP.SaveCopyAs";
+                + "TransientObjects.CreateObjectCollection; ObjectCollection.Add; NonParametricBaseFeatures.Add(ObjectCollection); STEP.SaveCopyAs";
             Document scratch = null;
             string path = null;
             try
@@ -34,11 +34,8 @@ namespace Dutchman.Export.Inv
                 // A new unlinked document prevents the translator from following references.
                 scratch = app.Documents.Add(DocumentTypeEnum.kPartDocumentObject, "", false);
                 dynamic target = ((PartDocument)scratch).ComponentDefinition;
-                dynamic feature = target.Features.NonParametricBaseFeatures.CreateDefinition();
-                ObjectCollection entities = app.TransientObjects.CreateObjectCollection();
-                entities.Add(app.TransientBRep.Copy(body));
-                feature.BRepEntities = entities;
-                target.Features.NonParametricBaseFeatures.Add(feature);
+                StoredBodyTransfer.Add(app.TransientObjects, app.TransientBRep,
+                    target.Features.NonParametricBaseFeatures, body);
                 TranslatorAddIn translator = (TranslatorAddIn)app.ApplicationAddIns.ItemById["{90AF7F40-0C01-11D5-8E83-0010B541CD80}"];
                 TranslationContext context = app.TransientObjects.CreateTranslationContext();
                 context.Type = IOMechanismEnum.kFileBrowseIOMechanism;

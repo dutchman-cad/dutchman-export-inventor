@@ -26,7 +26,6 @@ if (-not $InventorPath) {
     $InventorPath = $candidates | Where-Object { Test-Path $_ } | Sort-Object -Descending | Select-Object -First 1
 }
 if (-not $InventorPath -or -not (Test-Path $InventorPath)) { throw 'Inventor not found. Install Inventor 2016 or newer, or pass -InventorPath to its installation folder.' }
-if (-not (Test-Path (Join-Path $InventorPath 'Bin\Inventor.exe'))) { throw "No Inventor at $InventorPath. Pass -InventorPath to the folder that contains Bin\Inventor.exe." }
 if (-not $Version) {
     if ($InventorPath -match 'Inventor (20\d\d)') { $Version = $Matches[1] }
     else {

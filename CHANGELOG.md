@@ -4,22 +4,47 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Formats
+
+- Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius, and sheet relief rules. See docs/inventor-contour-flange.md.
+
 ### Command line and install
 
-- The installer says when the folder passed with -InventorPath has no Inventor in it, and which folder to pass instead.
 - The installer runs on Windows PowerShell 4.0 and installs nothing when a step fails. The export button writes the file name you chose.
 - Ship source releases with a Windows installer that compiles against the local Inventor interop, a batch exporter, and checksums.
 
 ### Docs
 
+- Record synthetic hole, fillet, and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
+
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
+### Assemblies
+
+- Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
+
 ### Formats
+
+- Capture stored iPart member solids using the Inventor body collection API. See docs/inventor-stored-shape.md.
+- Refuse Inventor lofts with differing section edge counts rather than assume equivalent automatic mapping. Preserve extractor warnings in emitted reports and flag legacy Inventor loft mass uncertainty. See docs/inventor-loft-mapping.md.
+- Export planar-face mirror planes and preserve body mirror join/new-body options; refuse source removal explicitly. See docs/inventor-mirrors.md.
+
+- Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
+
+- Map Inventor 2016 flange height datums to SolidCraft's by measurement: kHeightDatumInner is SolidCraft's `outer`, and kHeightDatumOuter is `outer` lowered by the sheet thickness times tan(angle/2), which removes a one-thickness error in the flange height; refuse outer datums past 90 degrees and the unmeasured tangent datum by name. See docs/inventor-flange-height.md.
+
+- Read Inventor flange widths through the 2016 per-edge API and recover all-face split inputs before the split; refuse partial widths and unavailable selected-face inputs by name. See docs/inventor-width-and-split.md.
+- Export Inventor whole-body unfold and refold features with their stationary face point; refuse partial bend selections by name. See docs/sheet-unfold.md.
+- Decode Inventor extrusion target enum names in refusals and accept singleton Faces collections. See docs/inventor-to-entity.md.
+- Export Inventor flanges on several independent, well-separated straight edges with shared right-angle parameters; refuse interacting corners and per-edge overrides by name. See docs/inventor-multi-edge-flanges.md.
+
+- Export Inventor lofts whose sections, rails, map points, and operation map exactly even when MergeTangentFaces is off. It only decides whether tangent faces are merged and leaves the solid unchanged, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, and section or rail conditions stay refused by name. See README.md.
+- Export full-edge Inventor single hems with their outer length, clear gap, and direction; refuse double, teardrop, rolled, and partial-width hems by name. See docs/inventor-hem.md.
 
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
-- Export Inventor mirrors of selected extrude and revolve features as a feature mirror, so only the selected features are replayed across the work plane; refuse other mirrored feature kinds and non-identical compute types by name. Mirrors of whole bodies are unchanged.
+- Export Inventor mirrors of selected extrude and revolve features as a feature mirror, so only the selected features are replayed across the work plane; holes, fillets, chamfers, and flanges mirror the same way; other mirrored feature kinds and non-identical compute types are refused by name. Mirrors of whole bodies are unchanged.
 - Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
 - Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
@@ -32,6 +57,8 @@ All notable changes to this project are listed here.
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.
 
 ### Assemblies
+
+- Map mates inside rigid nested Inventor subassemblies using world geometry and qualified occurrence paths; retain named flexible-subassembly refusals. See docs/nested-assembly-constraints.md.
 
 - Compose parent-relative nested placements and emit leaf occurrences in assembly space; retain named flexible-occurrence refusals.
 

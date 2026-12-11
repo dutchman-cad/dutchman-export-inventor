@@ -14,7 +14,7 @@ fn read(path: PathBuf) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn check(name: &str) {
+fn check_script(name: &str) -> solidcraft_emit::Emitted {
     let model = read(repo_root().join(format!("tests/models/{name}.json")));
     let golden = read(repo_root().join(format!("tests/golden/{name}.solidcraft.json")));
     let emitted = emit(&model).expect("emit");
@@ -23,6 +23,11 @@ fn check(name: &str) {
         normalize_numbers(&golden),
         "{name}: emitted script differs from the golden"
     );
+    emitted
+}
+
+fn check(name: &str) {
+    let emitted = check_script(name);
     assert!(
         emitted.warnings.is_empty(),
         "{name}: {:?}",
@@ -652,10 +657,10 @@ fn assembly_suppressed_unresolved_reference_is_not_dereferenced() {
 }
 
 #[test]
-fn assembly_hidden_occurrence_refuses_by_name() {
+fn assembly_hidden_occurrence_reports_by_name() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
     model["assembly"]["occurrences"][0]["visible"] = json!(false);
-    assert!(emit(&model).unwrap_err().contains("block: hidden"));
+    assert!(emit(&model).unwrap().warnings[0].contains("block: hidden"));
 }
 
 #[test]
@@ -1141,4 +1146,198 @@ fn spatial_sweep_reuses_cross_sketch_path_model() {
         .unwrap()["params"];
     assert_eq!(params["path"][0]["curve"], "l1");
     assert_eq!(params["path"][1]["sketch"], "Sketch1");
+}
+
+#[test]
+fn sheet_unfold_refold_all_bends_match_goldens() {
+    check("sheet_unfold");
+    check("sheet_refold");
+}
+
+#[test]
+fn sheet_partial_bends_are_refused_by_name() {
+    for kind in ["sheet_unfold", "sheet_refold"] {
+        let mut model = read(repo_root().join(format!("tests/models/{kind}.json")));
+        model["require_complete_timeline"] = json!(true);
+        model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["all_bends"] = json!(false);
+        let result = emit(&model);
+        // Legacy models may return a named warning; strict models refuse the timeline.
+        let message = match result {
+            Ok(output) => output.warnings.join("\n"),
+            Err(error) => error,
+        };
+        assert!(message.contains("FoldAll"), "{message}");
+        assert!(
+            message.contains("unfold of selected bends: SolidCraft unfolds every bend only"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn assembly_nested_mate_matches_golden() {
+    check("assembly_nested_mate");
+}
+
+#[test]
+fn sheet_hem_matches_golden() {
+    check("sheet_hem");
+}
+
+#[test]
+fn hidden_occurrence_keeps_geometry_and_reports_visibility_loss() {
+    let model = read(repo_root().join("tests/models/assembly_hidden.json"));
+    let expected = read(repo_root().join("tests/golden/assembly_hidden.solidcraft.json"));
+    let result = emit(&model).unwrap();
+    assert_eq!(
+        normalize_numbers(&result.script),
+        normalize_numbers(&expected)
+    );
+    assert_eq!(result.warnings.len(), 1);
+    assert!(result.warnings[0].contains("hidden occurrence placed"));
+}
+
+#[test]
+fn every_model_matches_its_golden() {
+    let mut models: Vec<_> = std::fs::read_dir(repo_root().join("tests/models"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    models.sort();
+    for model in models {
+        // Refusal fixtures intentionally carry warnings; compare their scripts too.
+        check_script(model.file_stem().unwrap().to_str().unwrap());
+    }
+}
+
+#[test]
+fn sheet_unfold_refold_require_established_body_identity() {
+    for kind in ["sheet_unfold", "sheet_refold"] {
+        for strict in [false, true] {
+            for body_name in [None, Some("OtherSheet")] {
+                let mut model = read(repo_root().join(format!("tests/models/{kind}.json")));
+                model["require_complete_timeline"] = json!(strict);
+                let face = model["timeline"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|item| item["kind"] == "sheet_face")
+                    .unwrap();
+                face.as_object_mut().unwrap().remove("body_name");
+                if let Some(body) = body_name {
+                    face["body_name"] = json!(body);
+                }
+                let message = match emit(&model) {
+                    Ok(output) => {
+                        assert!(!output.script["commands"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|c| c["command"] == "sheet.unfold"
+                                || c["command"] == "sheet.refold"));
+                        output.warnings.join("\n")
+                    }
+                    Err(error) => error,
+                };
+                assert!(
+                    message
+                        .contains("FoldAll: unfold/refold: input body identity is not established"),
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+// Inventor flange datum and multi-edge regression fixtures.
+#[test]
+fn sheet_flange_60_datums_match_golden() {
+    check("sheet_flange_outer_60");
+    check("sheet_flange_inner_60");
+}
+
+#[test]
+fn sheet_flange_multiple_matches_golden() {
+    check("sheet_flange_multiple");
+}
+
+#[test]
+fn inventor_loft_mapping_refusal_is_named_and_preserves_source_warnings() {
+    let emitted = check_script("inventor_loft_mapping_refusal");
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Transition:") && w.contains("mass may differ")));
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("automatic section mapping") && w.contains("skipped")));
+}
+
+#[test]
+fn mirror_body_options_match_goldens() {
+    check("mirror_bodies_join");
+    check("mirror_bodies_new");
+}
+
+#[test]
+fn mirror_combine_requires_body_selection_and_boolean() {
+    for (selection, combine) in [("features", json!(true)), ("bodies", json!("join"))] {
+        let mut model = read(repo_root().join("tests/models/mirror_bodies.json"));
+        model["require_complete_timeline"] = json!(true);
+        let mirror = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        let sources = mirror.as_object_mut().unwrap().remove("bodies").unwrap();
+        mirror[selection] = sources;
+        mirror["combine"] = combine;
+        assert!(emit(&model).unwrap_err().contains("Mirror_body_options"));
+    }
+}
+
+// Command serialization coverage only: geometry replay belongs to SolidCraft.
+#[test]
+fn selected_feature_mirror_command_goldens() {
+    for name in ["mirror_hole", "mirror_fillet", "mirror_edge_flange"] {
+        check(name);
+    }
+}
+
+#[test]
+fn standalone_contour_directions_match_goldens() {
+    for name in [
+        "sheet_contour_positive",
+        "sheet_contour_negative",
+        "sheet_contour_symmetric",
+    ] {
+        check_script(name);
+    }
+}
+
+#[test]
+fn contour_rejects_invalid_inputs() {
+    let original = read(repo_root().join("tests/models/sheet_contour_positive.json"));
+    for (key, value) in [
+        ("distance_mm", json!(0)),
+        ("curves", json!([])),
+        ("reverse", json!(null)),
+        ("rule", json!({})),
+    ] {
+        let mut model = original.clone();
+        model["timeline"][1][key] = value;
+        let emitted = emit(&model).expect("invalid feature is skipped");
+        assert!(!emitted.warnings.is_empty(), "accepted invalid {key}");
+        assert!(!emitted.script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["command"] == "sheet.flange"));
+    }
 }

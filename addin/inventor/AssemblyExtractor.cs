@@ -21,7 +21,7 @@ namespace Dutchman.Export.Inv
             {
                 operation = "AssemblyDocument.ComponentDefinition"; Progress.Report(operation);
                 var definition = doc.ComponentDefinition;
-                var occurrences = Walk(definition, 0);
+                var occurrences = Walk(definition, 0, AssemblyPlacement.Identity(), "", false);
                 operation = "AssemblyComponentDefinition.MassProperties"; Progress.Report(operation);
                 var mass = definition.MassProperties;
                 operation = "MassProperties.Volume/Area and AssemblyDocument.DisplayName"; Progress.Report(operation);
@@ -158,7 +158,7 @@ namespace Dutchman.Export.Inv
             return OccurrencePatternCompatibility.Unique(all, occ => occ.Name);
         }
 
-        private JArr Walk(AssemblyComponentDefinition def, int depth)
+        private JArr Walk(AssemblyComponentDefinition def, int depth, double[] world, string path, bool flexible)
         {
             dynamic memberDefinition = def;
             bool isMember;
@@ -180,8 +180,15 @@ namespace Dutchman.Export.Inv
             {
                 operation = "AssemblyConstraint.Suppressed/ReadConstraint"; Progress.Report(operation);
                 if (constraint.Suppressed) continue;
-                if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
-                records.Add(ReadConstraint(constraint));
+                if (flexible) { refusals.Add(path + "/" + constraint.Name + ": constraint inside a flexible subassembly cannot preserve definition-level placements"); continue; }
+                var record = ReadConstraint(constraint);
+                if (depth > 0)
+                {
+                    record.Name = path + "/" + record.Name;
+                    AssemblyPlacement.ConstraintWorld(record.A, world, path);
+                    AssemblyPlacement.ConstraintWorld(record.B, world, path);
+                }
+                records.Add(record);
             }
             var mapRefusals = new System.Collections.Generic.List<string>();
             ConstraintMapper.Map(records, joints, mapRefusals);
@@ -211,15 +218,15 @@ namespace Dutchman.Export.Inv
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
                 result.Add(item);
                 if (occ.Suppressed) continue; // suppressed references can be unresolved
+                double[] local;
                 try
                 {
                     operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)"; Progress.Report(operation);
+                    local = AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]);
                     item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
-                        .Add("matrix_mm", AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]));
+                        .Add("matrix_mm", local);
                 }
                 catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); volumeUnverifiable = true; continue; }
-                if (!occ.Visible)
-                    refusals.Add(occ.Name + ": hidden occurrence cannot be exported while preserving assembly mass (the target has no component visibility); show it in Inventor and export again");
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
                 if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
@@ -234,8 +241,10 @@ namespace Dutchman.Export.Inv
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
                 operation = "ComponentOccurrence " + occ.Name + ": Flexible"; Progress.Report(operation);
+                bool childFlexible = flexible;
                 try
                 {
+                    childFlexible = flexible || occ.Flexible;
                     if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
@@ -246,7 +255,8 @@ namespace Dutchman.Export.Inv
                 {
                     // Native definition occurrences are parent-relative (not top-level proxies).
                     // The shared emitter composes these matrices and emits leaves in assembly space.
-                    item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1));
+                    item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1,
+                        AssemblyPlacement.Compose(world, local), path.Length == 0 ? occ.Name : path + "/" + occ.Name, childFlexible));
                     continue;
                 }
                 if (type != DocumentTypeEnum.kPartDocumentObject)
@@ -322,12 +332,7 @@ namespace Dutchman.Export.Inv
 
         private static JArr JointLimits(dynamic d, bool angular)
         {
-            // A failed limit read is not an unbounded joint: let the caller refuse by name.
-            bool enabled = angular ? (bool)d.HasAngularPositionLimits : (bool)d.HasLinearPositionLimits;
-            if (!enabled) return null;
-            double low = angular ? (double)d.AngularPositionStartLimit.Value : (double)d.LinearPositionStartLimit.Value;
-            double high = angular ? (double)d.AngularPositionEndLimit.Value : (double)d.LinearPositionEndLimit.Value;
-            return JointCompatibility.Bounds(true, low, high, angular);
+            return JointCompatibility.ReadLimits((object)d, angular);
         }
 
         private static ConstraintEntity JointEntity(dynamic intent)
