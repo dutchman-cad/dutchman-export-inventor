@@ -102,7 +102,7 @@ namespace Dutchman.Export
                 case "FaceDraftFeature": paths = new[] { "Faces", "PullDirection", "DraftAngle", "NeutralPlane", "Direction" }; break;
                 case "RibFeature": paths = new[] { "Profile", "Thickness", "ThicknessDirection", "Extent", "Direction", "IsWeb" }; break;
                 case "EmbossFeature": paths = new[] { "Profile", "Depth", "EmbossType", "Face", "WrapFace" }; break;
-                case "CornerRoundFeature": paths = new[] { "Definition.Radius", "Definition.Edges", "Definition.CornerRoundEdgeSets", "Definition.CornerRoundEdgeSets.Count" }; break;
+                case "CornerRoundFeature": paths = new[] { "Definition", "Definition.EdgeSetCount" }; break;
                 case "CoilFeature": paths = new[] { "ExtentType", "Profile", "AxisEntity", "Extent", "ClockwiseRotation", "AxisDirectionReversed", "FlatStartType", "FlatEndType", "TaperAngle", "Operation" }; break;
                 case "SweepFeature": paths = new[] { "Definition.Profile", "Definition.Path", "Definition.SweepType", "Definition.Orientation", "Definition.TwistAngle", "Definition.TaperAngle", "Definition.Operation" }; break;
                 case "MirrorFeature": paths = new[] { "Definition.MirrorPlane", "Definition.ParentFeatures", "Definition.SurfaceBodies", "Definition.RemoveOriginal" }; break;

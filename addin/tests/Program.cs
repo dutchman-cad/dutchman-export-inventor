@@ -1021,6 +1021,32 @@ namespace Dutchman.Export.Tests
                     new List<double[]> { new double[] { 0, 0, 0.1 } }) }));
             Check(round.Contains("\"radius_mm\":3") && round.Contains("\"point\":[0,0,1]"),
                 "corner round radius and input point convert cm to mm");
+            var indices = new List<int>();
+            var groups = EdgeCompatibility.CornerRoundGroups(2, delegate(int index) {
+                indices.Add(index);
+                return new KeyValuePair<double, List<double[]>>(index * 0.3,
+                    new List<double[]> { new double[] { index, 0, 0 } });
+            });
+            Check(indices.Count == 2 && indices[0] == 1 && indices[1] == 2,
+                "corner round reads every indexed set using one-based indices");
+            string multi = W(ModelBuilder.Fillet("round2", "Corners", false, groups));
+            Check(multi.Contains("\"radius_mm\":3") && multi.Contains("\"radius_mm\":6") &&
+                multi.Contains("[10,0,0]") && multi.Contains("[20,0,0]"),
+                "corner round preserves distinct radii and selections in mm");
+            Check(Refusal(delegate { EdgeCompatibility.CornerRoundGroups(0, delegate(int i) {
+                throw new Exception("must not read an empty definition");
+            }); }) != null, "empty corner round definition refused");
+            foreach (double invalid in new[] { 0.0, -1.0, Double.NaN, Double.PositiveInfinity })
+                Check(Refusal(delegate { EdgeCompatibility.CornerRoundGroups(1, delegate(int i) {
+                    return new KeyValuePair<double, List<double[]>>(invalid, groups[0].Value);
+                }); }) != null, "invalid corner round radius refused");
+            Check(Refusal(delegate { EdgeCompatibility.CornerRoundGroups(1, delegate(int i) {
+                return new KeyValuePair<double, List<double[]>>(0.3, new List<double[]>());
+            }); }) != null, "corner round with no selected edges refused");
+            Check(Refusal(delegate { EdgeCompatibility.CornerRoundGroups(2, delegate(int i) {
+                if (i == 2) throw new InvalidOperationException("unreadable second set");
+                return groups[0];
+            }); }) != null, "unreadable later set refuses the entire corner round");
             var aliases = new List<string>();
             object selected = ModelBuilder.ReadAlias("CornerRound", delegate(string path) {
                 aliases.Add(path);
@@ -1052,8 +1078,8 @@ namespace Dutchman.Export.Tests
                 cornerReads.Add(path);
                 throw new InvalidOperationException("missing API member");
             });
-            Check(cornerReads.Count == 4, "corner round probes continue after first failure");
-            Check(corner.Contains("Definition.Radius=unavailable") && corner.Contains("Definition.CornerRoundEdgeSets.Count=unavailable"), "corner round refusal identifies missing properties");
+            Check(cornerReads.Count == 2, "corner round probes continue after first failure");
+            Check(corner.Contains("Definition=unavailable") && corner.Contains("Definition.EdgeSetCount=unavailable"), "corner round refusal identifies missing properties");
             reads.Clear();
             ModelBuilder.FlangeAudit(false, delegate(string path) { reads.Add(path); return null; });
             Check(reads.Contains("HeightExtent.Distance.Value") && reads.Contains("HeightExtent.Type") && reads.Contains("FlangeAngle"), "edge flange audits actual extent and angle before refusal");
