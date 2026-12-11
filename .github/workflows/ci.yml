@@ -24,6 +24,14 @@ jobs:
       - run: python scripts/check-oxford-comma.py
       - run: python -m pytest -q scripts/test_oxford_comma.py
 
+  tools:
+    name: Python tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Tool unit tests
+        run: cd tools && timeout 300 python3 -m unittest discover -s tests
+
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
