@@ -48,7 +48,7 @@ The add-in is not signed, so the first time Inventor starts with it, Inventor as
 3. Pick where to save. Next to the chosen file the add-in writes `<part>.model.json`, then runs
    `dutchman-export-inventor emit` to write `<part>.solidcraft.json`.
 4. If `solidcraft-cli` is found (`SOLIDCRAFT_CLI` or `PATH`), the add-in also runs `validate`: it builds the
-   script in SolidCraft and compares volume, area and center of mass with Inventor's mass properties
+   script in SolidCraft and compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
@@ -66,16 +66,16 @@ closes a document it did not open.
 
 Read from the part, in feature order, with each sketch placed just before the first feature that uses it:
 
-- **Sketch**: plane, lines, arcs, circles and free points. Constraint and dimension types and dimension
+- **Sketch**: plane, lines, arcs, circles, and free points. Constraint and dimension types and dimension
   values are recorded; they are not used when emitting.
 - **Extrude**: profiles by sketch loop; join, cut, new body, intersect; one side, symmetric (as a direction),
   two sides, or through all. Taper must be zero.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
-- **Hole**: drilled, counterbore and countersink on sketch points, to a depth or through all.
-- **Parameters**: user and model parameters with expression, value and unit.
-- **Work planes, axes and points**: recorded under `work_geometry` (outside the timeline).
-- **Body**: volume, area and center of mass from Inventor's mass properties, used to check the rebuild.
+- **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
+- **Parameters**: user and model parameters with expression, value, and unit.
+- **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
+- **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
 Anything else (chamfer, shell, patterns, mirror, sweep, loft, and the variants above that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.

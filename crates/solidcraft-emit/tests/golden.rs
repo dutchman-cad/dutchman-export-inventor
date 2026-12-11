@@ -513,3 +513,86 @@ fn both_sweep_forms_keep_translation_refusals() {
         }
     }
 }
+
+#[test]
+fn named_reader_refusals_preserve_only_the_prior_solid() {
+    for (name, reason) in [
+        ("assembly_refusal", "AssemblyConstraintSet Pin"),
+        (
+            "profile_curve_refusal",
+            "Boundary (SketchControlPointSpline)",
+        ),
+    ] {
+        let model = read(repo_root().join(format!("tests/models/{name}.json")));
+        let golden = read(repo_root().join(format!("tests/golden/{name}.solidcraft.json")));
+        let result = emit(&model).expect("partial model");
+        assert_eq!(
+            normalize_numbers(&result.script),
+            normalize_numbers(&golden)
+        );
+        assert!(result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(reason)));
+    }
+}
+
+#[test]
+fn inventor_edge_readers_match_goldens() {
+    check("inventor_chamfer_reader");
+    check("inventor_fillet_reader");
+}
+
+#[test]
+fn inventor_named_refusals_preserve_only_verified_geometry() {
+    let model = read(repo_root().join("tests/models/inventor_named_refusals.json"));
+    let emitted = emit(&model).unwrap();
+    let golden = read(repo_root().join("tests/golden/inventor_named_refusals.solidcraft.json"));
+    assert_eq!(
+        normalize_numbers(&emitted.script),
+        normalize_numbers(&golden)
+    );
+    for name in ["Mirror1", "Loft1", "Taper1", "FromTo1"] {
+        assert!(
+            emitted
+                .warnings
+                .iter()
+                .any(|warning| warning.contains(name)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn chamfer_reference_faces_match_goldens() {
+    check("chamfer_two_distances");
+    check("chamfer_distance_angle");
+}
+
+#[test]
+fn chamfer_reference_face_refusals() {
+    for patch in [
+        json!({"angle_deg":30}),
+        json!({"distance2_mm":2,"reference_flip":"false"}),
+        json!({"distance2_mm":2,"angle_deg":30,"reference_flip":false}),
+        json!({"angle_deg":180,"reference_flip":true}),
+        json!({"distance2_mm":0,"reference_flip":false}),
+    ] {
+        let mut model = read(repo_root().join("tests/models/inventor_chamfer_reader.json"));
+        let item = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        item.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let result = emit(&model).unwrap();
+        assert_eq!(result.warnings.len(), 1);
+        assert!(!result.script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["command"] == "solid.chamfer"));
+    }
+}
