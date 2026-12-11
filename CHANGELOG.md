@@ -14,6 +14,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export Inventor whole-body unfold and refold features with their stationary face point; refuse partial bend selections by name. See docs/sheet-unfold.md.
+
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
 - Refuse Inventor contour flanges by name without reading their definition, which could leave Inventor unresponsive in a batch.
