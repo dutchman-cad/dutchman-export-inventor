@@ -175,6 +175,43 @@ namespace Dutchman.Export.Tests
             SolidFeatureCompatibility.CheckBooleanBodyScope("new", 2);
         }
 
+        public sealed class StoredBody { }
+        public sealed class BodyCollection
+        {
+            public readonly List<object> Bodies = new List<object>();
+            public void Add(object body) { Bodies.Add(body); }
+        }
+        public sealed class TransientObjects
+        {
+            public readonly BodyCollection Collection = new BodyCollection();
+            public BodyCollection CreateObjectCollection() { return Collection; }
+        }
+        public sealed class TransientBRep
+        {
+            public object Source;
+            public readonly StoredBody CopyBody = new StoredBody();
+            public StoredBody Copy(object body) { Source = body; return CopyBody; }
+        }
+        public sealed class BaseFeatures
+        {
+            public BodyCollection Received;
+            // A body or feature definition cannot bind to this signature.
+            public void Add(BodyCollection entities) { Received = entities; }
+        }
+        private static void StoredBodyTransferTests()
+        {
+            var source = new StoredBody();
+            var objects = new TransientObjects();
+            var brep = new TransientBRep();
+            var features = new BaseFeatures();
+            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source);
+            Check(Object.ReferenceEquals(brep.Source, source), "copy the stored body");
+            Check(Object.ReferenceEquals(features.Received, objects.Collection), "Add receives ObjectCollection");
+            Check(features.Received.Bodies.Count == 1 &&
+                Object.ReferenceEquals(features.Received.Bodies[0], brep.CopyBody),
+                "collection contains only the transient copy");
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -1034,6 +1071,7 @@ namespace Dutchman.Export.Tests
             AssemblyPlacementTests();
             ConstraintMapperTests();
             AssemblyJointTests();
+            StoredBodyTransferTests();
             StoredShapeTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
