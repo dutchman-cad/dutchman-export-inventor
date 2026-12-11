@@ -30,6 +30,11 @@ namespace Dutchman.Export.Tests
                     Check((string)frame.Get("occurrence") == "Block:2", types[i] + " owner");
                 }
             }
+            Check(JointCompatibility.Kind("kSlideJointType") == "slider", "Inventor 2016 slide maps to slider");
+            string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
+            Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
+            try { JointCompatibility.Kind("kUnknownJointType"); Check(false, "unknown joint refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kUnknownJointType"), "unknown joint refused by name"); }
             JArr angle = JointCompatibility.Bounds(true, -Math.PI/2, Math.PI, true);
             Check(Math.Abs((double)angle[0]+90) < 1e-10 && Math.Abs((double)angle[1]-180) < 1e-10, "joint radians to degrees");
             JArr distance = JointCompatibility.Bounds(true, -2, 3, false);

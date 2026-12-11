@@ -11,12 +11,20 @@ namespace Dutchman.Export
             {
                 case "kRigidJointType": return "rigid";
                 case "kRotationalJointType": return "revolute";
+                case "kSlideJointType":
                 case "kSliderJointType": return "slider";
                 case "kCylindricalJointType": return "cylindrical";
                 case "kPlanarJointType": return "planar";
                 case "kBallJointType": return "ball";
                 default: throw new InvalidOperationException("unsupported assembly joint type " + type);
             }
+        }
+
+        public static string MissingPoint(string geometry, string intentType, string intent)
+        {
+            // A plane root, bounding-box midpoint or Face.PointOnFace is not an area centroid.
+            return "joint origin intent has no evaluated point (" + geometry + ", intent "
+                + intentType + "/" + intent + "); no exact point/area centroid read is available";
         }
 
         public static JObj Frame(ConstraintEntity e, string kind)
