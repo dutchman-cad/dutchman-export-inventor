@@ -1,30 +1,34 @@
-# Mirror plane export: blocked on Inventor 2016 member evidence
+# Mirror plane export: round 2
 
-The full4 evidence identifies five rows with the same MirrorPlane read failure:
-P09a, P09b, P29a, X14a, and X14b.
+Cause: ReadMirror requested MirrorPlane, which is not an Inventor 2016
+MirrorFeature member. The full4 evidence records DISP_E_UNKNOWNNAME for this
+read in P09a, P09b, P29a, X14a, and X14b.
 
-Current cause: ReadMirror in addin/inventor/Extractor.cs calls
-EdgeCompatibility.FeatureInput(feature, "MirrorPlane"). That helper tries
-Definition.MirrorPlane and then Feature.MirrorPlane. Both paths fail with
-DISP_E_UNKNOWNNAME in the recorded Inventor run. This does not establish the
-correct replacement member or whether MirrorFeature has a Definition object.
+The updated private interop listing confirms MirrorFeature.MirrorPlaneEntity
+(Object, get/set), get_MirrorPlaneEntity(), and ParentFeatures
+(ObjectCollection, get/set). It lists no MirrorFeature.Definition; the existing
+FeatureInput helper falls back from Definition to the feature per member.
+ReadMirror now requests MirrorPlaneEntity, so that fallback reads the actual
+Inventor 2016 member. No guessed MirrorFeatureDefinition is needed.
 
-The supplied private inv2016-members.txt was checked: its type headers do not
-include MirrorFeature. No replacement interop members were used or guessed.
-Per the brief's explicit missing-type stop rule, obtain the Inventor 2016
-MirrorFeature member listing with the fleet-side member inspection script
-before implementing the fix. Include the actual plane input's declared type
-and its geometry members if those are not covered by that listing.
+Geometry handling remains exact: require a WorkPlane, resolve its Plane
+(existing Geometry fallback), then export the plane's RootPoint in millimetres
+and normalized Normal through ModelBuilder.MirrorPlane. Offset and oblique
+planes are retained rather than reduced to a principal-plane label. Other
+entity types remain explicitly unsupported; no approximation was added.
 
-No exporter code or tests were changed. Shared crates/solidcraft-emit,
-model-schema, tests/golden, and tests/models remain unchanged.
+Regression coverage added to the add-in logic runner: a legacy mirror with
+only MirrorPlaneEntity (no Definition or MirrorPlane), entity identity,
+missing/null entity refusal with the actual member named, and offset oblique
+plane serialization with centimetre conversion and normal normalization.
 
-Expected validation targets after implementation are P09a, P09b, P29a, X14a,
-and X14b. Their MirrorPlane read errors should disappear; mass-property matches
-cannot yet be promised because ReadMirror also rejects feature parents for
-inexact joined replay. The source selections must be checked on a real rerun.
+Expected rows to flip past the MirrorPlane read failure: P09a, P09b, P29a,
+X14a, X14b. A real Inventor rerun must establish final mass-property results:
+feature parents still fail explicitly because joined feature-mirror replay is
+not exact in the current consumer. Body-parent mirrors can reach plane export.
 
-Checks completed: inspected the supplied interop type headers, the five full4
-failure rows, and the current ReadMirror/FeatureInput paths. No cargo, build,
-or tests ran. Regression tests, XPS compilation, and real Inventor fixture
-validation remain blocked pending the missing member evidence and code fix.
+Checks: git diff --check passed. No cargo, build, or executable tests ran;
+dotnet is unavailable on this machine. Add-in logic tests await Windows CI;
+XPS compilation and the five real Inventor fixture reruns remain to be done.
+Shared crates/solidcraft-emit, model-schema, tests/golden, and tests/models
+are unchanged. The private interop listing was not copied into the repository.
