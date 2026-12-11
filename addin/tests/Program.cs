@@ -585,6 +585,16 @@ namespace Dutchman.Export.Tests
 
             Check(ModelBuilder.FlangeOption("bend position", "kBendFromAdjacentFace") == "outside", "bend starts at edge");
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "inner height datum (2016 enum)");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "outer height datum (2016 enum)");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumTangent") == "tangent", "tangent height datum (2016 enum)");
+            Check(ModelBuilder.FlangeDefaultBendPosition() == "outside", "2016 flange bend starts at the adjacent face");
+            ModelBuilder.FlangeRequireDistanceExtent("kDistanceExtent");
+            foreach (string ext in new[] { "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
+            {
+                try { ModelBuilder.FlangeRequireDistanceExtent(ext); Check(false, ext + " flange extent refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(ext), ext + " flange extent refused by name"); }
+            }
             Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("height"), 20, "flange height mm");
             Near((double)ModelBuilder.FlangeDimensions(2, Math.PI / 2, 0.1).Get("angle"), 90, "flange angle degrees");
             try { ModelBuilder.FlangeOption("bend position", "unknown"); Check(false, "unknown bend position refused"); }
