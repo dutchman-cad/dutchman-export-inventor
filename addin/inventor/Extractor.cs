@@ -1904,8 +1904,8 @@ namespace Dutchman.Export.Inv
                 Label(Property(definition, "FirstSectionCondition"), "LoftConditionEnum"),
                 Label(Property(definition, "LastSectionCondition"), "LoftConditionEnum"),
                 Convert.ToBoolean(Property(definition, "Closed")),
-                null, Property(definition, "Centerline"),
-                Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
+                null, Property(definition, "Centerline"));
+            string mergeNote = LoftWallCompatibility.MergeTangentFacesNote(name, Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
             object sections = Property(definition, "Sections");
             int count = CountOf(sections);
             List<JObj> outSections = new List<JObj>();
@@ -1936,6 +1936,7 @@ namespace Dutchman.Export.Inv
                 rails, null, false,
                 Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"))));
             if (connectors != null) item.Add("connectors", connectors);
+            if (mergeNote != null) _ctx.Warn(mergeNote);
             if (!suppressed) _hasBody = true;
             return item;
         }

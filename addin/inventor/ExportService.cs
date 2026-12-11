@@ -27,6 +27,17 @@ namespace Dutchman.Export.Inv
         public const string ProgramName = "dutchman-export-inventor";
         public const string ScriptSuffix = ".solidcraft.json";
 
+        /// <summary>The script path for a name picked in the Save dialog: exactly one ".solidcraft.json" suffix.</summary>
+        public static string ScriptPathFor(string chosen)
+        {
+            string p = chosen;
+            while (p.EndsWith(ScriptSuffix + ScriptSuffix, StringComparison.OrdinalIgnoreCase))
+                p = p.Substring(0, p.Length - ScriptSuffix.Length);
+            if (p.EndsWith(ScriptSuffix, StringComparison.OrdinalIgnoreCase)) return p;
+            if (p.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) p = p.Substring(0, p.Length - ".json".Length);
+            return p + ScriptSuffix;
+        }
+
         public static string ModelPathFor(string scriptPath)
         {
             string b = scriptPath.EndsWith(ScriptSuffix, StringComparison.OrdinalIgnoreCase)
