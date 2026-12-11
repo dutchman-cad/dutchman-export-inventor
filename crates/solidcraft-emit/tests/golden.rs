@@ -808,3 +808,8 @@ fn joint_invalid_axes_refuse_by_name() {
     let error = emit(&model).unwrap_err();
     assert!(error.contains("joint_rigid") && error.contains("orthonormal"));
 }
+
+#[test]
+fn work_plane_frame_matches_golden() {
+    check("work_plane_frame");
+}
