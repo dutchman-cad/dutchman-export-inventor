@@ -900,6 +900,24 @@ namespace Dutchman.Export.Inv
             catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; " + audit); }
         }
 
+        private object ExtrusionInput(object extent, params string[] names)
+        {
+            try { return ModelBuilder.ExtrusionProperty(delegate(string n) { return Property(extent, n); }, names); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        // A parallel infinite work plane has an exact fixed offset representation.
+        // Finite faces keep the existing face selection path; never flatten them.
+        private double ExtrusionPlaneOffset(WorkPlane work, PlanarSketch sketch)
+        {
+            Plane plane = work.Plane;
+            double[] normal = SketchNormal(sketch);
+            if (Math.Abs(Math.Abs(Geo.Dot(normal, new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z })) - 1) > 1e-9)
+                throw new UnsupportedException("Extrusion: slanted work plane has no fixed distance mapping");
+            Point origin = sketch.SketchToModelSpace(_tg.CreatePoint2d(0, 0));
+            return Geo.Dot(normal, new[] { plane.RootPoint.X - origin.X, plane.RootPoint.Y - origin.Y, plane.RootPoint.Z - origin.Z });
+        }
+
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
             Profile profile = f.Profile;
@@ -915,6 +933,7 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             bool flip = InventorNormalFlipped(sk);
 
+            double startOffset = 0;
             JObj extent;
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
             {
@@ -925,8 +944,7 @@ namespace Dutchman.Export.Inv
                 {
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
-                    string dir2 = Direction(d2.Direction);
-                    try { extent = ModelBuilder.DirectedTwoSidesExtent(d, (double)d2.Distance.Value, dir, dir2, flip); }
+                    try { extent = ModelBuilder.InventorTwoSidesExtent(d, (double)d2.Distance.Value, dir, flip); }
                     catch (InvalidOperationException ex) { throw new UnsupportedException("two-sided extrusion: " + ex.Message); }
                 }
                 else
@@ -945,19 +963,46 @@ namespace Dutchman.Export.Inv
             {
                 if (f.IsTwoDirectional) throw new UnsupportedException("kToExtent: two-directional To extents are not mapped exactly");
                 object to = f.Extent;
-                Face target = Property(to, "ToEntity") as Face;
-                if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
-                Point point = target.PointOnFace;
-                string dir = Direction((PartFeatureExtentDirectionEnum)Property(to, "Direction"));
-                extent = new JObj().Add("type", "to").Add("to", Units.Point3Mm(point.X, point.Y, point.Z))
-                    .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
-                    .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
+                object entity = ExtrusionInput(to, "ToEntity", "ToFace", "ToPlane", "Entity");
+                WorkPlane work = entity as WorkPlane;
+                if (work != null)
+                {
+                    extent = ModelBuilder.ParallelPlaneExtent(0, ExtrusionPlaneOffset(work, sk));
+                }
+                else
+                {
+                    Face target = entity as Face;
+                    if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
+                    Point point = target.PointOnFace;
+                    string dir = Direction((PartFeatureExtentDirectionEnum)Property(to, "Direction"));
+                    extent = new JObj().Add("type", "to").Add("to", Units.Point3Mm(point.X, point.Y, point.Z))
+                        .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
+                        .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
+                }
             }
             else if (f.ExtentType.ToString() == "kFromToExtent")
             {
                 object fromTo = f.Extent;
-                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal("FromToExtent",
-                    delegate(string path) { return FeatureProperty(fromTo, path); }));
+                if (f.IsTwoDirectional) throw new UnsupportedException("FromToExtent: two-directional extent");
+                object from = ExtrusionInput(fromTo, "FromEntity", "FromFace", "FromPlane");
+                object to = ExtrusionInput(fromTo, "ToEntity", "ToFace", "ToPlane");
+                if (!(from is WorkPlane) || !(to is WorkPlane))
+                    throw new UnsupportedException("FromToExtent: only parallel work planes are mapped; finite/curved faces require exact start-surface support");
+                startOffset = ExtrusionPlaneOffset((WorkPlane)from, sk);
+                extent = ModelBuilder.ParallelPlaneExtent(startOffset, ExtrusionPlaneOffset((WorkPlane)to, sk));
+            }
+            else if (f.ExtentType.ToString() == "kDistanceFromFaceExtent")
+            {
+                if (f.IsTwoDirectional) throw new UnsupportedException("DistanceFromFaceExtent: two-directional extent");
+                object source = f.Extent;
+                object from = ExtrusionInput(source, "FromFace", "FromEntity", "FromPlane", "Face");
+                if (!(from is WorkPlane))
+                    throw new UnsupportedException("DistanceFromFaceExtent: finite/curved start face has no verified exact mapping");
+                startOffset = ExtrusionPlaneOffset((WorkPlane)from, sk);
+                double distance = ParameterValue(ExtrusionInput(source, "Distance"));
+                string direction = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(source, "Direction"));
+                if (direction == "symmetric") throw new UnsupportedException("DistanceFromFaceExtent: symmetric direction");
+                extent = ModelBuilder.DistanceExtent(distance, flip ? ModelBuilder.FlipDirection(direction) : direction);
             }
             else
             {
@@ -976,6 +1021,7 @@ namespace Dutchman.Export.Inv
             }
 
             JObj item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, 0.0);
+            if (startOffset != 0) item.Add("start_offset_mm", Units.CmToMm(startOffset));
             if (!suppressed) _hasBody = true;
             return item;
         }
