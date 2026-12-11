@@ -553,7 +553,7 @@ namespace Dutchman.Export.Inv
             JArr points = new JArr();
             for (int i = 1; i <= edges.Count; i++)
             {
-                Edge edge = (Edge)edges[i];
+                Edge edge = EdgeRead("Chamfer", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
                 if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
                 double[] point = PointOn(edge);
                 points.Add(Units.Point3Mm(point[0], point[1], point[2]));
@@ -694,6 +694,7 @@ namespace Dutchman.Export.Inv
                 return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
                     return value.GetType().IsEnum ? value.ToString() : EnumName(value, "ChamferTypeEnum"); }, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
+            failures.Clear();
             if (type == "kDistanceChamfer") type = "kEqualDistanceChamfer";
             bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
             if (!two && !angle && type != "kEqualDistanceChamfer")
@@ -709,10 +710,11 @@ namespace Dutchman.Export.Inv
                 reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return Property(definition, "Face1"); });
             }
             bool? flip = null;
-            EdgeCollection edges = EdgeRead("Chamfer", "Definition.Edges", delegate {
-                return (EdgeCollection)Property(definition, "Edges"); });
+            object edges = EdgeRead("Chamfer", "edge fallback chain", delegate {
+                return EdgeCompatibility.SelectedEdges(f, definition, failures); });
+            foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
             var points = new List<double[]>();
-            int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return edges.Count; });
+            int count = EdgeRead("Chamfer", "Definition.Edges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
             for (int i = 1; i <= count; i++)
             {
                 Edge edge = (Edge)edges[i];
@@ -994,37 +996,16 @@ namespace Dutchman.Export.Inv
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
             var failures = new List<string>();
-            // Capture both neighbours before changing the marker, preserving a middle-of-tree position.
-            PartFeature before = null, after = null;
-            bool captured = false;
-            try
-            {
-                EdgeRead("Fillet", "GetEndOfPartPosition (capture)", delegate {
-                    object[] neighbours = new object[] { null, null };
-                    var modifier = new System.Reflection.ParameterModifier(2);
-                    modifier[0] = true; modifier[1] = true;
-                    _partDefinition.GetType().InvokeMember("GetEndOfPartPosition",
-                        System.Reflection.BindingFlags.InvokeMethod, null, _partDefinition, neighbours,
-                        new[] { modifier }, null, null);
-                    before = neighbours[0] as PartFeature;
-                    after = neighbours[1] as PartFeature;
-                    if ((neighbours[0] != null && before == null) || (neighbours[1] != null && after == null))
-                        throw new InvalidOperationException("marker neighbours are not PartFeature objects");
-                    return true; });
-                captured = true;
-            }
-            catch (Exception ex) { failures.Add(ex.Message); }
-            if (captured)
+            // Inventor 2016 cannot dispatch GetEndOfPartPosition. The exporter reads
+            // the complete history; restore the marker to the bottom in finally.
             {
                 // A restoration failure must escape: do not continue exporting a modified history.
                 bool restored = false;
                 try { return EdgeCompatibility.WithRollback(delegate {
                     EdgeRead("Fillet", "SetEndOfPart(true) (rollback)", delegate { f.SetEndOfPart(true); return true; });
                 }, delegate {
-                    EdgeRead("Fillet", "SetEndOfPart (restore original marker)", delegate {
-                        if (before != null) before.SetEndOfPart(false);
-                        else if (after != null) after.SetEndOfPart(true);
-                        else _partDefinition.SetEndOfPartToTopOrBottom(false);
+                    EdgeRead("Fillet", "SetEndOfPartToTopOrBottom(false) (restore bottom)", delegate {
+                        _partDefinition.SetEndOfPartToTopOrBottom(false);
                         return true;
                     });
                     restored = true;

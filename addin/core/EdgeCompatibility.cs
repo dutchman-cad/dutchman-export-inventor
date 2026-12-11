@@ -18,6 +18,21 @@ namespace Dutchman.Export
             catch (Exception ex) { failures.Add(step + ": " + ex.Message); return default(T); }
         }
 
+        public static object SelectedEdges(object feature, object definition, IList<string> failures)
+        {
+            object[] sources = { definition, feature };
+            for (int i = 0; i < sources.Length; i++)
+                foreach (string member in new[] { "Edges", "ChamferedEdges", "EdgeCollection" })
+                {
+                    object source = sources[i];
+                    string property = member;
+                    object edges = Attempt((i == 0 ? "Definition." : "Feature.") + property,
+                        delegate { return Property(source, property); }, failures);
+                    if (edges != null) return edges;
+                }
+            throw new InvalidOperationException("Chamfer_read: " + string.Join("; ", failures));
+        }
+
         public static string ChamferKind(object feature, object definition, Func<object, string> enumName,
             IList<string> failures)
         {
@@ -30,6 +45,15 @@ namespace Dutchman.Export
                 kind = Attempt("ChamferFeature." + property + " (feature fallback)", delegate {
                     return enumName(Property(feature, property)); }, failures);
                 if (kind != null) return kind;
+            }
+            // TypeDescriptor queries COM type information as well as managed subtype names.
+            string runtimeType = Attempt("Definition runtime type name", delegate {
+                return System.ComponentModel.TypeDescriptor.GetClassName(definition); }, failures);
+            if (runtimeType != null)
+            {
+                if (runtimeType.EndsWith("DistanceAndAngleChamferDefinition")) return "kDistanceAndAngleChamfer";
+                if (runtimeType.EndsWith("TwoDistancesChamferDefinition")) return "kTwoDistancesChamfer";
+                if (runtimeType.EndsWith("DistanceChamferDefinition")) return "kEqualDistanceChamfer";
             }
             // Test the most specific signatures first; never infer equal distance from a partial pair.
             object angle = Attempt("Definition.Angle (distance-angle probe)", delegate { return Property(definition, "Angle"); }, failures);
