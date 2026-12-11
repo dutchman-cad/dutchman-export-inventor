@@ -939,6 +939,18 @@ namespace Dutchman.Export.Tests
                                          CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
             Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:") && refusals[0].Contains("suppress") && refusals[1].Contains("suppress")
                 && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
+            // Readable operands must not turn unsupported relations into rigid joints.
+            foreach (string relation in new[] { "Angle", "Tangent" })
+            {
+                joints = new JArr(); refusals = new List<string>();
+                ConstraintMapper.Map(new[] { CR("Relation", relation,
+                    CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
+                Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
+                    relation + " with readable operands stays a named refusal");
+                if (relation == "Angle")
+                    Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
+                        "angle refusal identifies missing orientation semantics");
+            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");

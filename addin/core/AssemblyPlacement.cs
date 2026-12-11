@@ -24,7 +24,7 @@ namespace Dutchman.Export
                     double dot = 0;
                     for (int c = 0; c < 3; c++) dot += rows[a*4+c] * rows[b*4+c];
                     if (Math.Abs(dot - (a == b ? 1 : 0)) > 1e-8)
-                        throw new InvalidOperationException("non-rigid occurrence matrix (scale, shear or singular placement)");
+                        throw new InvalidOperationException("non-rigid occurrence matrix (scale, shear, or singular placement)");
                 }
             return rows;
         }

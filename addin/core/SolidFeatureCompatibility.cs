@@ -237,7 +237,7 @@ namespace Dutchman.Export
                     .Add("normal", new JArr(normal[0], normal[1], normal[2])));
         }
 
-        /// <summary>A face split: a point on each face to split and the splitting tool, a plane or a sketch (solid.split_face).</summary>
+        /// <summary>A face split: a point on each face to split and the splitting tool (a plane or a sketch) (solid.split_face).</summary>
         public static JObj SplitFace(string id, string name, bool suppressed, string replayBody, JArr facePointsMm,
             double[] originMm, double[] normal, string sketchId)
         {
@@ -247,7 +247,7 @@ namespace Dutchman.Export
                 .Add("suppressed", suppressed).Add("body", replayBody).Add("faces", facePointsMm);
             if (sketchId != null)
             {
-                if (originMm != null || normal != null) throw new InvalidOperationException("Split: a face split takes one tool, a plane or a sketch");
+                if (originMm != null || normal != null) throw new InvalidOperationException("Split: a face split takes one tool (a plane or a sketch)");
                 return item.Add("sketch", sketchId);
             }
             if (originMm == null || originMm.Length != 3 || normal == null || normal.Length != 3)

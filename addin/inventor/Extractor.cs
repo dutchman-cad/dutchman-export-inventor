@@ -1429,7 +1429,7 @@ namespace Dutchman.Export.Inv
                 if (toFaces != null && toFaces.Count == 1) return toFaces[1];
                 throw new UnsupportedException("kToExtent: ToEntity is a " + EntityTypeName(entity) +
                     (body != null ? " with " + body.Faces.Count + " faces" : "") +
-                    "; only a face, work plane, single-face surface body, vertex or work point is mapped exactly");
+                    "; only a face, work plane, single-face surface body, vertex, or work point is mapped exactly");
             }
             string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
             foreach (string name in names)
@@ -1519,7 +1519,7 @@ namespace Dutchman.Export.Inv
                     Vertex endVertex = entity as Vertex;
                     WorkPoint endPoint = entity as WorkPoint;
                     if (target == null && endVertex == null && endPoint == null)
-                        throw new UnsupportedException("kToExtent: " + EntityTypeName(entity) + " is not a face, vertex or work point");
+                        throw new UnsupportedException("kToExtent: " + EntityTypeName(entity) + " is not a face, vertex, or work point");
                     Point point = target != null ? target.PointOnFace : endVertex != null ? endVertex.Point : endPoint.Point;
                     string dir = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(to, "Direction"));
                     extent = ModelBuilder.ToFaceExtent(new[] { Units.CmToMm(point.X), Units.CmToMm(point.Y), Units.CmToMm(point.Z) },
@@ -1817,7 +1817,7 @@ namespace Dutchman.Export.Inv
                             break;
                         }
                     if (anchor == null)
-                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline and 3D map points have no verified parameter mapping)");
+                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline, and 3D map points have no verified parameter mapping)");
                     connector.Add(anchor);
                 }
                 result.Add(connector);
