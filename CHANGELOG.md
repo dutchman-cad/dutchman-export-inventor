@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Export Inventor coils using their placed sketch section, preserving the section plane, axis and rotation; refuse spiral, taper and start/end transitions by name.
+
 - Require complete timeline emission for new Inventor exports, refusing active translation failures with the feature name instead of emitting incomplete geometry.
 
 - Resolve Inventor flange bend relief defaults from the active sheet-metal style and refuse explicit corner relief by name.

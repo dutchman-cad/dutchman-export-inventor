@@ -1469,24 +1469,25 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { throw new UnsupportedException("CoilFeature: unreadable AxisEntity: " + ex.Message); }
             Point center = sk.SketchToModelSpace(circle.CenterSketchPoint.Geometry);
             double[] frame = CoilCompatibility.Frame(origin, axis, new[] { center.X, center.Y, center.Z });
-            object extent = CoilCompatibility.Read(f, "Extent");
-            double[] dimensions = CoilCompatibility.Dimensions(Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType")),
+            double[] dimensions = CoilCompatibility.Dimensions(
+                Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType", "CoilType")),
                 delegate(string member) {
-                    object value = member == "Revolutions"
-                        ? CoilCompatibility.Read(extent, "Revolutions", "Revolution", "RevolutionCount")
-                        : CoilCompatibility.Read(extent, member);
-                    return ParameterValue(value);
+                    return ParameterValue(CoilCompatibility.Dimension(f, member));
                 });
-            CoilCompatibility.CheckSectionVolume(frame[6], dimensions[0]);
-            JObj item = CoilCompatibility.Native(_ctx.NextId(), name, suppressed,
-                frame[6], circle.Radius, new[] { frame[0], frame[1], frame[2] },
-                dimensions[0], dimensions[1], Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
-                Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")),
-                ParameterValue(CoilCompatibility.Taper(f)),
+            // Read end conditions before emission; never silently discard transitions.
+            CoilCompatibility.CheckOptions(ParameterValue(CoilCompatibility.Taper(f)),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatStartType", "FlatStart")),
-                Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")),
+                Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")));
+            // A sketch section preserves the axial plane and radial phase. Built-in
+            // sections are not interchangeable with Inventor's evaluated profile.
+            JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Name,
+                regions, "", dimensions[0], dimensions[1],
+                Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
+                Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")), 0,
                 Operation((PartFeatureOperationEnum)CoilCompatibility.Read(f, "Operation")));
-            CoilCompatibility.Placed(item, frame, sb.Name);
+            item.Add("axis", new JObj()
+                .Add("origin", Units.Point3Mm(frame[0], frame[1], frame[2]))
+                .Add("dir", new JArr(frame[3], frame[4], frame[5])));
             if (!suppressed) _hasBody = true;
             return item;
         }

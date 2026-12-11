@@ -621,6 +621,11 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Modeled"), "missing flag named"); }
         }
 
+        public sealed class CoilDefinitionInputs
+        {
+            public double Pitch { get { return 0.5; } }
+            public double Revolutions { get { return 4; } }
+        }
         public sealed class Coil2016
         {
             public int ExtentType { get { return 20744; } }
@@ -662,6 +667,12 @@ namespace Dutchman.Export.Tests
         }
         private static void CoilNativeTests()
         {
+            var definition = new CompatibilityDefinition { Definition = new CoilDefinitionInputs() };
+            Near((double)CoilCompatibility.Dimension(definition, "Pitch"), 0.5, "definition coil pitch");
+            Near((double)CoilCompatibility.Dimension(definition, "Revolutions"), 4, "definition coil turns");
+            Check(Refusal(delegate { CoilCompatibility.CheckOptions(0, true, false); }).Contains("FlatStartType"), "start transition named");
+            Check(Refusal(delegate { CoilCompatibility.CheckOptions(0, false, true); }).Contains("FlatEndType"), "end transition named");
+            CoilCompatibility.CheckOptions(0, false, false);
             Check((double)CoilCompatibility.Taper(new CoilTaper()) == 0.125, "coil Taper parameter spelling");
             Check((double)CoilCompatibility.Taper(new CompatibilityDefinition { Definition = new CoilOldTaper() }) == 0,
                 "coil definition TaperAngle fallback");
