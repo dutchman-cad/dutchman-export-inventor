@@ -7,6 +7,32 @@ namespace Dutchman.Export.Tests
     /// <summary>A tiny test runner, so CI and the Windows test machine need no test framework.</summary>
     public static class Program
     {
+        public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
+        public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
+        public sealed class LegacyThreadInfo { public string Designation { get { return "M20"; } } }
+        private static void ThreadChamferTests()
+        {
+            ThreadChamferCompatibility.CheckSetback("Chamfer1", new NoSetbackChamfer());
+            try { ThreadChamferCompatibility.CheckSetback("Chamfer1", new SetbackChamfer()); Check(false, "setback refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("SetbackDistance"), "setback named"); }
+            Check((string)ThreadChamferCompatibility.Read("Thread1", new LegacyThreadInfo(),
+                "ThreadDesignation", "Designation") == "M20", "legacy thread designation");
+            try { ThreadChamferCompatibility.Read("Chamfer1", new object(), "Face1", "Face", "ReferenceFace");
+                Check(false, "missing reference refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("Face1")
+                && ex.Message.Contains("Face:") && ex.Message.Contains("ReferenceFace"), "all reference probes named"); }
+            string thread = W(ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", false,
+                "Body1", new[] { 1.0, 0.0, 0.5 }));
+            Check(thread.Contains("\"kind\":\"thread\"") && thread.Contains("[10,0,5]")
+                && thread.Contains("\"modeled\":false"), "cosmetic shared thread with millimetre selector");
+            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", true, "Body1", new[] { 1.0, 0.0, 0.5 });
+                Check(false, "modeled thread refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1") && ex.Message.Contains("Modeled"), "modeled refusal named"); }
+            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", false, "Body1", new[] { double.NaN, 0.0, 0.5 });
+                Check(false, "invalid thread point refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("ThreadedFace"), "invalid selector named"); }
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -602,6 +628,7 @@ namespace Dutchman.Export.Tests
         public static int Main()
 
         {
+            ThreadChamferTests();
             WorkGeometryTests();
             CoilNativeTests();
             SplitNameTests();
