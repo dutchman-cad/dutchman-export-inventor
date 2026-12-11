@@ -479,10 +479,16 @@ namespace Dutchman.Export
         }
 
         public static JObj Chamfer(string id, string name, bool suppressed, string type,
-            double distanceCm, IList<double[]> pointsCm)
+            double distanceCm, IList<double[]> pointsCm, double? second = null, bool? referenceFlip = null)
         {
-            if (type != "kEqualDistanceChamfer")
+            bool two = type == "kTwoDistancesChamfer", angle = type == "kDistanceAndAngleChamfer";
+            if (type != "kEqualDistanceChamfer" && !two && !angle)
                 throw new InvalidOperationException("Chamfer_definition: " + type + ": reference face for unequal-distance or distance-angle chamfer is not mapped exactly");
+            if (two || angle)
+            {
+                if (!referenceFlip.HasValue || !second.HasValue || double.IsNaN(second.Value) || double.IsInfinity(second.Value) || second.Value <= 0 || (angle && second.Value >= Math.PI))
+                    throw new InvalidOperationException("Chamfer_definition: " + type + ": valid size and exact reference face required");
+            }
             if (double.IsNaN(distanceCm) || double.IsInfinity(distanceCm) || distanceCm <= 0)
                 throw new InvalidOperationException("Chamfer_distance: expected finite positive distance");
             if (pointsCm == null || pointsCm.Count == 0)
@@ -493,8 +499,17 @@ namespace Dutchman.Export
                 ValidateEdgePoint(p, "Chamfer");
                 points.Add(Units.Point3Mm(p[0], p[1], p[2]));
             }
-            return new JObj().Add("id", id).Add("name", name).Add("kind", "chamfer")
+            JObj result = new JObj().Add("id", id).Add("name", name).Add("kind", "chamfer")
                 .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(distanceCm)).Add("edges", points);
+            if (two || angle) result.Add("reference_flip", referenceFlip.Value).Add(two ? "distance2_mm" : "angle_deg", two ? Units.CmToMm(second.Value) : Units.RadToDeg(second.Value));
+            return result;
+        }
+
+        public static bool ChamferReferenceFlip(double referenceZ, double otherZ)
+        {
+            if (double.IsNaN(referenceZ) || double.IsInfinity(referenceZ) || double.IsNaN(otherZ) || double.IsInfinity(otherZ) || Math.Abs(referenceZ - otherZ) < 1e-8)
+                throw new InvalidOperationException("Chamfer_reference_face: ambiguous upward face ordering");
+            return referenceZ < otherZ;
         }
 
         private static void ValidateEdgePoint(double[] point, string feature)
