@@ -25,6 +25,7 @@ All notable changes to this project are listed here.
 ### Docs
 
 - Record synthetic hole, fillet, and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
+- Record the source-data requirements for exact flange corner mapping in docs/inventor-flange-corners.md.
 
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
@@ -41,6 +42,7 @@ All notable changes to this project are listed here.
 - Capture stored iPart member solids using the Inventor body collection API. See docs/inventor-stored-shape.md.
 - Refuse Inventor lofts with differing section edge counts rather than assume equivalent automatic mapping. Preserve extractor warnings in emitted reports and flag legacy Inventor loft mass uncertainty. See docs/inventor-loft-mapping.md.
 - Export planar-face mirror planes and preserve body mirror join/new-body options; refuse source removal explicitly. See docs/inventor-mirrors.md.
+- Preserve available Inventor corner option values and parameter values in flange refusal diagnostics. See docs/inventor-flange-corners.md.
 
 - Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
 

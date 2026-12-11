@@ -89,7 +89,9 @@ namespace Dutchman.Export
                 "BendRadius", "BendOptions.ReliefShape", "BendOptions.ReliefWidth",
                 "BendOptions.ReliefDepth", "EdgeSet.ExtentType", "EdgeSet.WidthExtent",
                 "EdgeSet.Offset", "CornerOptions.MiterType", "CornerOptions.GapSize",
-                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize"
+                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize",
+                "CornerOptions.MiterType.Value", "CornerOptions.GapSize.Value",
+                "CornerOptions.ReliefSize.Value"
             };
             if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
                 "Extent", "Extent.Distance", "Extent.Direction" });
@@ -105,7 +107,13 @@ namespace Dutchman.Export
                     object value = read(path);
                     // Avoid COM ToString (often only System.__ComObject) and do not
                     // serialize source geometry or unconverted CAD parameters.
-                    results.Add(path + (value == null ? "=null" : "=read"));
+                    bool corner = path.StartsWith("CornerOptions.", StringComparison.Ordinal);
+                    bool scalar = value is string || value is bool || value is Enum
+                        || value is byte || value is short || value is int || value is long
+                        || value is float || value is double || value is decimal;
+                    results.Add(path + (value == null ? "=null" : corner && scalar
+                        ? "=" + Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
+                        : "=read"));
                 }
                 catch (Exception) { results.Add(path + "=unavailable"); }
             }

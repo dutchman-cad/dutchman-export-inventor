@@ -1441,6 +1441,19 @@ namespace Dutchman.Export.Tests
                 "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
                 "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
                 Check(reads.Contains(path), "audit continues after missing attachment: " + path);
+            string cornerValues = ModelBuilder.FlangeAudit(false, delegate(string path) {
+                if (path == "CornerOptions.MiterType") return "synthetic-miter";
+                if (path == "CornerOptions.GapSize.Value") return 0.125;
+                if (path == "CornerOptions.ReliefShape") return "synthetic-round";
+                if (path == "CornerOptions.ReliefSize.Value") return 0.25;
+                if (path == "CornerOptions.ReliefSize") return new object();
+                throw new InvalidOperationException("missing");
+            });
+            Check(cornerValues.Contains("CornerOptions.MiterType=synthetic-miter"), "corner kind retained");
+            Check(cornerValues.Contains("CornerOptions.GapSize.Value=0.125"), "corner gap parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.ReliefShape=synthetic-round"), "corner shape retained");
+            Check(cornerValues.Contains("CornerOptions.ReliefSize.Value=0.25"), "corner size parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.ReliefSize=read"), "corner COM objects are not stringified");
             var cornerReads = new List<string>();
             string corner = ModelBuilder.FeatureReadRefusal("CornerRoundFeature", delegate(string path) {
                 cornerReads.Add(path);
