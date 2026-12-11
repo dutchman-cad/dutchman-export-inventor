@@ -159,6 +159,9 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return FeatureProperty(f, path); }));
             if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature")
+
+            if (typeName == "ThreadFeature") return ReadThread(f, name, suppressed);
+            if (typeName == "FaceDraftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
@@ -863,9 +866,51 @@ namespace Dutchman.Export.Inv
             return item;
         }
 
+        private JObj ReadThread(PartFeature f, string name, bool suppressed)
+        {
+            try
+            {
+                object info = ThreadChamferCompatibility.Read(name + ": ThreadFeature", f, "ThreadInfo", "ThreadInformation");
+                string designation = Convert.ToString(ThreadChamferCompatibility.Read(name + ": ThreadFeature.ThreadInfo", info,
+                    "ThreadDesignation", "Designation"), System.Globalization.CultureInfo.InvariantCulture);
+                // Inventor ThreadFeature is cosmetic. A release exposing a modeled flag must
+                // not silently have that flag discarded; modeled geometry needs a full profile.
+                bool modeled = false;
+                foreach (string flag in new[] { "Modeled", "IsModeled" })
+                {
+                    object value;
+                    try { value = Property(f, flag); }
+                    catch (Exception) { continue; }
+                    if (!(value is bool)) throw new UnsupportedException(name + ": ThreadFeature." + flag + ": expected boolean");
+                    modeled |= (bool)value;
+                }
+                object selected = ThreadChamferCompatibility.Read(name + ": ThreadFeature", f, "ThreadedFace", "ThreadedFaces");
+                Face face = selected as Face;
+                if (face == null)
+                {
+                    if (Convert.ToInt32(Property(selected, "Count")) != 1)
+                        throw new UnsupportedException(name + ": ThreadFeature.ThreadedFaces: exactly one cylindrical face required");
+                    face = Indexed(selected, 1) as Face;
+                }
+                if (face == null || !(face.Geometry is Cylinder))
+                    throw new UnsupportedException(name + ": ThreadFeature.ThreadedFace: cylindrical face required");
+                // Restrict to the sole replay body, whose identity is established by the
+                // primitive readers. Multi-body source names are not replay identifiers.
+                int solids = 0;
+                foreach (SurfaceBody body in _partDefinition.SurfaceBodies) if (body.IsSolid) solids++;
+                if (solids != 1) throw new UnsupportedException(name + ": ThreadFeature: unique replay body required");
+                Point p = face.PointOnFace;
+                return ThreadChamferCompatibility.Thread(_ctx.NextId(), name, suppressed, designation,
+                    modeled, "Body1", new[] { p.X, p.Y, p.Z });
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
         private JObj ReadChamfer(PartFeature f, string name, bool suppressed)
         {
             object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
+            EdgeRead("Chamfer", "corner setbacks", delegate {
+                ThreadChamferCompatibility.CheckSetback(name, definition); return true; });
             var failures = new List<string>();
             string type = EdgeRead("Chamfer", "type fallback chain", delegate {
                 return EdgeCompatibility.ChamferKind(f, definition, delegate(object value) {
@@ -877,14 +922,14 @@ namespace Dutchman.Export.Inv
             if (!two && !angle && type != "kEqualDistanceChamfer")
                 throw new UnsupportedException("Chamfer_definition: " + type);
             double distance = EdgeRead("Chamfer", "Definition first distance", delegate {
-                return ParameterValue(Property(definition, two ? "Distance1" : "Distance")); });
+                return ParameterValue(ThreadChamferCompatibility.Read(name + ": Chamfer first distance", definition, two ? "Distance1" : "Distance", "DistanceOne")); });
             double? second = null;
             object reference = null;
             if (two || angle)
             {
                 second = EdgeRead("Chamfer", "Definition second size", delegate {
-                    return ParameterValue(Property(definition, two ? "Distance2" : "Angle")); });
-                reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return Property(definition, "Face1"); });
+                    return ParameterValue(ThreadChamferCompatibility.Read(name + ": Chamfer second size", definition, two ? "Distance2" : "Angle", two ? "DistanceTwo" : "ChamferAngle")); });
+                reference = EdgeRead("Chamfer", "Definition.Face1", delegate { return ThreadChamferCompatibility.Read(name + ": Chamfer reference face", definition, "Face1", "Face", "ReferenceFace"); });
             }
             bool? flip = null;
             object edges = EdgeRead("Chamfer", "edge fallback chain", delegate {
