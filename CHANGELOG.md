@@ -17,6 +17,7 @@ All notable changes to this project are listed here.
 - Map Inventor 2016 flange height datums to SolidCraft's by measurement: kHeightDatumInner is SolidCraft's `outer`, and kHeightDatumOuter is `outer` lowered by the sheet thickness times tan(angle/2), which removes a one-thickness error in the flange height; refuse outer datums past 90 degrees and the unmeasured tangent datum by name. See docs/inventor-flange-height.md.
 
 - Read Inventor flange widths through the 2016 per-edge API and recover all-face split inputs before the split; refuse partial widths and unavailable selected-face inputs by name. See docs/inventor-width-and-split.md.
+- Export Inventor whole-body unfold and refold features with their stationary face point; refuse partial bend selections by name. See docs/sheet-unfold.md.
 
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 

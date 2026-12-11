@@ -142,6 +142,8 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "UnfoldFeature" || typeName == "RefoldFeature")
+                return ReadSheetFold(f, name, suppressed, typeName == "RefoldFeature");
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
@@ -755,6 +757,53 @@ namespace Dutchman.Export.Inv
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
                 .Add("suppressed", suppressed).Add("parameters", parameters).Add("relief_rule", reliefRule);
+        }
+
+        private JObj ReadSheetFold(PartFeature feature, string name, bool suppressed, bool refold)
+        {
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    // Use the 2016 interop rather than late-bound COM property lookup.
+                    Face stationary;
+                    List<Bend> selected = new List<Bend>();
+                    if (refold)
+                    {
+                        RefoldFeature fold = (RefoldFeature)feature;
+                        stationary = fold.StationaryFace;
+                        foreach (Bend bend in fold.Bends) selected.Add(bend);
+                    }
+                    else
+                    {
+                        UnfoldFeature unfold = (UnfoldFeature)feature;
+                        stationary = unfold.StationaryFace;
+                        foreach (Bend bend in unfold.Bends) selected.Add(bend);
+                    }
+                    if (stationary == null || stationary.SurfaceType != SurfaceTypeEnum.kPlaneSurface)
+                        throw new UnsupportedException("unfold/refold requires a planar stationary face");
+                    SurfaceBody body = stationary.SurfaceBody;
+                    SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
+                    int count = 0;
+                    foreach (Bend bend in sheet.Bends)
+                    {
+                        if (bend.FrontFaces.Count == 0)
+                            throw new UnsupportedException("unfold/refold cannot identify a bend body");
+                        if (!bend.FrontFaces[1].SurfaceBody.Equals(body)) continue;
+                        count++;
+                        bool found = false;
+                        foreach (Bend picked in selected)
+                            if (picked.Equals(bend)) { found = true; break; }
+                        if (!found)
+                            throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                    }
+                    if (count == 0 || count != selected.Count)
+                        throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                    Point point = stationary.PointOnFace;
+                    return new JObj().Add("id", _ctx.NextId()).Add("name", name)
+                        .Add("kind", refold ? "sheet_refold" : "sheet_unfold").Add("suppressed", suppressed)
+                        .Add("all_bends", true).Add("body", body.Name)
+                        .Add("fixed", new JArr(Units.CmToMm(point.X),
+                            Units.CmToMm(point.Y), Units.CmToMm(point.Z)));
+                });
         }
 
         private static object Indexed(object source, int index)
