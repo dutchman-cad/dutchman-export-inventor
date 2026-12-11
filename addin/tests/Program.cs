@@ -1120,6 +1120,13 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            FlangeCompatibility.RequireFullEdgeWidth("kEdgeWidthExtent", false);
+            foreach (string kind in new[] { "kEdgeWidthExtent", "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "unknown" })
+            {
+                Check(Refusal(delegate { FlangeCompatibility.RequireFullEdgeWidth(kind, true); }).Contains(kind), "width override refused by extent name");
+                if (kind != "kEdgeWidthExtent")
+                    Check(Refusal(delegate { FlangeCompatibility.RequireFullEdgeWidth(kind, false); }).Contains(kind), "partial width refused by extent name");
+            }
             Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
             Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
             Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");

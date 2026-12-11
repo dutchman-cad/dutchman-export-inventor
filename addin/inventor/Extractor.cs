@@ -738,15 +738,16 @@ namespace Dutchman.Export.Inv
                     for (int i = 1; i <= edgeCount; i++)
                     {
                         Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
+                        bool hasOverride;
+                        string widthKind = fd.GetWidthExtentType(edge, out hasOverride).ToString();
+                        try { FlangeCompatibility.RequireFullEdgeWidth(widthKind, hasOverride); }
+                        catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                         if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
                         double[] point = PointOn(edge);
                         found.Add(Units.Point3Mm(point[0], point[1], point[2]));
                     }
                     return found;
                 });
-            // Non-default edge extents can trim or split a flange independently of its height.
-            object edgeSet = FlangeProperty(d, "EdgeSet");
-            if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
             parameters.Add("type", "edge").Add("edges", points).Add("flip", flip)
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
@@ -1305,7 +1306,6 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
-        private static readonly string[] SplitFaceNames = { "SplitFaces", "FacesToSplit", "Faces", "InputFaces", "TargetFaces" };
 
         // Face split: the faces are input topology, so their points are read with the
         // feature rolled back. The tool is a work plane or a planar sketch; any other
@@ -1317,17 +1317,24 @@ namespace Dutchman.Export.Inv
             if (work == null && sketch == null)
                 throw new UnsupportedException(SolidFeatureCompatibility.SplitFaceToolRefusal(
                     tool == null ? "null" : tool.GetType().Name));
-            if (CountSolidBodies() != 1) throw new UnsupportedException("Split: face split needs exactly one solid body to name the replay body");
+            SplitFeature split = (SplitFeature)f;
+            // Faces is the feature's result collection, not the consumed input selection.
+            // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody.
+            if (!split.FaceSplitSplitAll)
+                throw new UnsupportedException("Split: selected-face split input FacesOrBody is not exposed by Inventor 2016");
             string faceInputBody = "Body1";
-            foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
-                if (solid.IsSolid && _namedBodies.Contains(solid.Name)) faceInputBody = solid.Name;
-            string used;
             JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
                 delegate {
-                    object collection = SolidFeatureCompatibility.FirstInput(f, "Split faces", SplitFaceNames, out used);
-                    JArr points = FacePoints(collection);
-                    return points;
+                    if (CountSolidBodies() != 1)
+                        throw new UnsupportedException("Split: all-face split needs exactly one input solid body");
+                    foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
+                        if (solid.IsSolid)
+                        {
+                            if (_namedBodies.Contains(solid.Name)) faceInputBody = solid.Name;
+                            return FacePoints(solid.Faces);
+                        }
+                    throw new UnsupportedException("Split: all-face split has no input solid body");
                 });
             try
             {

@@ -4,6 +4,15 @@ namespace Dutchman.Export
 {
     public static class FlangeCompatibility
     {
+        // Partial widths need an oriented input edge and a proven extent datum before
+        // they can become sheet.flange setbacks. Never drop an explicit override.
+        public static void RequireFullEdgeWidth(string kind, bool hasOverride)
+        {
+            if (kind != "kEdgeWidthExtent" || hasOverride)
+                throw new InvalidOperationException("flange width extent " + kind +
+                    (hasOverride ? " (per-edge override)" : "") + " has no exact mapping");
+        }
+
         public static bool UsesStyle(object value)
         {
             string text = value as string;
