@@ -24,12 +24,34 @@ namespace Dutchman.Export.Tests
 
         private static string W(object v) { return Json.Write(v, false); }
 
+        private static void CurvedRegionTests()
+        {
+            var cap = new Region(); var outer = new Loop(true); cap.Loops.Add(outer);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 1, 0, Math.PI);
+            outer.Boundary.Add(new[] { -1.0,0,1,0 });
+            double[] p = ModelBuilder.InteriorPoint(cap);
+            Check(p[1] > 1e-6 && p[0]*p[0]+p[1]*p[1] < 1-1e-6, "circle with chord interior");
+            var lens = new Region(); outer = new Loop(true); lens.Loops.Add(outer);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 1, -Math.PI/3, 2*Math.PI/3);
+            ModelBuilder.AddArcBoundary(outer, 1, 0, 1, 2*Math.PI/3, 2*Math.PI/3);
+            p = ModelBuilder.InteriorPoint(lens);
+            Check(p[0]*p[0]+p[1]*p[1] < 1 && (p[0]-1)*(p[0]-1)+p[1]*p[1] < 1, "crossed arcs interior");
+            var ring = new Region(); outer = new Loop(true); var hole = new Loop(false);
+            ring.Loops.Add(outer); ring.Loops.Add(hole);
+            ModelBuilder.AddArcBoundary(outer, 0, 0, 2, 0, 2*Math.PI);
+            ModelBuilder.AddArcBoundary(hole, 0, 0, 1, 0, 2*Math.PI);
+            p = ModelBuilder.InteriorPoint(ring);
+            double r = p[0]*p[0]+p[1]*p[1];
+            Check(r > 1+1e-6 && r < 4-1e-6, "annulus avoids hole and boundaries");
+        }
+
         public static int Main()
         {
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
             Check(ModelBuilder.CheckedExtrudeOperation("join", two) == "join", "multi-region join");
+            CurvedRegionTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();
