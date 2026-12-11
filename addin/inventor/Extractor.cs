@@ -121,6 +121,11 @@ namespace Dutchman.Export.Inv
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
                 return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
+            if (typeName == "CombineFeature") return ReadCombine(f, name, suppressed);
+            if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature" ||
+                typeName == "RibFeature" || typeName == "EmbossFeature")
+                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
             if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
             if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
@@ -809,6 +814,30 @@ namespace Dutchman.Export.Inv
                 points.Add(Units.Point3Mm(p.X, p.Y, p.Z));
             }
             return points;
+        }
+
+        private JObj ReadCombine(PartFeature f, string name, bool suppressed)
+        {
+            // Candidate names are probed through both API layouts. Failure is named;
+            // no missing operation or keep-tools flag receives a default.
+            SurfaceBody target = SolidFeatureCompatibility.RequiredInput(f, "BaseBody") as SurfaceBody;
+            if (target == null || !target.IsSolid)
+                throw new UnsupportedException("CombineFeature.BaseBody: expected a solid body");
+            object collection = SolidFeatureCompatibility.RequiredInput(f, "ToolBodies");
+            var tools = new List<string>();
+            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+            {
+                SurfaceBody body = Indexed(collection, i) as SurfaceBody;
+                if (body == null || !body.IsSolid)
+                    throw new UnsupportedException("CombineFeature.ToolBodies: expected solid bodies");
+                tools.Add(body.Name);
+            }
+            string operation = Operation((PartFeatureOperationEnum)Convert.ToInt32(
+                SolidFeatureCompatibility.RequiredInput(f, "Operation")));
+            bool keep = Convert.ToBoolean(SolidFeatureCompatibility.RequiredInput(f, "KeepToolBodies"));
+            // Source body names are not automatically replay body names. Until the
+            // producer readers preserve them, refuse rather than address another body.
+            throw new UnsupportedException("CombineFeature: source-to-replay body identity is not established for " + target.Name + "; operation=" + operation + "; keep_tools=" + keep + "; tools=" + tools.Count);
         }
 
         private JObj ReadShell(PartFeature f, string name, bool suppressed)
