@@ -903,3 +903,8 @@ fn inventor_expanded_occurrences_match_goldens() {
     check("assembly_feature_based_occurrences");
     check("assembly_mirrored_occurrences");
 }
+
+#[test]
+fn inventor_thread_reader_matches_golden() {
+    check("inventor_thread_reader");
+}
