@@ -43,13 +43,13 @@ namespace Dutchman.Export.Inv
                 TranslationContext context = app.TransientObjects.CreateTranslationContext();
                 context.Type = IOMechanismEnum.kFileBrowseIOMechanism;
                 NameValueMap options = app.TransientObjects.CreateNameValueMap();
-                if (!translator.HasSaveCopyAsOptions(scratch, context, options))
+                if (!translator.get_HasSaveCopyAsOptions(scratch, context, options))
                     throw new InvalidOperationException("STEP translator options unavailable");
-                path = Path.Combine(folder, ".stored-" + Guid.NewGuid().ToString("N") + ".step");
+                path = System.IO.Path.Combine(folder, ".stored-" + Guid.NewGuid().ToString("N") + ".step");
                 DataMedium medium = app.TransientObjects.CreateDataMedium();
                 medium.FileName = path;
                 translator.SaveCopyAs(scratch, context, options, medium);
-                return StoredShapeCompatibility.Snapshot(id, name, bodyName, File.ReadAllText(path));
+                return StoredShapeCompatibility.Snapshot(id, name, bodyName, System.IO.File.ReadAllText(path));
             }
             catch (Exception ex)
             {
@@ -58,7 +58,7 @@ namespace Dutchman.Export.Inv
             finally
             {
                 if (scratch != null) scratch.Close(true);
-                if (path != null && File.Exists(path)) File.Delete(path);
+                if (path != null && System.IO.File.Exists(path)) System.IO.File.Delete(path);
             }
         }
     }
