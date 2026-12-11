@@ -1127,6 +1127,24 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
+        private object ExtrusionTarget(object extent)
+        {
+            string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
+            foreach (string name in names)
+            {
+                try
+                {
+                    object value = Property(extent, name);
+                    if (value is Face || value is WorkPlane) return value;
+                    // Some interop versions expose the termination as a face collection.
+                    FaceCollection faces = value as FaceCollection;
+                    if (faces != null && faces.Count == 1) return faces[1];
+                }
+                catch (Exception) { }
+            }
+            throw new UnsupportedException("kToExtent: no single face or work plane from " + String.Join(", ", names));
+        }
+
         // A parallel infinite work plane has an exact fixed offset representation.
         // Finite faces keep the existing face selection path; never flatten them.
         private double ExtrusionPlaneOffset(WorkPlane work, PlanarSketch sketch)
@@ -1184,7 +1202,7 @@ namespace Dutchman.Export.Inv
             {
                 if (f.IsTwoDirectional) throw new UnsupportedException("kToExtent: two-directional To extents are not mapped exactly");
                 object to = f.Extent;
-                object entity = ExtrusionInput(to, "ToEntity", "ToFace", "ToPlane", "Entity");
+                object entity = ExtrusionTarget(to);
                 WorkPlane work = entity as WorkPlane;
                 if (work != null)
                 {
@@ -1195,10 +1213,10 @@ namespace Dutchman.Export.Inv
                     Face target = entity as Face;
                     if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
                     Point point = target.PointOnFace;
-                    string dir = Direction((PartFeatureExtentDirectionEnum)Property(to, "Direction"));
-                    extent = new JObj().Add("type", "to").Add("to", Units.Point3Mm(point.X, point.Y, point.Z))
-                        .Add("extend_to_face", Convert.ToBoolean(Property(to, "ExtendToFace")))
-                        .Add("direction", flip ? ModelBuilder.FlipDirection(dir) : dir);
+                    string dir = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(to, "Direction"));
+                    extent = ModelBuilder.ToFaceExtent(new[] { Units.CmToMm(point.X), Units.CmToMm(point.Y), Units.CmToMm(point.Z) },
+                        Convert.ToBoolean(ExtrusionInput(to, "ExtendToFace")),
+                        flip ? ModelBuilder.FlipDirection(dir) : dir);
                 }
             }
             else if (f.ExtentType.ToString() == "kFromToExtent")

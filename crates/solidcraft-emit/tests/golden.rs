@@ -885,3 +885,13 @@ fn rectangular_pattern_inventor_fitted_matches_golden() {
 fn rectangular_pattern_inventor_bodies_matches_golden() {
     check("rectangular_pattern_inventor_bodies");
 }
+
+#[test]
+fn inventor_disconnected_extrude_matches_golden() {
+    check("extrude_disconnected");
+}
+
+#[test]
+fn inventor_to_body_face_matches_golden() {
+    check("extrude_to_body_face");
+}
