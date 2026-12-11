@@ -14,6 +14,10 @@ namespace Dutchman.Export.Inv
         private readonly string _snapshotFolder;
         private bool _hasBody;
         private int _newBodyOperations;
+        // Inventor body names that a replayed command created under that same name
+        // (an extrusion's body_name). Only these identify a body in the replay.
+        private readonly HashSet<string> _namedBodies = new HashSet<string>();
+        private List<string> _extrudeTargets;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
         private readonly HashSet<string> _partialSketches = new HashSet<string>();
@@ -536,13 +540,18 @@ namespace Dutchman.Export.Inv
                     ObjectCollection affected;
                     try { affected = feature.Definition.AffectedBodies; }
                     catch (Exception ex) { throw new InvalidOperationException("BooleanBodyScope: ExtrudeDefinition.AffectedBodies: " + ex.Message); }
-                    var selected = new List<object>();
+                    var selected = new List<string>();
                     int count = affected.Count;
-                    for (int i = 1; i <= count; i++) selected.Add(affected[i]);
-                    var solids = new List<object>();
+                    for (int i = 1; i <= count; i++)
+                    {
+                        SurfaceBody picked = affected[i] as SurfaceBody;
+                        if (picked == null) throw new InvalidOperationException("BooleanBodyScope: an affected body is not a SurfaceBody");
+                        selected.Add(picked.Name);
+                    }
+                    var solids = new List<string>();
                     foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
-                        if (body.IsSolid) solids.Add(body);
-                    SolidFeatureCompatibility.CheckAffectedBodies(selected, solids);
+                        if (body.IsSolid) solids.Add(body.Name);
+                    _extrudeTargets = SolidFeatureCompatibility.AffectedBodyTargets(selected, solids, _namedBodies);
                     return true;
                 });
         }
@@ -866,7 +875,15 @@ namespace Dutchman.Export.Inv
                 foreach (string axis in new string[] { "X", "Y" })
                 {
                     var rectangular = (RectangularPatternFeature)feature;
-                    double count = ParameterValue(axis == "X" ? rectangular.XCount : rectangular.YCount);
+                    // A one-direction pattern has no second-direction parameters: the
+                    // YCount parameter is null, which is the same as a count of one.
+                    Parameter countParameter = axis == "X" ? rectangular.XCount : rectangular.YCount;
+                    if (countParameter == null)
+                    {
+                        if (axis == "Y") continue;
+                        throw new UnsupportedException("pattern_count: XCount is not readable");
+                    }
+                    double count = ParameterValue(countParameter);
                     if (axis == "Y" && count == 1) continue;
                     ModelBuilder.RectangularPatternOptions(compute,
                         Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
@@ -1255,9 +1272,13 @@ namespace Dutchman.Export.Inv
                 // The replay names its bodies Body1, Body2...; Inventor's own body
                 // names (Solid2) are not replay identifiers. Count the solids before
                 // and after the feature so the split's own effect is checked, not assumed.
+                string inputBody = "Body1";
                 int before = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                     delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
-                    delegate { return CountSolidBodies(); });
+                    delegate {
+                        foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
+                            if (solid.IsSolid && _namedBodies.Contains(solid.Name)) inputBody = solid.Name;
+                        return CountSolidBodies(); });
                 Plane plane = WorkPlaneGeometry(work);
                 if (kind == "trim")
                 {
@@ -1273,12 +1294,12 @@ namespace Dutchman.Export.Inv
                         string side = SolidFeatureCompatibility.TrimSide(origin, normal,
                             new[] { Units.CmToMm(bounds.MinPoint.X), Units.CmToMm(bounds.MinPoint.Y), Units.CmToMm(bounds.MinPoint.Z) },
                             new[] { Units.CmToMm(bounds.MaxPoint.X), Units.CmToMm(bounds.MaxPoint.Y), Units.CmToMm(bounds.MaxPoint.Z) });
-                        return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, "body", "Body1", origin, normal)
+                        return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, "body", inputBody, origin, normal)
                             .Add("keep_side", side);
                     });
                 }
                 SolidFeatureCompatibility.CheckSplitBodies(before, CountSolidBodies());
-                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, "Body1",
+                return SolidFeatureCompatibility.SplitBody(_ctx.NextId(), name, suppressed, kind, inputBody,
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
             }
@@ -1298,6 +1319,9 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException(SolidFeatureCompatibility.SplitFaceToolRefusal(
                     tool == null ? "null" : tool.GetType().Name));
             if (CountSolidBodies() != 1) throw new UnsupportedException("Split: face split needs exactly one solid body to name the replay body");
+            string faceInputBody = "Body1";
+            foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
+                if (solid.IsSolid && _namedBodies.Contains(solid.Name)) faceInputBody = solid.Name;
             string used;
             JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
@@ -1309,9 +1333,9 @@ namespace Dutchman.Export.Inv
             try
             {
                 if (sketch != null)
-                    return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, "Body1", faces, null, null, SketchFor(sketch).Id);
+                    return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, faceInputBody, faces, null, null, SketchFor(sketch).Id);
                 Plane plane = WorkPlaneGeometry(work);
-                return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, "Body1", faces,
+                return SolidFeatureCompatibility.SplitFace(_ctx.NextId(), name, suppressed, faceInputBody, faces,
                     new[] { Units.CmToMm(plane.RootPoint.X), Units.CmToMm(plane.RootPoint.Y), Units.CmToMm(plane.RootPoint.Z) },
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z }, null);
             }
@@ -1363,6 +1387,13 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
+        private static string EntityTypeName(object entity)
+        {
+            if (entity == null) return "null entity";
+            try { return Convert.ToString(Property(entity, "Type")); }
+            catch (Exception) { return entity.GetType().Name; }
+        }
+
         private object ExtrusionTarget(object extent)
         {
             // QueryInterface through typed interop: IDispatch can hide ToEntity in 2016.
@@ -1376,7 +1407,14 @@ namespace Dutchman.Export.Inv
                 if (plane != null) return plane;
                 SurfaceBody body = entity as SurfaceBody;
                 if (body != null && body.Faces.Count == 1) return body.Faces[1];
-                throw new UnsupportedException("kToExtent: ToEntity is not a single face, work plane, or single-face surface body");
+                // A vertex or work point ends the extrusion on the plane through it,
+                // parallel to the sketch: the same point extent a face uses.
+                if (entity is Vertex || entity is WorkPoint) return entity;
+                FaceCollection toFaces = entity as FaceCollection;
+                if (toFaces != null && toFaces.Count == 1) return toFaces[1];
+                throw new UnsupportedException("kToExtent: ToEntity is a " + EntityTypeName(entity) +
+                    (body != null ? " with " + body.Faces.Count + " faces" : "") +
+                    "; only a face, work plane, single-face surface body, vertex or work point is mapped exactly");
             }
             string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
             foreach (string name in names)
@@ -1411,6 +1449,7 @@ namespace Dutchman.Export.Inv
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> sourceRegions;
+            _extrudeTargets = null;
             IList<Region> regions = ReadProfile(profile, out sb, out sk, out sourceRegions);
             // Read the definition's operation, not the feature wrapper's cached value.
             object definition = Property(f, "Definition");
@@ -1462,11 +1501,14 @@ namespace Dutchman.Export.Inv
                 else
                 {
                     Face target = entity as Face;
-                    if (target == null) throw new UnsupportedException("kToExtent: only a target body face is mapped exactly");
-                    Point point = target.PointOnFace;
+                    Vertex endVertex = entity as Vertex;
+                    WorkPoint endPoint = entity as WorkPoint;
+                    if (target == null && endVertex == null && endPoint == null)
+                        throw new UnsupportedException("kToExtent: " + EntityTypeName(entity) + " is not a face, vertex or work point");
+                    Point point = target != null ? target.PointOnFace : endVertex != null ? endVertex.Point : endPoint.Point;
                     string dir = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(to, "Direction"));
                     extent = ModelBuilder.ToFaceExtent(new[] { Units.CmToMm(point.X), Units.CmToMm(point.Y), Units.CmToMm(point.Z) },
-                        Convert.ToBoolean(ExtrusionInput(to, "ExtendToFace")),
+                        target != null && Convert.ToBoolean(ExtrusionInput(to, "ExtendToFace")),
                         flip ? ModelBuilder.FlipDirection(dir) : dir);
                 }
             }
@@ -1515,8 +1557,34 @@ namespace Dutchman.Export.Inv
             try { item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, taper, taperTwo, reverseTaperSides); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             if (startOffset != 0) item.Add("start_offset_mm", Units.CmToMm(startOffset));
+            if (_extrudeTargets != null)
+            {
+                var targetNames = new JArr();
+                foreach (string target in _extrudeTargets) targetNames.Add(target);
+                item.Add("targets", targetNames);
+            }
+            if (!suppressed && op == "new") NameNewBody(f, item);
             if (!suppressed) _hasBody = true;
             return item;
+        }
+
+        // Give a new body its Inventor name so later body-scoped steps (subset
+        // booleans, a fillet, a split) can name it. An unreadable or ambiguous body
+        // stays unnamed and those steps keep refusing.
+        private void NameNewBody(ExtrudeFeature f, JObj item)
+        {
+            try
+            {
+                SurfaceBodies made = f.SurfaceBodies;
+                if (made == null || made.Count != 1) return;
+                string bodyName = made[1].Name;
+                if (SolidFeatureCompatibility.ReplayBodyNameAllowed(bodyName, _namedBodies))
+                {
+                    item.Add("body_name", bodyName);
+                    _namedBodies.Add(bodyName);
+                }
+            }
+            catch (Exception ex) { _ctx.Warn(f.Name + ": new body name not read: " + ex.Message); }
         }
 
         private JObj ReadCoil(PartFeature f, string name, bool suppressed)
@@ -1962,6 +2030,13 @@ namespace Dutchman.Export.Inv
             }
         }
 
+        // The solid body an edge belongs to (by Inventor name), or null when unreadable.
+        private static string EdgeOwnerBody(Edge edge)
+        {
+            try { return edge.Faces[1].SurfaceBody.Name; }
+            catch (Exception) { return null; }
+        }
+
         private static double[] FilletPoint(object value)
         {
             var vertex = value as Vertex;
@@ -1978,12 +2053,15 @@ namespace Dutchman.Export.Inv
                     ": face/full-round fillet has no verified exact input edge-list mapping");
             var sets = new List<KeyValuePair<double, List<double[]>>>();
             JObj variable = null;
+            var ownerBodies = new List<string>();
             int n = fd.EdgeSetCount;
             for (int i = 1; i <= n; i++)
             {
                 object set = fd.EdgeSetItem[i];
                 var constant = set as FilletConstantRadiusEdgeSet;
+                var typedVariable = set as FilletVariableRadiusEdgeSet;
                 object edges = constant != null ? (object)constant.Edges
+                    : typedVariable != null ? (object)typedVariable.Edges
                     : FilletCompatibility.Read(set, "Edges", "InputEdges", "EdgeCollection");
                 var points = new List<double[]>();
                 for (int k = 1; k <= FilletCompatibility.Count(edges); k++)
@@ -1991,16 +2069,36 @@ namespace Dutchman.Export.Inv
                     var edge = FilletCompatibility.Item(edges, k) as Edge;
                     if (edge == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
                     points.Add(PointOn(edge));
+                    string owner = EdgeOwnerBody(edge);
+                    if (owner != null && !ownerBodies.Contains(owner)) ownerBodies.Add(owner);
                 }
                 if (constant != null)
                     sets.Add(new KeyValuePair<double, List<double[]>>((double)constant.Radius.Value, points));
                 else
                 {
                     if (n != 1) throw new UnsupportedException("Variable-radius fillet: mixed/multiple edge sets");
+                    if (typedVariable != null)
+                    {
+                        // Typed read: late-bound IntermediateRadii does not exist in 2016.
+                        string continuity = typedVariable.ContinuityType.ToString();
+                        if (continuity.IndexOf("Tangent", StringComparison.OrdinalIgnoreCase) < 0)
+                            throw new UnsupportedException("Variable-radius fillet: continuity " + continuity + " is not tangent and has no exact replay mapping");
+                        var edge1 = FilletCompatibility.Item(edges, 1) as Edge;
+                        if (edge1 == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
+                        variable = FilletCompatibility.VariableEnds(_ctx.NextId(), name, suppressed,
+                            typedVariable.IntermediateRadiusCount,
+                            Convert.ToDouble(typedVariable.StartRadius.Value),
+                            Convert.ToDouble(typedVariable.EndRadius.Value),
+                            FilletPoint(edge1.StartVertex), points);
+                        continue;
+                    }
                     variable = FilletCompatibility.Variable(_ctx.NextId(), name, suppressed, set, points, FilletPoint);
                 }
             }
             JObj result = variable ?? ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
+            if (ownerBodies.Count == 1 && _namedBodies.Contains(ownerBodies[0])) result.Add("body", ownerBodies[0]);
+            else if (ownerBodies.Count > 1)
+                throw new UnsupportedException("Fillet: the selected edges lie on " + ownerBodies.Count + " bodies (" + string.Join(", ", ownerBodies.ToArray()) + ")");
             // Missing metadata must not silently turn a setback into a plain fillet.
             object setbacks = FilletCompatibility.SetbackVertices(fd);
             return FilletCompatibility.Setbacks(result, setbacks, FilletPoint);

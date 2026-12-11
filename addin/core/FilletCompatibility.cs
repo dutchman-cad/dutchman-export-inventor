@@ -88,14 +88,27 @@ namespace Dutchman.Export
         {
             if (edges.Count != 1) throw new InvalidOperationException("Variable-radius fillet: requires exactly one input edge; multi-edge orientation is ambiguous");
             object intermediate = Read(set, "IntermediateRadii", "IntermediatePoints", "RadiusPoints");
-            if (Count(intermediate) != 0)
-                throw new InvalidOperationException("Variable-radius fillet: intermediate radius stations are not representable by the endpoint law");
             string law = Convert.ToString(Read(set, "RadiusInterpolation", "InterpolationType", "RadiusLaw"));
             if (law != "Linear" && law != "kLinearInterpolation" && law != "kLinearRadiusLaw")
                 throw new InvalidOperationException("Variable-radius fillet: unsupported radius law " + law);
             double r1 = Length(Read(set, "StartRadius", "RadiusOne", "Radius1"));
             double r2 = Length(Read(set, "EndRadius", "RadiusTwo", "Radius2"));
             double[] start = point(Read(set, "StartVertex", "StartPoint"));
+            return VariableEnds(id, name, suppressed, Count(intermediate), r1, r2, start, edges);
+        }
+
+        // Typed path: the 2016 FilletVariableRadiusEdgeSet exposes
+        // IntermediateRadiusCount, StartRadius and EndRadius, with no law
+        // property. With no intermediate stations the radius runs between the
+        // two end radii, which is the endpoint law the emitter replays. Any
+        // station is refused by name.
+        public static JObj VariableEnds(string id, string name, bool suppressed, int intermediateCount,
+            double r1, double r2, double[] start, List<double[]> edges)
+        {
+            if (edges.Count != 1) throw new InvalidOperationException("Variable-radius fillet: requires exactly one input edge; multi-edge orientation is ambiguous");
+            if (intermediateCount != 0)
+                throw new InvalidOperationException("Variable-radius fillet: " + intermediateCount + " intermediate radius stations are not representable by the endpoint law");
+            r1 = Length(r1); r2 = Length(r2);
             // Validate start with the same finite-coordinate rules as edge selectors.
             ModelBuilder.Fillet(id, name, suppressed, new[] {
                 new KeyValuePair<double, List<double[]>>(r1, new List<double[]> { start }) });

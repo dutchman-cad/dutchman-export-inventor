@@ -9,6 +9,7 @@ namespace Dutchman.Export
     {
         public static object Property(object source, string name)
         {
+            if (source == null) throw new InvalidOperationException("cannot read " + name + " from a null object");
             return source.GetType().InvokeMember(name, BindingFlags.GetProperty, null, source, null);
         }
 
