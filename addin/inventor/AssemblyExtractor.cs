@@ -10,6 +10,7 @@ namespace Dutchman.Export.Inv
         private readonly JObj documents = new JObj();
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
+        private readonly JArr joints = new JArr();
         public AssemblyExtractor(Inventor.Application application) { app = application; }
         public JObj Extract(AssemblyDocument doc)
         {
@@ -17,13 +18,91 @@ namespace Dutchman.Export.Inv
             var mass = doc.ComponentDefinition.MassProperties;
             var bodies = new JArr(ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null));
             return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
-                .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals));
+                .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
         }
+        // Inventor type names, trimmed from ObjectTypeEnum (kMateConstraintObject -> Mate).
+        private static string TypeName(AssemblyConstraint c)
+        {
+            string t = c.Type.ToString();
+            if (t.StartsWith("k", StringComparison.Ordinal)) t = t.Substring(1);
+            if (t.EndsWith("Object", StringComparison.Ordinal)) t = t.Substring(0, t.Length - 6);
+            if (t.EndsWith("Constraint", StringComparison.Ordinal)) t = t.Substring(0, t.Length - 10);
+            return t;
+        }
+
+        private static ConstraintRecord ReadConstraint(AssemblyConstraint c)
+        {
+            var r = new ConstraintRecord { Name = c.Name, Type = TypeName(c) };
+            if (r.Type != "Mate" && r.Type != "Flush" && r.Type != "Insert") return r; // the mapper refuses these by name
+            try
+            {
+                dynamic d = c;
+                r.A = Entity((object)d.EntityOne);
+                r.B = Entity((object)d.EntityTwo);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException || ex is System.Runtime.InteropServices.COMException || ex is InvalidCastException)) throw;
+                r.A = null; r.B = null;
+            }
+            return r;
+        }
+
+        private static double[] Pt(dynamic p) { return new[] { (double)p.X * 10, (double)p.Y * 10, (double)p.Z * 10 }; }
+        private static double[] Vec(dynamic v) { return new[] { (double)v.X, (double)v.Y, (double)v.Z }; }
+
+        // Proxies report geometry in assembly space (cm); everything leaves here in mm.
+        private static ConstraintEntity Entity(object e)
+        {
+            var f = e as FaceProxy;
+            if (f != null)
+            {
+                dynamic g = f.Geometry;
+                string st = f.SurfaceType.ToString();
+                if (st == "kPlaneSurface") return Make("plane", Pt(g.RootPoint), Vec(g.Normal), f.ContainingOccurrence, "planar face");
+                if (st == "kCylinderSurface") return Make("axis", Pt(g.BasePoint), Vec(g.AxisVector), f.ContainingOccurrence, "cylindrical face");
+                return Make(st, null, null, f.ContainingOccurrence, st + " face");
+            }
+            var ed = e as EdgeProxy;
+            if (ed != null)
+            {
+                dynamic g = ed.Geometry;
+                string ct = ed.GeometryType.ToString();
+                if (ct == "kCircleCurve") return Make("axis", Pt(g.Center), Vec(g.Normal), ed.ContainingOccurrence, "circular edge");
+                if (ct == "kLineSegmentCurve")
+                {
+                    double[] s = Pt(g.StartPoint), t = Pt(g.EndPoint);
+                    return Make("axis", s, new[] { t[0] - s[0], t[1] - s[1], t[2] - s[2] }, ed.ContainingOccurrence, "linear edge");
+                }
+                return Make(ct, null, null, ed.ContainingOccurrence, ct + " edge");
+            }
+            var wp = e as WorkPlaneProxy;
+            if (wp != null) { dynamic g = wp.Plane; return Make("plane", Pt(g.RootPoint), Vec(g.Normal), wp.ContainingOccurrence, "work plane"); }
+            var wa = e as WorkAxisProxy;
+            if (wa != null) { dynamic g = wa.Line; return Make("axis", Pt(g.RootPoint), Vec(g.Direction), wa.ContainingOccurrence, "work axis"); }
+            var wt = e as WorkPointProxy;
+            if (wt != null) return Make("point", Pt(wt.Point), null, wt.ContainingOccurrence, "work point");
+            var v = e as VertexProxy;
+            if (v != null) return Make("point", Pt(v.Point), null, v.ContainingOccurrence, "vertex");
+            return new ConstraintEntity { Kind = "other", Description = e == null ? "null operand" : e.GetType().Name };
+        }
+
+        private static ConstraintEntity Make(string kind, double[] p, double[] dir, ComponentOccurrence occ, string description)
+        {
+            return new ConstraintEntity { Kind = kind, Point = p, Dir = dir, Occurrence = occ == null ? null : occ.Name, Description = description };
+        }
+
         private JArr Walk(AssemblyComponentDefinition def, int depth)
         {
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
+            var records = new List<ConstraintRecord>();
             foreach (AssemblyConstraint constraint in def.Constraints)
-                if (!constraint.Suppressed) refusals.Add(constraint.Name + ": " + constraint.Type + " requires verified face/edge joint frames");
+            {
+                if (constraint.Suppressed) continue;
+                if (depth > 0) { refusals.Add(constraint.Name + ": " + constraint.Type + " constraint inside a nested subassembly has no world placement context"); continue; }
+                records.Add(ReadConstraint(constraint));
+            }
+            ConstraintMapper.Map(records, joints, refusals);
             // Joints were added after Inventor 2016; probe without requiring newer interop.
             try
             {
