@@ -1,44 +1,47 @@
-# Inventor lane merge resolution
+# Conflict union repairs
 
-## addin/tests/Program.cs
+Compared the conflict-introducing diffs in dfa481f and 534abd6 with
+origin/exp7-inv-shell-thicken-split and origin/exp7-inv-derived.
 
-Resolved all three conflict blocks, including the flange/contour markers already
-committed before the current fillet merge. Both sides survive; added the missing
-closing brace for CoilNativeTests and the flange fallback catch block.
+- addin/inventor/Extractor.cs:1022: removed the premature ReadSplit closing
+  boundary and reconciled its two bodies into one method. Retained named mode
+  and tool fallback chains, trim/face refusal, checked SplitBody output, actual
+  input-body selection, and WorkPlaneGeometry. Included IsSplitBody alongside
+  the other mode aliases. Removed the obsolete early return and guessed Body1
+  path so neither leaves unreachable code or duplicate local declarations.
+  Shell, thicken, and every other method remain intact.
+- addin/inventor/AssemblyExtractor.cs:15: removed the class-closing union brace
+  and obsolete one-argument constructor. The optional-folder constructor serves
+  both call forms and initializes snapshotFolder; assembly constraint handling
+  and stored-member handling remain intact.
+- addin/tests/Program.cs:588: removed the premature Main closing brace so
+  StoredShapeTests and the remaining checks execute inside Main.
+- addin/tests/Program.cs:595: moved ShellThickenSplitTests from SolidFeatureTests
+  into Main. All 26 XxxTests methods are called exactly once directly by Main.
+- CHANGELOG.md:9: added the serial comma after split trim.
+- addin/inventor/Extractor.cs:1428: added the serial comma after face.
+- addin/inventor/StoredShape.cs:31: added the serial comma after surface.
 
-Compared against `git show origin/exp5-inv-<lane>:addin/tests/Program.cs`
-for all six branches. Every branch's nonblank line multiplicities are preserved.
+# Audit and validation
 
-| Lane | Preserved contribution |
-| --- | --- |
-| coil | Coil2016 and CoilAlternate fakes; CoilNativeTests checks feature reads, dimension modes, serialization, unit conversion, and refusal cases; Main call. |
-| extrude-opts | SketchTests checks asymmetric extents, sketch-normal direction, parallel-plane spans, and extrusion property fallbacks. |
-| flange | FlangeRefusalTests checks height/edge fallbacks, option audits and named refusal diagnostics; flange option/dimension checks in Main. |
-| contour-corner | Corner-round serialization, radius alias fallbacks and contour alias diagnostics in FlangeRefusalTests, alongside shared contour/corner audits. |
-| pattern-mirror | LegacyPatternInput, PartialPatternInput, ModernPatternDefinition and ModernPatternInput fakes; FeatureInputTests checks definition fallbacks and mirror plane validation; PatternTests and Main calls retained. |
-| fillet-var | FilletList, VariableInput and SetbackInput fakes; FilletVariantTests checks variable radius, endpoint orientation, indexed metadata, uniform setbacks and refusal cases; Main call. |
+Audited all 11 C# files touched by the seven commits: CoilCompatibility,
+LoftWallCompatibility, ModelBuilder, SolidFeatureCompatibility,
+SplitCompatibility, StoredShapeCompatibility, AssemblyExtractor, ExportService,
+Extractor, StoredShape, and Program. No other union brace errors found.
+The reproducible structural audit is in ignored .lane/audit.py. It checks raw
+brace counts against 5ca587f, duplicate method signatures, method declaration
+nesting after stripping comments and strings, and the 26 Main test calls.
+All checks passed. Raw balances (including strings): Extractor 0,
+AssemblyExtractor 0, Program 3; all other touched C# files 0. Method-name
+comparisons with both original lane versions found no missing methods.
 
-No other files in addin/, crates/, model-schema/ or tests/ contained markers.
-Existing merge changes in other files were left intact. Git's unmerged index entry
-is intentionally untouched because this lane may not write git metadata.
+python3 scripts/check-oxford-comma.py passed with zero missing commas.
+git diff --check passed. Conflict-marker scan over addin, CHANGELOG.md, tests,
+and crates found none.
 
-## Validation
-
-- No conflict markers in the requested trees or the repository-wide text scan
-  (excluding ignored scratch files).
-- Program.cs delimiters, excluding strings/comments: 381 brace pairs,
-  954 parenthesis pairs, 204 bracket pairs; nesting balanced.
-- All 19 XxxTests methods are declared once and called exactly once from Main.
-- No duplicate class/member names found; fake classes and their properties reviewed.
-- Referenced compatibility and ModelBuilder helpers exist in addin/core/.
-- `git diff --check`: passed.
-- Released SolidCraft 0.60.2 CLI: all 72 tests/golden/*.solidcraft.json files
-  evaluated successfully. Output saved in .lane/golden-eval.log.
-- `python3 -m pytest -q -p no:cacheprovider tools/tests`: submitted through
-  buildq (job 1796962521.036932-bfce3619), queued with no available worker;
-  still to run. Cache and bytecode writes disabled for the check.
-- C# compilation and execution remain to be checked on a C# capable machine;
-  unavailable here as specified in the brief.
-
-Only Program.cs and this resolution note are part of this resolution, plus the
-required COMMIT_MSG.txt handoff. No staging, commits or pushes performed.
+Runtime checks remain pending: buildq job 1796965126.472697-70ffd933 queued
+behind 14 Dutchman jobs. .lane/checks.sh runs python3 -m pytest -q tools/tests
+(with its cache under .lane), then evaluates every tests/golden/*.solidcraft.json
+using the requested 0.60.2 executable. Logs and the failure summary go under
+.lane. No runtime pass is claimed; C# compilation and Inventor execution also
+remain unverified. Changes are unstaged and uncommitted.

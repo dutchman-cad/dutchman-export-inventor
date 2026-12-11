@@ -28,7 +28,7 @@ namespace Dutchman.Export.Inv
             {
                 if (String.IsNullOrEmpty(folder)) throw new InvalidOperationException("snapshot output directory unavailable");
                 if (def.SurfaceBodies.Count != 1 || !def.SurfaceBodies[1].IsSolid)
-                    throw new InvalidOperationException("requires exactly one stored solid; missing, surface and multiple bodies refuse");
+                    throw new InvalidOperationException("requires exactly one stored solid; missing, surface, and multiple bodies refuse");
                 SurfaceBody body = def.SurfaceBodies[1];
                 string bodyName = body.Name;
                 // A new unlinked document prevents the translator from following references.
