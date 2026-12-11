@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $core = @(Get-ChildItem (Join-Path $PSScriptRoot 'core') -Filter *.cs | % { $_.FullName })
 if ($Test) {
   $exe = Join-Path $Out 'core-tests.exe'
-  & $csc /nologo /target:exe /out:$exe /warn:4 /warnaserror+ $core (Join-Path $PSScriptRoot 'tests\Program.cs')
+  & $csc /nologo /langversion:5 /target:exe /out:$exe /warn:4 /warnaserror+ $core (Join-Path $PSScriptRoot 'tests\Program.cs')
   if ($LASTEXITCODE -ne 0) { throw 'tests did not compile' }
   & $exe
   if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }
@@ -20,10 +20,10 @@ $stdole = Get-ChildItem 'C:\Windows\assembly' -Recurse -Filter stdole.dll -EA Si
 if (-not $stdole) { $stdole = Get-ChildItem 'C:\Program Files*' -Recurse -Filter stdole.dll -EA SilentlyContinue | Select -First 1 }
 $inv = @(Get-ChildItem (Join-Path $PSScriptRoot 'inventor') -Filter *.cs | % { $_.FullName })
 $dll = Join-Path $Out 'dutchman-export-inventor.dll'
-& $csc /nologo /target:library /out:$dll /warn:4 "/r:$interop" "/r:$($stdole.FullName)" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll $core $inv
+& $csc /nologo /langversion:5 /target:library /out:$dll /warn:4 "/r:$interop" "/r:$($stdole.FullName)" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll $core $inv
 if ($LASTEXITCODE -ne 0) { throw 'add-in did not compile' }
 $exe = Join-Path $Out 'dutchman-export-inventor-batch.exe'
-& $csc /nologo /target:exe /out:$exe /warn:4 "/r:$interop" "/r:$dll" (Join-Path $PSScriptRoot 'batch\Program.cs')
+& $csc /nologo /langversion:5 /target:exe /out:$exe /warn:4 "/r:$interop" "/r:$dll" (Join-Path $PSScriptRoot 'batch\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'batch exe did not compile' }
 $addin = (Get-Content (Join-Path $PSScriptRoot 'dutchman-export-inventor.addin.template') -Raw).Replace('@ASSEMBLY@', 'dutchman-export-inventor.dll')
 Set-Content -Path (Join-Path $Out 'dutchman-export-inventor.addin') -Value $addin -Encoding UTF8

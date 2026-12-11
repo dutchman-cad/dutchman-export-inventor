@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net45</TargetFramework>
+    <LangVersion>5</LangVersion>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>dutchman-export-inventor-batch</AssemblyName>
+    <InventorInterop Condition="'$(InventorInterop)' == ''">C:\Program Files\Autodesk\Inventor 2016\Bin\Public Assemblies\Autodesk.Inventor.Interop.dll</InventorInterop>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\inventor\DutchmanExport.Inventor.csproj" />
+    <Reference Include="Autodesk.Inventor.Interop">
+      <HintPath>$(InventorInterop)</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

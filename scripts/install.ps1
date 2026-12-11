@@ -1,0 +1,57 @@
+# Windows PowerShell 5.1; compile against the user's installed Inventor interop.
+param([string]$InventorPath, [string]$Version)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+# The release also places this script at the zip root.
+if (Test-Path (Join-Path $PSScriptRoot 'addin')) { $root = $PSScriptRoot }
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+if (-not (Test-Path $csc)) { throw 'The Windows .NET Framework 4 C# compiler was not found.' }
+if (-not $InventorPath) {
+    $candidates = @()
+    $registry = 'HKLM:\SOFTWARE\Autodesk\Inventor'
+    if (Test-Path $registry) {
+        foreach ($key in Get-ChildItem $registry -Recurse -ErrorAction SilentlyContinue) {
+            $props = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
+            foreach ($name in @('InstallLocation', 'InstallDir', 'InventorLocation')) {
+                if ($props.$name) { $candidates += [string]$props.$name }
+            }
+        }
+    }
+    $candidates += @(Get-ChildItem (Join-Path $env:ProgramFiles 'Autodesk') -Directory -Filter 'Inventor 20*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $InventorPath = $candidates | Where-Object { Test-Path $_ } | Sort-Object -Descending | Select-Object -First 1
+}
+if (-not $InventorPath -or -not (Test-Path $InventorPath)) { throw 'Inventor not found. Install Inventor 2016 or newer, or pass -InventorPath to its installation folder.' }
+if (-not $Version) {
+    if ($InventorPath -match 'Inventor (20\d\d)') { $Version = $Matches[1] }
+    else {
+        $exe = Join-Path $InventorPath 'Bin\Inventor.exe'
+        if (Test-Path $exe) { $Version = [string](1996 + (Get-Item $exe).VersionInfo.FileMajorPart) }
+    }
+}
+if ($Version -notmatch '^20\d\d$' -or [int]$Version -lt 2016) { throw 'Cannot determine a supported Inventor version. Pass -Version 2016 (or your newer release year).' }
+$interop = Join-Path $InventorPath 'Bin\Public Assemblies\Autodesk.Inventor.Interop.dll'
+if (-not (Test-Path $interop)) {
+    $interop = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Autodesk.Inventor.Interop') -Recurse -Filter Autodesk.Inventor.Interop.dll -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $interop -or -not (Test-Path $interop)) { throw 'Autodesk.Inventor.Interop.dll not found in Inventor or the .NET GAC. Repair the Inventor installation.' }
+$stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\assembly\GAC_MSIL\stdole') | ForEach-Object {
+    Get-ChildItem (Join-Path $env:WINDIR $_) -Recurse -Filter stdole.dll -ErrorAction SilentlyContinue
+} | Select-Object -First 1 -ExpandProperty FullName
+if (-not $stdole) { throw 'stdole.dll not found in the Windows GAC. Repair the .NET Framework installation.' }
+$dest = Join-Path $env:APPDATA "Autodesk\Inventor $Version\Addins\DutchmanExport"
+New-Item -ItemType Directory -Force $dest | Out-Null
+$refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
+$sources = @(Get-ChildItem (Join-Path $root 'addin\core\*.cs'), (Join-Path $root 'addin\inventor\*.cs') | ForEach-Object { $_.FullName })
+$dll = Join-Path $dest 'dutchman-export-inventor.dll'
+& $csc /nologo /langversion:5 /target:library "/out:$dll" $refs $sources
+if ($LASTEXITCODE -ne 0) { throw 'Add-in compilation failed; see the compiler output above.' }
+$batch = Join-Path $dest 'dutchman-export-inventor-batch.exe'
+& $csc /nologo /langversion:5 /target:exe "/out:$batch" $refs "/r:$dll" (Join-Path $root 'addin\batch\Program.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Batch exporter compilation failed; see the compiler output above.' }
+$manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.addin.template') -Raw)
+$manifest.Addin.Assembly = $dll
+$manifest.Save((Join-Path $dest 'dutchman-export-inventor.addin'))
+Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $dest -Force
+Write-Output "Installed add-in and batch exporter to $dest"
+Write-Output "To uninstall: close Inventor and remove $dest"

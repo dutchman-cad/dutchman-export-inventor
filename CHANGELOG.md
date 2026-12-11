@@ -4,6 +4,14 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Command line and install
+
+- Ship source releases with a Windows installer that compiles against the local Inventor interop, a batch exporter, and checksums.
+
+### Docs
+
+- Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
+
 ### Formats
 
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.

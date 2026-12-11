@@ -26,20 +26,20 @@ typed interop that ships with Inventor.
 
 ## Install
 
-In Dutchman: **Settings > Modules**, add the Inventor exporter, then use its install action. Or from a shell:
+Requires **Inventor 2016 or newer** on Windows and Windows PowerShell 5.1. No SDK or extra package installation is needed.
 
+Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
+Open PowerShell in the extracted folder and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
 ```
-dutchman-export-inventor install-addin
-```
 
-This copies `dutchman-export-inventor.dll` and `dutchman-export-inventor.addin` (and the batch exe and
-the module program) into `%APPDATA%\Autodesk\Inventor 2016\Addins`. Nothing is written to the registry.
-Use `--app-dir DIR` to choose another folder; `--json` prints `{"installed":true,"path":...}` or
-`{"installed":false,"reason":...}`.
-
-The add-in is not signed, so the first time Inventor starts with it, Inventor asks
-"Do you want to load this add-in?" (Add-In Manager). Choose **Allow**. Inventor remembers the choice in
-`%APPDATA%\Autodesk\Inventor 2016\Addins\AddInLoadRules.xml`. Delete that file's entry to be asked again.
+The installer compiles the add-in and batch exporter against your own Inventor interop.
+The release contains source and the Rust module executable; it includes no Autodesk files.
+If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2025" -Version 2025`.
+The installer prints the per-user installation folder and uninstall instructions.
+Close Inventor before installing or uninstalling. On first launch, allow the add-in in Inventor's Add-In Manager.
 
 ## Use
 
