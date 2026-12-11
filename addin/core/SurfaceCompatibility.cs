@@ -30,7 +30,7 @@ namespace Dutchman.Export
 
         public static string Refusal(string type)
         {
-            return type + ": no verified exact surface replay; boundary loops, continuity, sewing tolerance, solid regions and trim/extend tools must be preserved; refused by name";
+            return type + ": no verified exact surface replay; boundary loops, continuity, sewing tolerance, solid regions, and trim/extend tools must be preserved; refused by name";
         }
     }
 }

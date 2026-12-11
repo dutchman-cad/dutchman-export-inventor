@@ -122,3 +122,11 @@ model's mass properties.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+## Contour flange coverage (SolidCraft 0.61)
+
+Inventor `ContourFlangeFeature` remains refused by feature name. SolidCraft 0.61.0
+has no `sheet.contour_flange` command: its new-body equivalent is `sheet.flange`
+with `type=contour`. Attached paths use the separate `sheet.path_flange` command.
+See [the contour evidence](tools/contour-flange-evidence.md) for the verified
+contract, synthetic measurement, and missing source data for S08a through S09b.

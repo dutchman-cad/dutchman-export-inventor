@@ -6,11 +6,13 @@ All notable changes to this project are listed here.
 
 ### Formats
 
-- Read Inventor contour flange definitions through typed members and refuse them by name, reporting the width extent kind, edge count, extent direction, relief and mitering instead of unavailable late-bound members.
-- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
-- Export Inventor coils using their placed sketch section, preserving the section plane, axis and rotation; refuse spiral, taper and start/end transitions by name.
+- Name the SolidCraft contour command and attached-path distinction in Inventor contour refusals; report the source bend radius in centimeters.
+
+- Read Inventor contour flange definitions through typed members and refuse them by name, reporting the width extent kind, edge count, extent direction, relief, and mitering instead of unavailable late-bound members.
+- Read Inventor constant fillet edges, rectangular pattern counts, extrusion termination entities, and affected bodies through typed inputs; preserve negative revolve direction. Ambiguous extrusion targets and body subsets remain refused.
+- Export Inventor coils using their placed sketch section, preserving the section plane, axis, and rotation; refuse spiral, taper, and start/end transitions by name.
 - Export Inventor work-plane trims as a split and removal when a single retained solid proves the kept side; refuse ambiguous retained sides and unverified joined feature mirrors by name.
-- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs, preserving curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
+- Export Inventor non-planar sweep paths made of exact 3D sketch lines and circular arcs while preserving curve order and local planes. Refuse fitted splines and loft topology options without an exact command equivalent.
 
 - Export Inventor face splits by work plane or planar sketch as a face split; record cosmetic threads as a named loss instead of refusing the export, keep refusing modeled threads, and reference a coil's profile sketch by its exported id.
 
@@ -26,6 +28,8 @@ All notable changes to this project are listed here.
 - Qualify component geometry and parameter names to preserve repeated sketch references; export assembly range boxes and centers of mass.
 
 ### Docs
+
+- Record the SolidCraft 0.61 contour contract, synthetic measurement, and missing recipe inputs that prevent exact contour export.
 
 - A new-body extrude of several profile regions is refused (`MultiRegionNewBody`) only when
   the regions form disconnected groups; touching or nested regions form one lump and export.

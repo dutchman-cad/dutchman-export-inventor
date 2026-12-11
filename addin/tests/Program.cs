@@ -1171,6 +1171,7 @@ namespace Dutchman.Export.Tests
                 if (field == "Edges.Count") return "2";
                 throw new InvalidOperationException(field);
             });
+            Check(cfr.Contains("sheet.flange type=contour") && cfr.Contains("sheet.path_flange"), "contour refusal distinguishes base contours from attached paths");
             Check(cfr.Contains("unsupported (kOffsetWidthExtent)"), "contour flange names its unsupported width extent");
             Check(cfr.Contains("Edges.Count=2") && cfr.Contains("ExtentDirection=unreadable"), "contour flange reports typed reads and unreadable members");
             Check(ModelBuilder.ContourFlangeRefusal(delegate(string field) { return "kEdgeWidthExtent"; }).Contains("width extent edge-width"), "edge-width extent is named, still refused");

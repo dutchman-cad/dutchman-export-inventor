@@ -28,5 +28,15 @@
     "path": "CHANGELOG.md",
     "text": ", user and ",
     "reason": "Two parameter categories form one item of the outer list."
+  },
+  {
+    "path": "addin/core/SolidFeatureCompatibility.cs",
+    "text": ", a plane or ",
+    "reason": "Two alternative tools in apposition to one tool."
+  },
+  {
+    "path": "crates/solidcraft-emit/src/lib.rs",
+    "text": ", a plane or ",
+    "reason": "Two alternative tools in apposition to one tool."
   }
 ]

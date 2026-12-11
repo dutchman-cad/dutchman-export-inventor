@@ -80,6 +80,8 @@ namespace Dutchman.Export
             string kind = width == "kEdgeWidthExtent" ? "edge-width"
                 : width == null || width == "unreadable" ? "unreadable" : "unsupported (" + width + ")";
             return "ContourFlange: attachment, material side, extent, and relief require verified source mapping; "
+                + "SolidCraft 0.61 uses sheet.flange type=contour for a new body (not sheet.contour_flange); "
+                + "attached paths require sheet.path_flange with independently verified placement; "
                 + "width extent " + kind + "; " + String.Join("; ", parts.ToArray());
         }
 

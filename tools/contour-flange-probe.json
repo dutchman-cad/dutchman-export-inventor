@@ -1,0 +1,67 @@
+{
+  "commands": [
+    {
+      "command": "sheet.manage_rules",
+      "params": {
+        "name": "Probe",
+        "thickness": 2,
+        "bend_radius": 1,
+        "k_factor": 0.44
+      }
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": "XY",
+        "name": "Contour"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            40,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            40,
+            0
+          ],
+          [
+            40,
+            40
+          ]
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "sheet.flange",
+      "params": {
+        "type": "contour",
+        "sketch": "Contour",
+        "curves": [
+          "l1",
+          "l2"
+        ],
+        "distance": 40,
+        "rule": "Probe"
+      }
+    }
+  ]
+}

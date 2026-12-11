@@ -638,7 +638,8 @@ namespace Dutchman.Export.Inv
                     case "Edges.Count": return def.Edges.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     case "ExtentDirection": return def.ExtentDirection.ToString();
                     case "Path.Count": return def.Path.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    case "BendRadius": return "read";
+                    case "BendRadius": return Convert.ToDouble(def.BendRadius.Value, System.Globalization.CultureInfo.InvariantCulture)
+                        .ToString("R", System.Globalization.CultureInfo.InvariantCulture) + " cm";
                     case "BendOptions.BendReliefShape":
                         return EnumName(FeatureProperty(def, "BendOptions.BendReliefShape"), "BendReliefShapeEnum");
                     case "ApplyAutoMitering": return def.ApplyAutoMitering.ToString();
@@ -1734,7 +1735,7 @@ namespace Dutchman.Export.Inv
                             break;
                         }
                     if (anchor == null)
-                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline and 3D map points have no verified parameter mapping)");
+                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline, and 3D map points have no verified parameter mapping)");
                     connector.Add(anchor);
                 }
                 result.Add(connector);
