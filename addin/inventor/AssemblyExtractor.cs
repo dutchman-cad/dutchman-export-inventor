@@ -272,9 +272,9 @@ namespace Dutchman.Export.Inv
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
                 operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType"; Progress.Report(operation);
-                var type = occ.DefinitionDocumentType;
+                int type = (int)occ.DefinitionDocumentType;
                 operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
-                if (type == DocumentTypeEnum.kAssemblyDocumentObject)
+                if (type == (int)DocumentTypeEnum.kAssemblyDocumentObject)
                 {
                     // Keep a distinct child tree per occurrence. Proxy transforms are in
                     // the root assembly context; the model requires parent-relative rows.
@@ -293,8 +293,8 @@ namespace Dutchman.Export.Inv
                     }
                     continue;
                 }
-                if (type != DocumentTypeEnum.kPartDocumentObject)
-                    throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + type);
+                if (type != (int)DocumentTypeEnum.kPartDocumentObject)
+                    throw new InvalidOperationException(occ.Name + ": unsupported referenced document " + (DocumentTypeEnum)type);
                 operation = "ComponentOccurrence " + occ.Name + ": Definition.Document (PartDocument)"; Progress.Report(operation);
                 PartDocument part;
                 string identity;
