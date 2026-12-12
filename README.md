@@ -11,6 +11,10 @@ script (`{"commands":[...]}`). The result is a parametric rebuild in SolidCraft,
 Target: **Inventor 2016** (API version 20), Windows. The add-in is C# for .NET Framework 4.5 using the
 typed interop that ships with Inventor.
 
+Drawing input (`.idw`) is not supported by the shared model schema or emitter.
+The ten D recipes remain blocked; see [the drawing contract design](docs/drawings.md)
+for the required schema and validation work.
+
 ## Parts
 
 | Path | What it is |

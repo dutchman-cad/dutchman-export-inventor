@@ -26,6 +26,8 @@ All notable changes to this project are listed here.
 
 ### Docs
 
+- Document the missing shared drawing contract and the requirements for Inventor `.idw` input. See docs/drawings.md.
+
 - Record synthetic hole, fillet, and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
 - Describe supported flange miters and relief refusals in docs/inventor-flange-corners.md.
 - Record the source-data requirements for exact flange corner mapping in docs/inventor-flange-corners.md.
