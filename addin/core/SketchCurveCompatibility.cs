@@ -56,22 +56,60 @@ namespace Dutchman.Export
                 if (Convert.ToBoolean(P(entity, "Construction")))
                     throw new InvalidOperationException("construction NURBS has no shared schema representation");
                 object geometry = P(entity, "Geometry");
-                if (kind == "SketchEllipse" || kind == "SketchEllipticalArc")
-                {
-                    object center = P(geometry, "Center"), axis = P(geometry, "MajorAxisVector");
-                    return Ellipse(D(center, "X"), D(center, "Y"), D(axis, "X"), D(axis, "Y"),
-                        D(geometry, "MajorRadius"), D(geometry, "MinorRadius"),
-                        kind == "SketchEllipse" ? 0 : D(geometry, "StartAngle"),
-                        kind == "SketchEllipse" ? 2*Math.PI : D(geometry, "SweepAngle"));
-                }
-                object[] info = { 0, 0, 0, false, false, false };
-                geometry.GetType().InvokeMember("GetBSplineInfo", BindingFlags.InvokeMethod, null, geometry, info);
-                object[] data = { new double[0], new double[0], new double[0] };
-                geometry.GetType().InvokeMember("GetBSplineData", BindingFlags.InvokeMethod, null, geometry, data);
-                return Nurbs(Convert.ToInt32(info[0])-1, (double[])data[0], (double[])data[1],
-                    Convert.ToBoolean(info[3]) ? (double[])data[2] : new double[0], Convert.ToBoolean(info[4]));
+                return ReadGeometry(geometry, kind);
             }
             catch (Exception ex) { throw new InvalidOperationException(kind + ": exact geometry unavailable: " + ex.Message); }
+        }
+
+        public static JObj ReadGeometry(object geometry, string kind)
+        {
+            if (kind == "SketchEllipse" || kind == "SketchEllipticalArc")
+            {
+                bool full = kind == "SketchEllipse";
+                object center = P(geometry, "Center");
+                object axis = P(geometry, full ? "MajorAxisVector" : "MajorAxis");
+                double ax = D(axis, "X"), ay = D(axis, "Y");
+                double major = full ? Math.Sqrt(ax*ax+ay*ay) : D(geometry, "MajorRadius");
+                return Ellipse(D(center, "X"), D(center, "Y"), ax, ay,
+                    major, full ? major*D(geometry, "MinorMajorRatio") : D(geometry, "MinorRadius"),
+                    full ? 0 : D(geometry, "StartAngle"), full ? 2*Math.PI : D(geometry, "SweepAngle"));
+            }
+            object[] info = { 0, 0, 0, false, false, false };
+            geometry.GetType().InvokeMember("GetBSplineInfo", BindingFlags.InvokeMethod, null, geometry, info);
+            object[] data = { new double[0], new double[0], new double[0] };
+            geometry.GetType().InvokeMember("GetBSplineData", BindingFlags.InvokeMethod, null, geometry, data);
+            if (((double[])data[0]).Length != 2*Convert.ToInt32(info[1]) ||
+                ((double[])data[1]).Length != Convert.ToInt32(info[2]))
+                throw new InvalidOperationException("BSplineCurve2d info/data counts differ");
+            return Nurbs(Convert.ToInt32(info[0])-1, (double[])data[0], (double[])data[1],
+                Convert.ToBoolean(info[3]) ? (double[])data[2] : new double[0], Convert.ToBoolean(info[4]));
+        }
+
+
+        public static JObj ReadProfile(object geometry, int curveType, bool opposed)
+        {
+            string kind;
+            switch (curveType)
+            {
+                case 5254: kind = "SketchEllipse"; break;
+                case 5255: kind = "SketchEllipticalArc"; break;
+                case 5256: kind = "SketchSpline"; break;
+                case 5249: throw new InvalidOperationException("ProfileEntity.CurveType: kUnknownCurve2d");
+                case 5257: throw new InvalidOperationException("ProfileEntity.CurveType: kPolylineCurve2d");
+                default: throw new InvalidOperationException("ProfileEntity.CurveType: " + curveType);
+            }
+            JObj result = ReadGeometry(geometry, kind);
+            if (opposed)
+            {
+                ((JArr)result.Get("points")).Reverse();
+                JArr weights = result.Get("weights") as JArr;
+                if (weights != null) weights.Reverse();
+                JArr knots = (JArr)result.Get("knots");
+                double sum = (double)knots[0] + (double)knots[knots.Count-1];
+                knots.Reverse();
+                for (int i = 0; i < knots.Count; i++) knots[i] = sum - (double)knots[i];
+            }
+            return result;
         }
 
         public static JObj Ellipse(double cx, double cy, double ax, double ay,

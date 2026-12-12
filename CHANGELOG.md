@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Correct Inventor 2016 curve bindings and retain exact NURBS profile loops. See docs/inventor-sketch-nurbs.md.
 - Export exact Inventor sketch NURBS where geometry is available, with named refusals for unsupported forms. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry. See docs/shared-union.md.

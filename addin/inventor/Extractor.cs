@@ -419,6 +419,19 @@ namespace Dutchman.Export.Inv
                     object curve = pe.Curve;
                     if (curve == null) throw new UnsupportedException("ProfileEntity.Curve: null at path " + i + ", entity " + j);
                     string curveType = EnumName(pe.CurveType, "Curve2dTypeEnum");
+                    int curveCode = (int)pe.CurveType;
+                    if (curveCode == 5254 || curveCode == 5255 || curveCode == 5256)
+                    {
+                        try
+                        {
+                            loop.Curves.Add(sketch.AddProfileSpline(
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, false),
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity)));
+                            straight = false;
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": " + curveType + ": " + ex.Message); }
+                        continue;
+                    }
                     LineSegment2d segment = null;
                     Arc2d arcPiece = null;
                     Circle2d circle = null;
@@ -518,6 +531,12 @@ namespace Dutchman.Export.Inv
                 try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
                 catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
             }
+            bool hasNurbs = false;
+            foreach (Region r in regions)
+                foreach (Loop l in r.Loops)
+                    foreach (string c in l.Curves) if (c.StartsWith("s")) hasNurbs = true;
+            if (hasNurbs && (needsPoints || _profileOnly))
+                throw new UnsupportedException("NURBS profile requires exact loop selection; interior point selection unavailable");
             if (needsPoints || _profileOnly)
                 foreach (Region region in regions) region.Point = ModelBuilder.InteriorPoint(region);
             foreach (Region region in regions) region.SourceRegionCount = regions.Count;

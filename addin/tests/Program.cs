@@ -1873,11 +1873,17 @@ namespace Dutchman.Export.Tests
         public sealed class EllipseGeometry
         {
             public CurvePoint Center { get { return new CurvePoint(); } }
-            public CurvePoint MajorAxisVector { get { return new CurvePoint { X = 1 }; } }
+            public CurvePoint MajorAxis { get { return new CurvePoint { X = 1 }; } }
             public double MajorRadius { get { return 2; } }
             public double MinorRadius { get { return 1; } }
             public double StartAngle { get { return 0.3; } }
             public double SweepAngle { get { return -1.2; } }
+        }
+        public sealed class FullEllipseGeometry
+        {
+            public CurvePoint Center { get { return new CurvePoint(); } }
+            public CurvePoint MajorAxisVector { get { return new CurvePoint { X = 2 }; } }
+            public double MinorMajorRatio { get { return 0.5; } }
         }
         public sealed class SplineGeometry
         {
@@ -1885,8 +1891,26 @@ namespace Dutchman.Export.Tests
             public void GetBSplineInfo(out int order, out int poles, out int knots,
                 out bool rational, out bool periodic, out bool closed)
             { order = 3; poles = 3; knots = 6; rational = false; periodic = Periodic; closed = false; }
-            public void GetBSplineData(ref double[] poles, ref double[] knots, ref double[] weights)
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
             { poles = new[] { 0.0, 0.0, 1.0, 2.0, 3.0, 0.0 }; knots = new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }; weights = new double[0]; }
+        }
+        public sealed class ClosedSplineGeometry
+        {
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = 5; poles = 20; knots = 25; rational = false; periodic = false; closed = true; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            {
+                poles = new double[40];
+                // Synthetic clamped closed curve with the observed array structure.
+                for (int i = 0; i < 19; i++)
+                { poles[2*i] = i < 10 ? -2 : 2; poles[2*i+1] = i < 10 ? 0 : 1; }
+                poles[38] = -2;
+                knots = new double[25];
+                for (int i = 5; i < 20; i++) knots[i] = (i-4)/16.0;
+                for (int i = 20; i < 25; i++) knots[i] = 1;
+                weights = new double[0];
+            }
         }
         public sealed class CurveEntity
         {
@@ -1899,7 +1923,7 @@ namespace Dutchman.Export.Tests
                 "SketchControlPointSpline", "SketchEquationCurve" })
             {
                 var entity = new CurveEntity { Geometry = kind.Contains("Ellipse") || kind.Contains("Elliptical")
-                    ? (object)new EllipseGeometry() : new SplineGeometry() };
+                    ? (kind == "SketchEllipse" ? (object)new FullEllipseGeometry() : new EllipseGeometry()) : new SplineGeometry() };
                 JObj curve = SketchCurveCompatibility.Read(entity, kind);
                 Check((int)curve.Get("degree") == 2, kind + " exact quadratic");
                 var builder = new SketchBuilder("curve", kind, false);
@@ -1909,6 +1933,38 @@ namespace Dutchman.Export.Tests
                 Check(Refusal(delegate { SketchCurveCompatibility.Read(entity, "SketchSpline"); }).Contains("periodic"),
                     kind + " periodic refusal");
             }
+            // Synthetic profiles use the documented flat x,y layout, never part names.
+            foreach (int code in new[] { 5254, 5255, 5256 })
+            {
+                object geometry = code == 5254 ? (object)new FullEllipseGeometry() :
+                    code == 5255 ? (object)new EllipseGeometry() : new SplineGeometry();
+                JObj forward = SketchCurveCompatibility.ReadProfile(geometry, code, false);
+                JObj reverse = SketchCurveCompatibility.ReadProfile(geometry, code, true);
+                JArr points = (JArr)forward.Get("points"), reversed = (JArr)reverse.Get("points");
+                Check(W(points[0]) == W(reversed[reversed.Count-1]), "profile opposition " + code);
+                var builder = new SketchBuilder("profile", "synthetic", false);
+                Loop loop = new Loop(true);
+                loop.Curves.Add(builder.AddSpline(reverse));
+                if (code != 5254)
+                {
+                    JArr a = (JArr)reversed[0], b = (JArr)reversed[reversed.Count-1];
+                    loop.Curves.Add(builder.AddLine((double)b[0]/10, (double)b[1]/10,
+                        (double)a[0]/10, (double)a[1]/10, false));
+                }
+                Check(loop.Curves.Count == (code == 5254 ? 1 : 2), "closed exact profile " + code);
+                Check(builder.Build().Has("splines"), "profile spline emitted " + code);
+            }
+            JObj closed = SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, true);
+            Check((int)closed.Get("degree") == 4 && ((JArr)closed.Get("points")).Count == 20 &&
+                ((JArr)closed.Get("knots")).Count == 25, "closed order-five flat-pole profile");
+            var reuse = new SketchBuilder("reuse", "synthetic", false);
+            JObj natural = SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false);
+            string original = reuse.AddSpline(natural);
+            Check(reuse.AddProfileSpline(SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false),
+                closed) == original && reuse.EntityCount == 1, "profile reuses sketch curve");
+            foreach (int code in new[] { 5249, 5257 })
+                Check(Refusal(delegate { SketchCurveCompatibility.ReadProfile(null, code, false); }).Contains(
+                    code == 5249 ? "kUnknownCurve2d" : "kPolylineCurve2d"), "named profile refusal");
             Check(Refusal(delegate { SketchCurveCompatibility.Nurbs(3,
                 new double[8], new double[8], new[] { 1.0, 1.0, 1.0, 1.0 }, false); }).Contains("rational-degree"),
                 "unsupported rational degree named");

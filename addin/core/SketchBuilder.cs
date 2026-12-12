@@ -58,6 +58,20 @@ namespace Dutchman.Export
             return "A:" + PointKey(cx, cy) + ":" + R(r) + ":" + ends;
         }
 
+        public string AddProfileSpline(JObj natural, JObj directed)
+        {
+            foreach (JObj existing in _splines)
+            {
+                bool same = true;
+                foreach (string field in new[] { "degree", "points", "knots", "weights" })
+                    if (Json.Write(existing.Get(field), false) != Json.Write(natural.Get(field), false)) same = false;
+                if (!same) continue;
+                foreach (var field in directed.Items) existing.Add(field.Key, field.Value);
+                return (string)existing.Get("id");
+            }
+            return AddSpline(directed);
+        }
+
         public string AddSpline(JObj curve)
         {
             string id = "s" + (_splines.Count + 1);
