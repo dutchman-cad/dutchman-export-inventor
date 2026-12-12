@@ -1491,8 +1491,8 @@ namespace Dutchman.Export.Inv
             SplitFeature split = (SplitFeature)f;
             // Faces is the feature's result collection, not the consumed input selection.
             // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody.
-            if (!split.FaceSplitSplitAll)
-                throw new UnsupportedException("Split: selected-face split input FacesOrBody is not exposed by Inventor 2016");
+            try { SolidFeatureCompatibility.RequireAllSplitFaces(split.FaceSplitSplitAll); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             string faceInputBody = "Body1";
             JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },

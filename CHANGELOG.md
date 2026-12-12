@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
+
 - Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius, and sheet relief rules. See docs/inventor-contour-flange.md.
 
 ### Command line and install

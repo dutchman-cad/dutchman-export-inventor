@@ -622,6 +622,9 @@ namespace Dutchman.Export.Tests
             Check(sfs.Contains("\"sketch\":\"t2\"") && !sfs.Contains("\"plane\""), "face split by sketch");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", new JArr(), o, n, null); }) != null, "face split without faces refused");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", pts, o, n, "t2"); }) != null, "face split with two tools refused");
+            SolidFeatureCompatibility.RequireAllSplitFaces(true);
+            Check(Refusal(delegate { SolidFeatureCompatibility.RequireAllSplitFaces(false); })
+                .Contains("selected-face split input FacesOrBody"), "selected-face input refused before result faces are used");
             Check(SolidFeatureCompatibility.SplitFaceToolRefusal("SurfaceBody").Contains("SurfaceBody"), "unsupported face-split tool named");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
         }
@@ -1612,6 +1615,11 @@ namespace Dutchman.Export.Tests
                 "X01 new-body extrude of two disjoint regions refused by name");
             Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,b}) == "join", "disjoint join regions stay in one extrude");
             Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
+            Check(ModelBuilder.CheckedExtrudeOperation("intersect", new[] {a,b}) == "intersect", "disjoint intersect regions retained");
+            string multiCut = W(ModelBuilder.Extrude("mc", "Selected regions", false, "s", new[] {a,b},
+                ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}), ModelBuilder.DistanceExtent(1, "positive"), 0));
+            Check(multiCut.Contains("a0") && multiCut.Contains("b0") && multiCut.Contains("cut"),
+                "multi-region cut retains both selections and operation");
             string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
             Check(multi.Contains("a0") && multi.Contains("b0"), "both disconnected loop selections serialized");
             Check(W(ModelBuilder.ToFaceExtent(new[] {1.0,2.0,3.0}, true, "negative")).Contains("\"extend_to_face\":true"), "To face extension retained");
