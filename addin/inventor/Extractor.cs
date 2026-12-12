@@ -258,8 +258,26 @@ namespace Dutchman.Export.Inv
                 catch (Exception) { bad++; }
             }
             if (bad > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
-            int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
-            if (other > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            int other = 0;
+            foreach (string collection in new[] { "SketchEllipses", "SketchEllipticalArcs", "SketchSplines",
+                "SketchControlPointSplines", "SketchEquationCurves" })
+            {
+                object curves;
+                try { curves = Property(sk, collection); }
+                catch (Exception ex) { throw new UnsupportedException(sk.Name + ": " + collection + ": exact collection unavailable: " + ex.Message); }
+                int count = Convert.ToInt32(Property(curves, "Count"));
+                for (int index = 1; index <= count; index++)
+                {
+                    string kind = collection.Substring(0, collection.Length-1);
+                    try { sb.AddSpline(SketchCurveCompatibility.Read(Indexed(curves, index), kind)); }
+                    catch (Exception ex)
+                    {
+                        if (!_profileOnly) throw new UnsupportedException(sk.Name + ": " + ex.Message);
+                        other++;
+                        _ctx.Warn(sk.Name + ": " + ex.Message);
+                    }
+                }
+            }
             if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
