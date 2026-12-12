@@ -1155,8 +1155,9 @@ namespace Dutchman.Export.Inv
                     throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
                 parents.Add(Convert.ToString(Property(parent, "Name")));
+                if (!body) ModelBuilder.MirrorExportedSource(Convert.ToString(Property(parent, "Name")), _timeline);
                 if (!body) parentTypes.Add(parent is ExtrudeFeature ? "ExtrudeFeature" :
-                    parent is RevolveFeature ? "RevolveFeature" : ((PartFeature)parent).Type.ToString());
+                    parent is RevolveFeature ? "RevolveFeature" : TypeName(((PartFeature)parent).Type));
             }
             if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
             if (!bodies.GetValueOrDefault())
