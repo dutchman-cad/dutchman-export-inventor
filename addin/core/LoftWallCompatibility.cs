@@ -85,8 +85,10 @@ namespace Dutchman.Export
         {
             for (int i = 1; i < counts.Count; i++)
                 if (counts[i] != counts[0])
-                    throw new InvalidOperationException("LoftFeature: section " + (i + 1)
-                        + " edge count differs from section 1; automatic section mapping"
+                    throw new InvalidOperationException("LoftFeature: unequal section edge counts are not supported yet: section 1 has "
+                        + counts[0] + " edges; section " + (i + 1) + " has " + counts[i]
+                        + " edges. Split the section with fewer edges so both sections have the same number of edges"
+                        + "; then verify the rebuilt shape. Inventor automatic section mapping"
                         + " (including polygon-to-circle seams) has no verified exact mapping; mass may differ");
         }
 
