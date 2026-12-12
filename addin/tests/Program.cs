@@ -18,8 +18,34 @@ namespace Dutchman.Export.Tests
             public LimitParameter LinearPositionStartLimit { get; set; }
             public LimitParameter LinearPositionEndLimit { get; set; }
         }
+        public sealed class Inventor2016Limits
+        {
+            public bool HasAngularPositionLimits { get; set; }
+            public LimitParameter AngularPositionStartLimit { get; set; }
+            public LimitParameter AngularPositionEndLimit { get; set; }
+            public bool HasLinearPositionStartLimit { get; set; }
+            public bool HasLinearPositionEndLimit { get; set; }
+            public LimitParameter LinearPositionStartLimit { get; set; }
+            public LimitParameter LinearPositionEndLimit { get; set; }
+        }
         private static void AssemblyJointTests()
         {
+            var unlimited = new Inventor2016Limits();
+            Check(JointCompatibility.ReadLimits(unlimited, true) == null, "2016 joint without angle limits maps nothing");
+            Check(JointCompatibility.ReadLimits(unlimited, false) == null, "2016 joint without linear limits maps nothing");
+            var limited = new Inventor2016Limits { HasAngularPositionLimits = true,
+                AngularPositionStartLimit = new LimitParameter { Value = -Math.PI / 2 },
+                AngularPositionEndLimit = new LimitParameter { Value = Math.PI / 4 },
+                HasLinearPositionStartLimit = true, HasLinearPositionEndLimit = true,
+                LinearPositionStartLimit = new LimitParameter { Value = 0 },
+                LinearPositionEndLimit = new LimitParameter { Value = 5 } };
+            JArr angle = JointCompatibility.ReadLimits(limited, true);
+            Check(Math.Abs((double)angle[0] + 90) < 1e-9 && Math.Abs((double)angle[1] - 45) < 1e-9, "2016 single angle-limit switch reads both ends");
+            JArr slide = JointCompatibility.ReadLimits(limited, false);
+            Check((double)slide[0] == 0 && (double)slide[1] == 50, "2016 separate linear limit switches");
+            limited.HasLinearPositionEndLimit = false;
+            try { JointCompatibility.ReadLimits(limited, false); Check(false, "2016 one-sided linear limit refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("one-sided"), "2016 one-sided linear limit named"); }
             var bounded = new LinearLimits { LinearPositionStartLimitEnabled = true,
                 LinearPositionEndLimitEnabled = true, LinearPositionStartLimit = new LimitParameter { Value = -2 },
                 LinearPositionEndLimit = new LimitParameter { Value = 3 } };
