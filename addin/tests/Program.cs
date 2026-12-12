@@ -1541,6 +1541,25 @@ namespace Dutchman.Export.Tests
 
         private static void FlangeRefusalTests()
         {
+            foreach (string kind in new[] { "kOffsetWidthExtent", "kWidthOffsetWidthExtent", "kFromToWidthExtent" })
+                Check(FlangeCompatibility.PartialWidth(kind), "measured width path " + kind);
+            Check(!FlangeCompatibility.PartialWidth("kEdgeWidthExtent"), "full width retains old path");
+            Check(Refusal(delegate { FlangeCompatibility.PartialWidth("kCenteredWidthExtent"); }).Contains("not supported yet"), "centered width named refusal");
+            var cylinders = new List<double[]> { new[] { 0.5, 3.5 }, new[] { 0.5, 3.5 } };
+            double[] measured = FlangeCompatibility.MeasuredSetbacks(4, cylinders, null);
+            Near(measured[0], 5, "measured start cm to mm");
+            Near(measured[1], 5, "measured end cm to mm");
+            cylinders[1] = new[] { 0.5, 3.4 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("inconsistent"), "mismatched bend skins refused");
+            cylinders[0] = cylinders[1] = new[] { 0.5, 2.8 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("growth side"), "unknown growth refuses unequal spans");
+            measured = FlangeCompatibility.MeasuredSetbacks(4, cylinders, false);
+            Near(measured[0], 12, "reverse orientation start");
+            Near(measured[1], 5, "reverse orientation end");
+            cylinders[0] = cylinders[1] = new[] { -0.1, 3.5 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("outside"), "out of edge refused");
+            cylinders.Clear();
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("pair"), "missing cylinders refused");
             FlangeCompatibility.RequireFullEdgeWidth("kEdgeWidthExtent", false);
             foreach (string kind in new[] { "kEdgeWidthExtent", "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "unknown" })
             {

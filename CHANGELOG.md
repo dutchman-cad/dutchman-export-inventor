@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Measure Inventor partial flange widths from bend cylinders and export equal setbacks; retain named refusals for unproven spans and unequal-setback direction. See docs/inventor-flange-setbacks.md.
 - Read Inventor unfold and refold bend selections by index before history rollback. Retain exact whole-sheet coverage checks and named refusals. See docs/sheet-unfold.md.
 - Replay Inventor hole and fillet mirrors using normalized feature types and refuse sources that were not exported successfully. See docs/inventor-mirrors.md.
 - Name both section edge counts in unsupported Inventor lofts and suggest splitting the section with fewer edges. See docs/inventor-loft-mapping.md.
