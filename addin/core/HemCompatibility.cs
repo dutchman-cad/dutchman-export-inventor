@@ -7,8 +7,21 @@ namespace Dutchman.Export
         public static void RequireSingle(long type)
         {
             if (type == 75265) return;
-            string name = type == 75268 ? "double" : type == 75266 ? "teardrop" : type == 75267 ? "rolled" : type.ToString();
+            string name = TypeName(type);
             throw new InvalidOperationException("hem " + name + " not supported yet: SolidCraft's hem is single only");
+        }
+
+        private static string TypeName(object type)
+        {
+            string value = type.ToString();
+            switch (value)
+            {
+                case "75265": case "kSingleHem": return "single (kSingleHem, 75265)";
+                case "75266": case "kTeardropHem": return "teardrop (kTeardropHem, 75266)";
+                case "75267": case "kRolledHem": return "rolled (kRolledHem, 75267)";
+                case "75268": case "kDoubleHem": return "double (kDoubleHem, 75268)";
+                default: return value;
+            }
         }
 
         public static void RequireFullEdge(string width)
@@ -51,7 +64,7 @@ namespace Dutchman.Export
                 return name + ": hem type unavailable (" + member + "): " + ex.Message
                     + "; exact hem translation refused";
             }
-            return name + ": HemFeature hem type " + kind
+            return name + ": HemFeature hem type " + TypeName(kind) + " not supported yet"
                 + ": no exact mapping to SolidCraft sheet.hem(edges, length, gap, flip); "
                 + "additional folds, teardrop sections, and rolled sections are not represented";
         }

@@ -1515,6 +1515,20 @@ namespace Dutchman.Export.Tests
                 string json = W(ModelBuilder.Unsupported("hem1", "Synthetic hem", false, "HemFeature", reason));
                 Check(json.Contains(kind) && json.Contains("HemFeature"), "hem type retained in timeline refusal");
             }
+            object[] numericTypes = { 75266, 75267L, 75268 };
+            string[] typeNames = { "teardrop", "rolled", "double" };
+            string[] enumNames = { "kTeardropHem", "kRolledHem", "kDoubleHem" };
+            for (int i = 0; i < numericTypes.Length; i++)
+            {
+                string reason = HemCompatibility.Refusal("S04 hem", new SyntheticHemFeature {
+                    Definition = new SyntheticHemDefinition { HemType = numericTypes[i] } });
+                Check(reason.Contains("S04 hem") && reason.Contains(typeNames[i])
+                    && reason.Contains(enumNames[i]) && reason.Contains(numericTypes[i].ToString())
+                    && reason.Contains("not supported yet"), "numeric hem refusal names feature and option");
+                string json = W(ModelBuilder.Unsupported("hem1", "S04 hem", false, "HemFeature", reason));
+                Check(json.Contains(enumNames[i]) && json.Contains("HemFeature")
+                    && !json.Contains("sheet_hem"), "numeric hem emits refusal without substitute geometry");
+            }
             foreach (object definition in new object[] { null, new object(), new SyntheticHemDefinition() })
             {
                 string reason = HemCompatibility.Refusal("Unreadable hem", new SyntheticHemFeature { Definition = definition });
