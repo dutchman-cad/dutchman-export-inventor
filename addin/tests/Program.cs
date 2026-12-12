@@ -1178,6 +1178,7 @@ namespace Dutchman.Export.Tests
             UnitTests();
             JsonTests();
             GeometryTests();
+            ExactSketchCurveTests();
             SketchTests();
             FeatureTests();
             PathFeatureTests();
@@ -1838,6 +1839,51 @@ namespace Dutchman.Export.Tests
             Near(Geo.CcwSweepRad(0, 0, 0, 1, 1, 0), 3 * Math.PI / 2, "three quarters");
             Check(!Geo.ArcEndsSwapped(0, 0, 1, 0, 0, 1, Math.PI / 2), "ccw arc keeps its ends");
             Check(Geo.ArcEndsSwapped(0, 0, 0, 1, 1, 0, Math.PI / 2), "cw arc swaps its ends");
+        }
+
+        public sealed class CurvePoint { public double X { get; set; } public double Y { get; set; } }
+        public sealed class EllipseGeometry
+        {
+            public CurvePoint Center { get { return new CurvePoint(); } }
+            public CurvePoint MajorAxisVector { get { return new CurvePoint { X = 1 }; } }
+            public double MajorRadius { get { return 2; } }
+            public double MinorRadius { get { return 1; } }
+            public double StartAngle { get { return 0.3; } }
+            public double SweepAngle { get { return -1.2; } }
+        }
+        public sealed class SplineGeometry
+        {
+            public bool Periodic;
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = 3; poles = 3; knots = 6; rational = false; periodic = Periodic; closed = false; }
+            public void GetBSplineData(ref double[] poles, ref double[] knots, ref double[] weights)
+            { poles = new[] { 0.0, 0.0, 1.0, 2.0, 3.0, 0.0 }; knots = new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }; weights = new double[0]; }
+        }
+        public sealed class CurveEntity
+        {
+            public bool Construction { get; set; }
+            public object Geometry { get; set; }
+        }
+        private static void ExactSketchCurveTests()
+        {
+            foreach (string kind in new[] { "SketchEllipse", "SketchEllipticalArc", "SketchSpline",
+                "SketchControlPointSpline", "SketchEquationCurve" })
+            {
+                var entity = new CurveEntity { Geometry = kind.Contains("Ellipse") || kind.Contains("Elliptical")
+                    ? (object)new EllipseGeometry() : new SplineGeometry() };
+                JObj curve = SketchCurveCompatibility.Read(entity, kind);
+                Check((int)curve.Get("degree") == 2, kind + " exact quadratic");
+                var builder = new SketchBuilder("curve", kind, false);
+                builder.AddSpline(curve);
+                Check(builder.EntityCount == 1 && builder.Build().Has("splines"), kind + " retained");
+                entity.Geometry = new SplineGeometry { Periodic = true };
+                Check(Refusal(delegate { SketchCurveCompatibility.Read(entity, "SketchSpline"); }).Contains("periodic"),
+                    kind + " periodic refusal");
+            }
+            Check(Refusal(delegate { SketchCurveCompatibility.Nurbs(3,
+                new double[8], new double[8], new[] { 1.0, 1.0, 1.0, 1.0 }, false); }).Contains("rational-degree"),
+                "unsupported rational degree named");
         }
 
         private static void SketchTests()
