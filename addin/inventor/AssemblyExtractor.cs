@@ -60,6 +60,20 @@ namespace Dutchman.Export.Inv
         private static ConstraintRecord ReadConstraint(AssemblyConstraint c)
         {
             var r = new ConstraintRecord { Name = c.Name, Type = TypeName(c) };
+            if (r.Type == "Angle")
+            {
+                try
+                {
+                    dynamic angle = c;
+                    r.AngleSolutionType = angle.SolutionType.ToString();
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException || ex is System.Runtime.InteropServices.COMException || ex is InvalidCastException)) throw;
+                    // Keep the named refusal even when the COM property cannot be read.
+                }
+                return r;
+            }
             if (r.Type != "Mate" && r.Type != "Flush" && r.Type != "Insert") return r; // the mapper refuses these by name
             try
             {
@@ -322,6 +336,7 @@ namespace Dutchman.Export.Inv
             JObj b = JointCompatibility.Frame(JointEntity(d.OriginTwo), kind);
             if ((string)a.Get("occurrence") == (string)b.Get("occurrence"))
                 throw new InvalidOperationException("joint joins an occurrence to itself");
+            JointCompatibility.CheckAsBuiltAxes(kind, a, b);
             var limits = new JArr();
             if (kind == "revolute" || kind == "cylindrical") limits.Add(JointLimits(d, true));
             if (kind == "slider" || kind == "cylindrical") limits.Add(JointLimits(d, false));

@@ -260,6 +260,14 @@ namespace Dutchman.Export
                 .Add("normal", new JArr(normal[0], normal[1], normal[2])));
         }
 
+        // Result faces and their owning SurfaceBody cannot identify the consumed
+        // subset. Keep this check before rollback and before reading face points.
+        public static void RequireAllSplitFaces(bool splitAll)
+        {
+            if (!splitAll)
+                throw new InvalidOperationException("Split: selected-face split input FacesOrBody is not exposed by Inventor 2016");
+        }
+
         /// <summary>The name of a splitting tool SolidCraft cannot take (anything but a work plane or a planar sketch).</summary>
         public static string SplitFaceToolRefusal(string toolType)
         {

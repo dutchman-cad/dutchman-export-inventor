@@ -5,6 +5,14 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
+
+- Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
+
+- Refuse Inventor double, teardrop, and rolled hems with the feature name and source hem type rather than approximating their section. See docs/hem-kinds.md.
+
+
+- Validate complete bend selections for Inventor unfold and refold and name the missing selection capability in partial-selection refusals. Explain Tangent assembly contact refusals. See docs/sheet-unfold.md and docs/assembly-relation-capabilities.md.
 
 - Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius, and sheet relief rules. See docs/inventor-contour-flange.md.
 
@@ -20,6 +28,10 @@ All notable changes to this project are listed here.
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
 ### Assemblies
+- Refuse conflicting Inventor slider and cylindrical origin axes before as-built emission; preserve coaxial axes and limit channels. See docs/inventor-slider-cylindrical.md.
+
+- Include the Inventor angle solution type in named refusals when no exact angle mate mapping exists. See docs/assembly-angle-constraints.md.
+
 
 - Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
 

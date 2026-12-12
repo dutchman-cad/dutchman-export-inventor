@@ -856,6 +856,7 @@ namespace Dutchman.Export.Inv
                     SurfaceBody body = stationary.SurfaceBody;
                     SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
                     int count = 0;
+                    bool complete = true;
                     foreach (Bend bend in sheet.Bends)
                     {
                         if (bend.FrontFaces.Count == 0)
@@ -865,11 +866,10 @@ namespace Dutchman.Export.Inv
                         bool found = false;
                         foreach (Bend picked in selected)
                             if (picked.Equals(bend)) { found = true; break; }
-                        if (!found)
-                            throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                        if (!found) complete = false;
                     }
-                    if (count == 0 || count != selected.Count)
-                        throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                    try { SheetFoldCompatibility.RequireAllBends(count, selected.Count, complete, refold); }
+                    catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                     Point point = stationary.PointOnFace;
                     return new JObj().Add("id", _ctx.NextId()).Add("name", name)
                         .Add("kind", refold ? "sheet_refold" : "sheet_unfold").Add("suppressed", suppressed)
@@ -884,7 +884,8 @@ namespace Dutchman.Export.Inv
             HemDefinition definition = feature.Definition;
             try
             {
-                HemCompatibility.RequireSingle((long)definition.HemType);
+                if ((long)definition.HemType != 75265)
+                    throw new UnsupportedException(HemCompatibility.Refusal(name, feature));
                 HemCompatibility.RequireFullEdge(definition.WidthExtentType.ToString());
                 object single = definition.HemTypeDefinition;
                 JObj parameters = HemCompatibility.Dimensions(
@@ -1491,8 +1492,8 @@ namespace Dutchman.Export.Inv
             SplitFeature split = (SplitFeature)f;
             // Faces is the feature's result collection, not the consumed input selection.
             // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody.
-            if (!split.FaceSplitSplitAll)
-                throw new UnsupportedException("Split: selected-face split input FacesOrBody is not exposed by Inventor 2016");
+            try { SolidFeatureCompatibility.RequireAllSplitFaces(split.FaceSplitSplitAll); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             string faceInputBody = "Body1";
             JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
@@ -2415,7 +2416,7 @@ namespace Dutchman.Export.Inv
                 double area = 0;
                 foreach (Face face in body.Faces) area += face.Evaluator.Area;
                 // SurfaceBody has no per-body center-of-mass API. Never use the part center.
-                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null));
+                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null).Add("visible", body.Visible));
             }
         }
 

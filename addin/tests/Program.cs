@@ -77,6 +77,21 @@ namespace Dutchman.Export.Tests
                 }
             }
             Check(JointCompatibility.Kind("kSlideJointType") == "slider", "Inventor 2016 slide maps to slider");
+            foreach (string kind in new[] { "slider", "cylindrical" })
+            {
+                JObj a = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new double[3], Dir = new[] { 0.0, 0, 1 }, Occurrence = "Block:1" }, kind);
+                foreach (double offset in new[] { -20.0, 0, 30 })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { 0.0, 0, offset }, Dir = new[] { 0.0, 0, 2 }, Occurrence = "Block:2" }, kind);
+                    JointCompatibility.CheckAsBuiltAxes(kind, a, b);
+                }
+                foreach (bool reversed in new[] { false, true })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { reversed ? 0.0 : 1, 0, 0 }, Dir = new[] { 0.0, 0, reversed ? -1.0 : 1 }, Occurrence = "Block:2" }, kind);
+                    try { JointCompatibility.CheckAsBuiltAxes(kind, a, b); Check(false, "conflicting joint axes refused"); }
+                    catch (InvalidOperationException ex) { Check(ex.Message.Contains(kind), "axis refusal identifies joint kind"); }
+                }
+            }
             string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
             Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
             try { JointCompatibility.Kind("kUnknownJointType"); Check(false, "unknown joint refused"); }
@@ -301,7 +316,7 @@ namespace Dutchman.Export.Tests
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
             leaf.Add("visible", false);
-            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; the extractor records the refusal
+            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; visibility does not remove geometry
 
         }
         public sealed class FlatHole { public bool FlatBottom { get { return true; } } }
@@ -622,6 +637,9 @@ namespace Dutchman.Export.Tests
             Check(sfs.Contains("\"sketch\":\"t2\"") && !sfs.Contains("\"plane\""), "face split by sketch");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", new JArr(), o, n, null); }) != null, "face split without faces refused");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", pts, o, n, "t2"); }) != null, "face split with two tools refused");
+            SolidFeatureCompatibility.RequireAllSplitFaces(true);
+            Check(Refusal(delegate { SolidFeatureCompatibility.RequireAllSplitFaces(false); })
+                .Contains("selected-face split input FacesOrBody"), "selected-face input refused before result faces are used");
             Check(SolidFeatureCompatibility.SplitFaceToolRefusal("SurfaceBody").Contains("SurfaceBody"), "unsupported face-split tool named");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
         }
@@ -1045,6 +1063,9 @@ namespace Dutchman.Export.Tests
                     CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
                 Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
                     relation + " with readable operands stays a named refusal");
+                if (relation == "Tangent")
+                    Check(refusals[0].Contains("surface contact") && refusals[0].Contains("inside/outside")
+                        && refusals[0].Contains("no tangent joint relation"), "tangent refusal identifies missing contact semantics");
                 if (relation == "Angle")
                     Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
                         "angle refusal identifies missing orientation semantics");
@@ -1068,6 +1089,20 @@ namespace Dutchman.Export.Tests
             Check(joints.Count == 1 && refusals.Count == 0, "nested rigid mate maps");
             Check(a.Occurrence == "outer/inner/block", "nested mate occurrence path");
 
+            foreach (string solution in new[] { "kDirectedSolution", "kUndirectedSolution", "kReferenceVectorSolution", "future-solution", null, "" })
+            {
+                foreach (bool readable in new[] { false, true })
+                {
+                    var angle = CR("SyntheticAngle", "Angle", readable ? CE("plane", "A:1", o, z) : null,
+                        readable ? CE("plane", "B:1", o, x) : null);
+                    angle.AngleSolutionType = solution;
+                    joints = new JArr(); refusals = new List<string>();
+                    ConstraintMapper.Map(new[] { angle }, joints, refusals);
+                    Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("SyntheticAngle:")
+                        && refusals[0].Contains(String.IsNullOrEmpty(solution) ? "unreadable SolutionType" : solution),
+                        "angle refusal retains solution type without requiring operands");
+                }
+            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
@@ -1098,6 +1133,19 @@ namespace Dutchman.Export.Tests
         public static int Main()
 
         {
+            foreach (bool foldBack in new[] { false, true })
+            {
+                string operation = foldBack ? "refold" : "unfold";
+                SheetFoldCompatibility.RequireAllBends(3, 3, true, foldBack);
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 2, false, foldBack); }).Contains("sheet." + operation),
+                    operation + " partial selection names unavailable command capability");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 3, false, foldBack); }).Contains("selected bends"),
+                    operation + " equal counts do not prove identical selections");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 4, true, foldBack); }).Contains("selected bends"),
+                    operation + " extra selected bend refused");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(0, 0, true, foldBack); }).Contains("no identifiable bends"),
+                    operation + " empty selection refused");
+            }
             ExtrudeTaperTests();
             BooleanBodyScopeTests();
             ThreadChamferTests();
@@ -1136,6 +1184,7 @@ namespace Dutchman.Export.Tests
             ParameterTests();
             FlangeRefusalTests();
             HemTests();
+            HemRefusalTests();
             LoftWallTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
@@ -1275,6 +1324,29 @@ namespace Dutchman.Export.Tests
                 Check(Refusal(delegate { HemCompatibility.RequireFullEdge(width); }).Contains(width), "hem named width refusal");
             Check(Refusal(delegate { HemCompatibility.Dimensions(0, 0.1, 0.2, false); }) != null, "hem invalid length");
             Check(Refusal(delegate { HemCompatibility.Dimensions(0.8, -0.1, 0.2, false); }) != null, "hem invalid gap");
+        }
+
+        public sealed class SyntheticHemFeature { public object Definition { get; set; } }
+        public sealed class SyntheticHemDefinition { public object HemType { get; set; } }
+        private static void HemRefusalTests()
+        {
+            foreach (string kind in new[] { "kDoubleHem", "kTeardropHem", "kRolledHem", "kSingleHem", "future-hem", "12345" })
+            {
+                string reason = HemCompatibility.Refusal("Synthetic hem", new SyntheticHemFeature {
+                    Definition = new SyntheticHemDefinition { HemType = kind } });
+                Check(reason.Contains("Synthetic hem") && reason.Contains(kind)
+                    && reason.Contains("no exact mapping"), "hem refused by feature name and source type");
+                string json = W(ModelBuilder.Unsupported("hem1", "Synthetic hem", false, "HemFeature", reason));
+                Check(json.Contains(kind) && json.Contains("HemFeature"), "hem type retained in timeline refusal");
+            }
+            foreach (object definition in new object[] { null, new object(), new SyntheticHemDefinition() })
+            {
+                string reason = HemCompatibility.Refusal("Unreadable hem", new SyntheticHemFeature { Definition = definition });
+                Check(reason.Contains("Unreadable hem") && reason.Contains("hem type unavailable")
+                    && reason.Contains("exact hem translation refused"), "missing hem definition or type refused explicitly");
+            }
+            Check(HemCompatibility.Refusal("Missing feature", null).Contains("HemFeature.Definition"),
+                "missing hem feature identifies failed member");
         }
 
         private static void FlangeRefusalTests()
@@ -1612,6 +1684,11 @@ namespace Dutchman.Export.Tests
                 "X01 new-body extrude of two disjoint regions refused by name");
             Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,b}) == "join", "disjoint join regions stay in one extrude");
             Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
+            Check(ModelBuilder.CheckedExtrudeOperation("intersect", new[] {a,b}) == "intersect", "disjoint intersect regions retained");
+            string multiCut = W(ModelBuilder.Extrude("mc", "Selected regions", false, "s", new[] {a,b},
+                ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}), ModelBuilder.DistanceExtent(1, "positive"), 0));
+            Check(multiCut.Contains("a0") && multiCut.Contains("b0") && multiCut.Contains("cut"),
+                "multi-region cut retains both selections and operation");
             string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
             Check(multi.Contains("a0") && multi.Contains("b0"), "both disconnected loop selections serialized");
             Check(W(ModelBuilder.ToFaceExtent(new[] {1.0,2.0,3.0}, true, "negative")).Contains("\"extend_to_face\":true"), "To face extension retained");

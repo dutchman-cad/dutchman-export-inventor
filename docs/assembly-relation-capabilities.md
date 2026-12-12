@@ -11,7 +11,10 @@ is still needed to validate the live COM limit reads against full27 A16/A17.
 
 Angle is a tilt from mated joint origins. Its schema has no Inventor directed or
 undirected solution selector or reference vector, so Angle constraints are refused
-by name. Tangent has no joint type and is also refused by name. Neither is replaced
+by name. Tangent is an assembly surface contact constraint. It differs from sketch
+tangency and loft continuity. Its inside/outside tangency has no joint relation in
+the 0.61.0 command catalog, so it is refused by constraint name even when both
+operands can be read. Neither is replaced
 by a rigid joint.
 
 No component or occurrence visibility command is exposed. Hidden occurrences
