@@ -1480,6 +1480,7 @@ namespace Dutchman.Export.Tests
         private static void HemTests()
         {
             HemCompatibility.RequireSingle(75265);
+            Check(!HemCompatibility.SinglePlacementVerified, "single hems stay refused until their placement is verified");
             HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
             HemCompatibility.RequireFullEdge("20751");
             // Derivation: Inventor Length 8 mm, gap g, thickness 2 mm -> SolidCraft length 8 - 2 - g/2.

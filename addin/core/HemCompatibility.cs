@@ -4,6 +4,9 @@ namespace Dutchman.Export
 {
     public static class HemCompatibility
     {
+        // Off until a bounding-box comparison with Inventor's own body confirms where the hem lands.
+        public static readonly bool SinglePlacementVerified = false;
+
         public static void RequireSingle(long type)
         {
             if (type == 75265) return;
