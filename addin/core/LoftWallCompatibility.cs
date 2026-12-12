@@ -58,7 +58,7 @@ namespace Dutchman.Export
         // Values and property names verified against the Inventor 2016 interop member list.
         // Keep this check independent of COM so option loss can be regression tested.
         public static void RegularLoftOptions(string type, string first, string last, bool closed,
-            object mapPointCurves, object centerline, bool mergeTangentFaces)
+            object mapPointCurves, object centerline)
         {
             if (type != "kRegularLoft" && type != "kLoftWithRails")
                 throw new InvalidOperationException("LoftFeature: LoftType " + type
@@ -70,8 +70,26 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("LoftFeature: MapPointCurves is non-null; must be translated to connectors before option validation");
             if (centerline != null)
                 throw new InvalidOperationException("LoftFeature: Centerline is non-null for kRegularLoft");
-            if (!mergeTangentFaces)
-                throw new InvalidOperationException("LoftFeature: MergeTangentFaces=false has no shared loft option");
+        }
+
+        /// <summary>MergeTangentFaces only decides whether tangent-continuous faces are merged; the solid is the same, so it is a note, not a refusal.</summary>
+        public static string MergeTangentFacesNote(string name, bool mergeTangentFaces)
+        {
+            if (mergeTangentFaces) return null;
+            return name + ": loft MergeTangentFaces=false keeps tangent faces split; the solid's shape is unchanged and the shared loft has no face-merge option";
+        }
+
+        // Different edge counts require kernel-specific splitting and automatic correspondence.
+        // Profile selectors identify regions, not Inventor's generated circle seam/map points.
+        public static void RequireMatchingSectionEdges(IList<int> counts)
+        {
+            for (int i = 1; i < counts.Count; i++)
+                if (counts[i] != counts[0])
+                    throw new InvalidOperationException("LoftFeature: unequal section edge counts are not supported yet: section 1 has "
+                        + counts[0] + " edges; section " + (i + 1) + " has " + counts[i]
+                        + " edges. Split the section with fewer edges so both sections have the same number of edges"
+                        + "; then verify the rebuilt shape. Inventor automatic section mapping"
+                        + " (including polygon-to-circle seams) has no verified exact mapping; mass may differ");
         }
 
         // Endpoints avoid assuming Inventor's curve parameter convention.

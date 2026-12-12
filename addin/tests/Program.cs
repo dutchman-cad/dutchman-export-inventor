@@ -10,8 +10,54 @@ namespace Dutchman.Export.Tests
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
         public sealed class LegacyThreadInfo { public string Designation { get { return "M20"; } } }
+        public sealed class LimitParameter { public double Value { get; set; } }
+        public sealed class LinearLimits
+        {
+            public bool LinearPositionStartLimitEnabled { get; set; }
+            public bool LinearPositionEndLimitEnabled { get; set; }
+            public LimitParameter LinearPositionStartLimit { get; set; }
+            public LimitParameter LinearPositionEndLimit { get; set; }
+        }
+        public sealed class Inventor2016Limits
+        {
+            public bool HasAngularPositionLimits { get; set; }
+            public LimitParameter AngularPositionStartLimit { get; set; }
+            public LimitParameter AngularPositionEndLimit { get; set; }
+            public bool HasLinearPositionStartLimit { get; set; }
+            public bool HasLinearPositionEndLimit { get; set; }
+            public LimitParameter LinearPositionStartLimit { get; set; }
+            public LimitParameter LinearPositionEndLimit { get; set; }
+        }
         private static void AssemblyJointTests()
         {
+            var unlimited = new Inventor2016Limits();
+            Check(JointCompatibility.ReadLimits(unlimited, true) == null, "2016 joint without angle limits maps nothing");
+            Check(JointCompatibility.ReadLimits(unlimited, false) == null, "2016 joint without linear limits maps nothing");
+            var limited = new Inventor2016Limits { HasAngularPositionLimits = true,
+                AngularPositionStartLimit = new LimitParameter { Value = -Math.PI / 2 },
+                AngularPositionEndLimit = new LimitParameter { Value = Math.PI / 4 },
+                HasLinearPositionStartLimit = true, HasLinearPositionEndLimit = true,
+                LinearPositionStartLimit = new LimitParameter { Value = 0 },
+                LinearPositionEndLimit = new LimitParameter { Value = 5 } };
+            JArr angle2016 = JointCompatibility.ReadLimits(limited, true);
+            Check(Math.Abs((double)angle2016[0] + 90) < 1e-9 && Math.Abs((double)angle2016[1] - 45) < 1e-9, "2016 single angle-limit switch reads both ends");
+            JArr slide = JointCompatibility.ReadLimits(limited, false);
+            Check((double)slide[0] == 0 && (double)slide[1] == 50, "2016 separate linear limit switches");
+            limited.HasLinearPositionEndLimit = false;
+            try { JointCompatibility.ReadLimits(limited, false); Check(false, "2016 one-sided linear limit refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("one-sided"), "2016 one-sided linear limit named"); }
+            var bounded = new LinearLimits { LinearPositionStartLimitEnabled = true,
+                LinearPositionEndLimitEnabled = true, LinearPositionStartLimit = new LimitParameter { Value = -2 },
+                LinearPositionEndLimit = new LimitParameter { Value = 3 } };
+            JArr read = JointCompatibility.ReadLimits(bounded, false);
+            Check((double)read[0] == -20 && (double)read[1] == 30, "separate Inventor linear limit switches");
+            bounded.LinearPositionEndLimitEnabled = false;
+            try { JointCompatibility.ReadLimits(bounded, false); Check(false, "one-sided limit refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("one-sided"), "one-sided limit named"); }
+            bounded.LinearPositionStartLimitEnabled = false;
+            Check(JointCompatibility.ReadLimits(bounded, false) == null, "disabled endpoints do not read parameters");
+            try { JointCompatibility.ReadLimits(new object(), false); Check(false, "missing switches refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("LinearPosition"), "missing switch named"); }
             string[] types = { "Rigid", "Rotational", "Slider", "Cylindrical", "Planar", "Ball" };
             string[] kinds = { "rigid", "revolute", "slider", "cylindrical", "planar", "ball" };
             for (int i = 0; i < types.Length; ++i)
@@ -31,6 +77,21 @@ namespace Dutchman.Export.Tests
                 }
             }
             Check(JointCompatibility.Kind("kSlideJointType") == "slider", "Inventor 2016 slide maps to slider");
+            foreach (string kind in new[] { "slider", "cylindrical" })
+            {
+                JObj a = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new double[3], Dir = new[] { 0.0, 0, 1 }, Occurrence = "Block:1" }, kind);
+                foreach (double offset in new[] { -20.0, 0, 30 })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { 0.0, 0, offset }, Dir = new[] { 0.0, 0, 2 }, Occurrence = "Block:2" }, kind);
+                    JointCompatibility.CheckAsBuiltAxes(kind, a, b);
+                }
+                foreach (bool reversed in new[] { false, true })
+                {
+                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { reversed ? 0.0 : 1, 0, 0 }, Dir = new[] { 0.0, 0, reversed ? -1.0 : 1 }, Occurrence = "Block:2" }, kind);
+                    try { JointCompatibility.CheckAsBuiltAxes(kind, a, b); Check(false, "conflicting joint axes refused"); }
+                    catch (InvalidOperationException ex) { Check(ex.Message.Contains(kind), "axis refusal identifies joint kind"); }
+                }
+            }
             string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
             Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
             try { JointCompatibility.Kind("kUnknownJointType"); Check(false, "unknown joint refused"); }
@@ -155,6 +216,43 @@ namespace Dutchman.Export.Tests
             SolidFeatureCompatibility.CheckBooleanBodyScope("new", 2);
         }
 
+        public sealed class StoredBody { }
+        public sealed class BodyCollection
+        {
+            public readonly List<object> Bodies = new List<object>();
+            public void Add(object body) { Bodies.Add(body); }
+        }
+        public sealed class TransientObjects
+        {
+            public readonly BodyCollection Collection = new BodyCollection();
+            public BodyCollection CreateObjectCollection() { return Collection; }
+        }
+        public sealed class TransientBRep
+        {
+            public object Source;
+            public readonly StoredBody CopyBody = new StoredBody();
+            public StoredBody Copy(object body) { Source = body; return CopyBody; }
+        }
+        public sealed class BaseFeatures
+        {
+            public BodyCollection Received;
+            // A body or feature definition cannot bind to this signature.
+            public void Add(BodyCollection entities) { Received = entities; }
+        }
+        private static void StoredBodyTransferTests()
+        {
+            var source = new StoredBody();
+            var objects = new TransientObjects();
+            var brep = new TransientBRep();
+            var features = new BaseFeatures();
+            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source);
+            Check(Object.ReferenceEquals(brep.Source, source), "copy the stored body");
+            Check(Object.ReferenceEquals(features.Received, objects.Collection), "Add receives ObjectCollection");
+            Check(features.Received.Bodies.Count == 1 &&
+                Object.ReferenceEquals(features.Received.Bodies[0], brep.CopyBody),
+                "collection contains only the transient copy");
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -195,6 +293,33 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("mirrored"), "reflection refusal explains body mapping"); }
         }
 
+        public sealed class FlexibleMatrix
+        {
+            public double[,] Cell { get; set; }
+        }
+        public sealed class FlexibleProxy
+        {
+            public FlexibleMatrix Transformation { get; set; }
+        }
+        private static void FlexiblePlacementTests()
+        {
+            // Two proxies of the same native child, resolved differently by Inventor.
+            var first = new FlexibleProxy { Transformation = new FlexibleMatrix {
+                Cell = new double[,] { {0,0,0,0,0}, {0,0,-1,0,12}, {0,1,0,0,4}, {0,0,0,1,0} } } };
+            var second = new FlexibleProxy { Transformation = new FlexibleMatrix {
+                Cell = new double[,] { {0,0,0,0,0}, {0,0,-1,0,20}, {0,1,0,0,9}, {0,0,0,1,0} } } };
+            double[] parent = new double[] {0,-1,0,100, 1,0,0,20, 0,0,1,0};
+            double[] firstLocal = Dutchman.Export.Inv.FlexiblePlacement.Local(first, parent);
+            double[] secondLocal = Dutchman.Export.Inv.FlexiblePlacement.Local(second, parent);
+            Check(Math.Abs(firstLocal[3] - 20) < 1e-8 && Math.Abs(firstLocal[7] + 20) < 1e-8,
+                "flexible child converted from root to rotated parent space");
+            Check(Math.Abs(secondLocal[3] - 70) < 1e-8 && Math.Abs(secondLocal[7] + 100) < 1e-8,
+                "second flexible instance retains its distinct resolved position");
+            double[] recomposed = AssemblyPlacement.Compose(parent, secondLocal);
+            Check(Math.Abs(recomposed[3] - 200) < 1e-8 && Math.Abs(recomposed[7] - 90) < 1e-8,
+                "flexible placement composes back to root context without double translation");
+        }
+
         private static void AssemblyPlacementTests()
         {
             double[,] m = { {0,-1,0,4}, {1,0,0,2}, {0,0,1,3}, {0,0,0,1} };
@@ -218,7 +343,7 @@ namespace Dutchman.Export.Tests
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
             leaf.Add("visible", false);
-            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; the extractor records the refusal
+            AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; visibility does not remove geometry
 
         }
         public sealed class FlatHole { public bool FlatBottom { get { return true; } } }
@@ -288,6 +413,84 @@ namespace Dutchman.Export.Tests
             p = ModelBuilder.InteriorPoint(ring);
             double r = p[0]*p[0]+p[1]*p[1];
             Check(r > 1+1e-6 && r < 4-1e-6, "annulus avoids hole and boundaries");
+        }
+
+        private static bool InsidePolygon(IList<double[]> edges, double x, double y)
+        {
+            bool inside = false;
+            foreach (double[] e in edges)
+                if ((e[1]>y) != (e[3]>y) && x < e[0]+(y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+            return inside;
+        }
+
+        private static void NurbsInteriorTests()
+        {
+            // Closed spline in the shape of X09a: clamped, degree 4, 20 poles around a loop.
+            double[] poles = new double[40];
+            for (int i = 0; i < 19; i++)
+            {
+                double a = 2*Math.PI*i/19;
+                poles[2*i] = 3*Math.Cos(a); poles[2*i+1] = 2*Math.Sin(a);
+            }
+            poles[38] = poles[0]; poles[39] = poles[1];
+            double[] knots = new double[25];
+            for (int i = 5; i < 20; i++) knots[i] = (i-4)/16.0;
+            for (int i = 20; i < 25; i++) knots[i] = 1;
+            NurbsData spline = SketchCurveCompatibility.Data(4, poles, knots, new double[0], false);
+            var region = new Region(); var loop = new Loop(true); region.Loops.Add(loop);
+            ModelBuilder.AddNurbsBoundary(loop, spline, 0);
+            Check(loop.Boundary.Count > 16 && loop.BoundaryError > 0 && loop.BoundaryError <= 6e-6*1.0001,
+                "spline boundary has chords and a bound within tolerance");
+            // Chords start and end on the curve's end poles.
+            Near(loop.Boundary[0][0], poles[0], "spline chord starts at first pole");
+            Near(loop.Boundary[loop.Boundary.Count-1][2], poles[38], "spline chord ends at last pole");
+            double[] p = ModelBuilder.InteriorPoint(region);
+            Check(InsidePolygon(loop.Boundary, p[0], p[1]), "spline interior point inside");
+            double nearest = double.MaxValue;
+            foreach (double[] e in loop.Boundary)
+            {
+                double vx=e[2]-e[0], vy=e[3]-e[1], d=vx*vx+vy*vy;
+                double t=d==0 ? 0 : Math.Max(0, Math.Min(1, ((p[0]-e[0])*vx+(p[1]-e[1])*vy)/d));
+                double ax=p[0]-e[0]-t*vx, ay=p[1]-e[1]-t*vy;
+                nearest = Math.Min(nearest, Math.Sqrt(ax*ax+ay*ay));
+            }
+            Check(nearest > 4*loop.BoundaryError, "spline interior point clears four times the bound");
+
+            // Thin crescent: two cubic Bezier curves sharing end points, 0.02 apart at the middle.
+            double[] upper = { -5,0, -2,0.9, 2,0.9, 5,0 }, lower = { -5,0, -2,0.88, 2,0.88, 5,0 };
+            double[] bez = { 0,0,0,0,1,1,1,1 };
+            var crescent = new Region(); var cl = new Loop(true); crescent.Loops.Add(cl);
+            ModelBuilder.AddNurbsBoundary(cl, SketchCurveCompatibility.Data(3, upper, bez, new double[0], false), 0);
+            ModelBuilder.AddNurbsBoundary(cl, SketchCurveCompatibility.Data(3, lower, bez, new double[0], false), 0);
+            p = ModelBuilder.InteriorPoint(crescent);
+            Check(InsidePolygon(cl.Boundary, p[0], p[1]) && p[1] > 0 && p[1] < 0.9, "crescent interior point inside");
+
+            // Ellipse as rational NURBS (positive weights, homogeneous subdivision).
+            NurbsData ellipse = SketchCurveCompatibility.EllipseData(1, -1, 3, 4, 5, 2, 0, 2*Math.PI);
+            var disk = new Region(); var el = new Loop(true); disk.Loops.Add(el);
+            ModelBuilder.AddNurbsBoundary(el, ellipse, 0);
+            p = ModelBuilder.InteriorPoint(disk);
+            double ux = (p[0]-1)*0.6+(p[1]+1)*0.8, uy = -(p[0]-1)*0.8+(p[1]+1)*0.6; // axis frame
+            Check(ux*ux/25+uy*uy/4 < 1-1e-6, "ellipse interior point inside the exact ellipse");
+            // Every chord end lies on the exact ellipse.
+            bool onCurve = true;
+            foreach (double[] e in el.Boundary)
+            {
+                double qx = (e[0]-1)*0.6+(e[1]+1)*0.8, qy = -(e[0]-1)*0.8+(e[1]+1)*0.6;
+                if (Math.Abs(qx*qx/25+qy*qy/4-1) > 1e-9) onCurve = false;
+            }
+            Check(onCurve, "ellipse chord ends lie on the ellipse");
+
+            // Segment cap: an absurd tolerance demand refuses by name.
+            var capLoop = new Loop(true);
+            Check(Refusal(delegate { ModelBuilder.AddNurbsBoundary(capLoop, spline, 1e-300); })
+                .Contains("nurbs_boundary_segment_cap"), "segment cap names its refusal");
+            // Interior knot above the degree is refused by name.
+            double[] k2 = { 0,0,0,0.5,0.5,0.5,1,1,1 };
+            double[] c2 = { 0,0, 1,1, 2,0, 3,1, 4,0, 5,1 };
+            Check(Refusal(delegate { ModelBuilder.AddNurbsBoundary(new Loop(true),
+                SketchCurveCompatibility.Data(2, c2, k2, new double[0], false), 0); }).Contains("nurbs_boundary_knots"),
+                "over-multiple interior knot named");
         }
 
         public sealed class OldChamfer { public double Distance { get { return 0.2; } } }
@@ -430,11 +633,30 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("MirrorPlaneEntity"),
                 "missing mirror plane diagnostic names actual member"); }
             ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "RevolveFeature" });
+            Check(ModelBuilder.MirrorBodyCombine(false, false), "body mirror joins original");
+            Check(!ModelBuilder.MirrorBodyCombine(false, true), "body mirror creates new body");
+            try { ModelBuilder.MirrorBodyCombine(true, true); Check(false, "source removal refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_remove_original"), "source removal refusal named"); }
             Check(true, "identical extrude/revolve feature mirror accepted");
             try { ModelBuilder.MirrorFeatureSources("kAdjustToModelCompute", new[] { "ExtrudeFeature" }); Check(false, "adjust compute refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_features") && ex.Message.Contains("kAdjustToModelCompute"), "adjust compute refusal named"); }
-            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FilletFeature" }); Check(false, "fillet source refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FilletFeature"), "unreplayable source kind named"); }
+            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature", "FilletFeature", "ChamferFeature" });
+            Check(true, "identical hole/fillet/chamfer feature mirror accepted");
+            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FlangeFeature" }); Check(false, "flange source refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlangeFeature"), "unreplayable source kind named"); }
+            var mirrorTimeline = new JArr(new JObj().Add("name", "Hole1").Add("kind", "hole"));
+            ModelBuilder.MirrorExportedSource("Hole1", mirrorTimeline);
+            Check(true, "exported mirror source accepted");
+            foreach (string state in new[] { "missing", "unsupported", "suppressed", "duplicate" })
+            {
+                var entries = new JArr();
+                if (state != "missing") entries.Add(new JObj().Add("name", "Source")
+                    .Add("kind", state == "unsupported" ? "unsupported" : "hole")
+                    .Add("suppressed", state == "suppressed"));
+                if (state == "duplicate") entries.Add(new JObj().Add("name", "Source").Add("kind", "hole"));
+                try { ModelBuilder.MirrorExportedSource("Source", entries); Check(false, "invalid source refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Source") && ex.Message.Contains("not supported yet"), "mirror source refusal " + state); }
+            }
             string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
             Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
                 "mirror preserves offset and oblique geometry in millimetres");
@@ -533,6 +755,9 @@ namespace Dutchman.Export.Tests
             Check(sfs.Contains("\"sketch\":\"t2\"") && !sfs.Contains("\"plane\""), "face split by sketch");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", new JArr(), o, n, null); }) != null, "face split without faces refused");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", pts, o, n, "t2"); }) != null, "face split with two tools refused");
+            SolidFeatureCompatibility.RequireAllSplitFaces(true);
+            Check(Refusal(delegate { SolidFeatureCompatibility.RequireAllSplitFaces(false); })
+                .Contains("selected-face split input FacesOrBody"), "selected-face input refused before result faces are used");
             Check(SolidFeatureCompatibility.SplitFaceToolRefusal("SurfaceBody").Contains("SurfaceBody"), "unsupported face-split tool named");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
         }
@@ -569,6 +794,24 @@ namespace Dutchman.Export.Tests
                 if (n == "RibThickness") return 0.2; throw new InvalidOperationException("x"); };
             Check((double)LoftWallCompatibility.Read("RibFeature", new object(), second, "Thickness", "RibThickness") == 0.2, "fallback spelling read");
             Check(LoftWallCompatibility.Optional(new object(), none, "CenterLine") == null, "optional miss is null");
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 3, 3 });
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 1, 1 });
+            foreach (int[] counts in new[] { new[] { 3, 1 }, new[] { 1, 3 }, new[] { 3, 3, 1 }, new[] { 4, 6 }, new[] { 4, 4, 6, 4 } })
+            {
+                try { LoftWallCompatibility.RequireMatchingSectionEdges(counts); Check(false, "mixed loft refused"); }
+                catch (InvalidOperationException ex)
+                {
+                    int mismatch = 1;
+                    while (counts[mismatch] == counts[0]) mismatch++;
+                    Check(ex.Message.Contains("LoftFeature") && ex.Message.Contains("not supported yet")
+                        && ex.Message.Contains("section 1 has " + counts[0] + " edges")
+                        && ex.Message.Contains("section " + (mismatch + 1) + " has " + counts[mismatch] + " edges")
+                        && ex.Message.Contains("Split the section with fewer edges")
+                        && ex.Message.Contains("same number of edges")
+                        && ex.Message.Contains("automatic section mapping") && ex.Message.Contains("mass may differ"),
+                        "mixed loft names both counts, sections, and corrective action");
+                }
+            }
             JArr profiles = new JArr(new JObj().Add("point", new JArr(1, 1)));
             IList<JObj> two = new List<JObj> { LoftWallCompatibility.Section("a", profiles), LoftWallCompatibility.Section("b", profiles) };
             string loft = W(LoftWallCompatibility.Loft("l", "Loft1", false, two,
@@ -582,9 +825,9 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTangentCondition"), "tangent condition refused by name"); }
             LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kFreeCondition");
             LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null, true);
+                false, null, null);
             LoftWallCompatibility.RegularLoftOptions("kLoftWithRails", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null, true);
+                false, null, null);
             Check(W(LoftWallCompatibility.EndpointConnector("line", 0, 1)).Contains("\"at\":0"), "map start endpoint at zero");
             Check(W(LoftWallCompatibility.EndpointConnector("line", 1, 0)).Contains("\"at\":1"), "map end endpoint at one");
             Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 1, 1); }) != null, "interior map point refused");
@@ -595,17 +838,19 @@ namespace Dutchman.Export.Tests
                     "unknown or constrained loft condition refused: " + condition);
             foreach (string type in new[] { "kLoftWithCenterline", "kLoftWithAreaGraphSections", "unknown" })
                 Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions(type, "kFreeLoftCondition", "kFreeLoftCondition",
-                    false, null, null, true); }) != null, "loft topology refused: " + type);
+                    false, null, null); }) != null, "loft topology refused: " + type);
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kTangentLoftCondition",
-                false, null, null, true); }).Contains("LastSectionCondition"), "definition last condition retained");
+                false, null, null); }).Contains("LastSectionCondition"), "definition last condition retained");
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, new object(), null, true); }).Contains("MapPointCurves"), "mapping curves never silently dropped");
+                false, new object(), null); }).Contains("MapPointCurves"), "mapping curves never silently dropped");
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                true, null, null, true); }).Contains("Closed"), "closed option retained");
+                true, null, null); }).Contains("Closed"), "closed option retained");
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, new object(), true); }).Contains("Centerline"), "centerline never silently dropped");
+                false, null, new object()); }).Contains("Centerline"), "centerline never silently dropped");
             Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null, false); }).Contains("MergeTangentFaces"), "face topology option retained");
+                false, null, null); }) == null, "unmerged tangent faces do not refuse a regular loft");
+            Check(LoftWallCompatibility.MergeTangentFacesNote("Loft1", true) == null, "merged tangent faces need no note");
+            Check(LoftWallCompatibility.MergeTangentFacesNote("Loft1", false).Contains("MergeTangentFaces=false"), "unmerged tangent faces are recorded as a note");
             string rib = W(LoftWallCompatibility.Wall("r", "Rib1", false, false, "s", new[] { "p1" }, 0.2, 1.2, true, false, true, false));
             Check(rib.Contains("\"kind\":\"rib\"") && rib.Contains("\"direction\":\"normal\"") && rib.Contains("\"thickness_mm\":2")
                 && rib.Contains("\"depth_mm\":12") && rib.Contains("\"symmetric\":true"), "rib serialized in mm");
@@ -947,9 +1192,45 @@ namespace Dutchman.Export.Tests
                     CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
                 Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
                     relation + " with readable operands stays a named refusal");
+                if (relation == "Tangent")
+                    Check(refusals[0].Contains("surface contact") && refusals[0].Contains("inside/outside")
+                        && refusals[0].Contains("no tangent joint relation"), "tangent refusal identifies missing contact semantics");
                 if (relation == "Angle")
                     Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
                         "angle refusal identifies missing orientation semantics");
+            }
+            // Two rigid levels: rotate about Z, then about Y, with translations in mm.
+            double[] outer = { 0,-1,0,100, 1,0,0,20, 0,0,1,30 };
+            double[] inner = { 0,0,1,10, 0,1,0,5, -1,0,0,2 };
+            double[] world = AssemblyPlacement.Compose(outer, inner);
+            var a = CE("plane", "block", new double[] { 1,2,3 }, z);
+            var b = CE("plane", "block2", new double[] { 1,2,3 }, z);
+            AssemblyPlacement.ConstraintWorld(a, world, "outer/inner");
+            AssemblyPlacement.ConstraintWorld(b, world, "outer/inner");
+            Near(a.Point[0], 93, "nested mate world X");
+            Near(a.Point[1], 33, "nested mate world Y");
+            Near(a.Point[2], 31, "nested mate world Z");
+            Near(a.Dir[0], 0, "nested normal X");
+            Near(a.Dir[1], 1, "nested normal Y without translation");
+            Near(a.Dir[2], 0, "nested normal Z");
+            joints = new JArr(); refusals.Clear();
+            ConstraintMapper.Map(new[] { CR("outer/inner/Mate:1", "Mate", a, b) }, joints, refusals);
+            Check(joints.Count == 1 && refusals.Count == 0, "nested rigid mate maps");
+            Check(a.Occurrence == "outer/inner/block", "nested mate occurrence path");
+
+            foreach (string solution in new[] { "kDirectedSolution", "kUndirectedSolution", "kReferenceVectorSolution", "future-solution", null, "" })
+            {
+                foreach (bool readable in new[] { false, true })
+                {
+                    var angle = CR("SyntheticAngle", "Angle", readable ? CE("plane", "A:1", o, z) : null,
+                        readable ? CE("plane", "B:1", o, x) : null);
+                    angle.AngleSolutionType = solution;
+                    joints = new JArr(); refusals = new List<string>();
+                    ConstraintMapper.Map(new[] { angle }, joints, refusals);
+                    Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("SyntheticAngle:")
+                        && refusals[0].Contains(String.IsNullOrEmpty(solution) ? "unreadable SolutionType" : solution),
+                        "angle refusal retains solution type without requiring operands");
+                }
             }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
@@ -978,9 +1259,66 @@ namespace Dutchman.Export.Tests
                 Check(SurfaceCompatibility.Refusal(type).Contains(type), "surface refusal names feature");
         }
 
+        // Models a 2016 collection with a broken/empty enumerator but valid Item.
+        private sealed class FoldBends : System.Collections.IEnumerable
+        {
+            public bool RolledBack;
+            public bool ThrowItem;
+            public object[] Values = new object[] { new object(), new object() };
+            public int Count { get { return RolledBack ? 0 : Values.Length; } }
+            public object Item(int index)
+            {
+                if (ThrowItem) throw new InvalidOperationException("COM Item failed");
+                return Values[index - 1];
+            }
+            public System.Collections.IEnumerator GetEnumerator()
+            { return new object[0].GetEnumerator(); }
+        }
+
         public static int Main()
 
         {
+            foreach (bool foldBack in new[] { false, true })
+            {
+                string operation = foldBack ? "refold" : "unfold";
+                FoldBends fake = new FoldBends();
+                List<object> snapshot = SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack);
+                fake.RolledBack = true;
+                Check(snapshot.Count == 2 && Object.ReferenceEquals(snapshot[0], fake.Values[0]),
+                    operation + " indexed selection survives rollback and empty enumerator");
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("not supported yet"),
+                    operation + " empty selection is not assumed to mean all bends");
+                fake.RolledBack = false;
+                fake.ThrowItem = true;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("Bends selection"),
+                    operation + " unreadable indexed item refused");
+                fake.ThrowItem = false;
+                fake.Values[1] = fake.Values[0];
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("duplicate"),
+                    operation + " duplicate selection refused");
+                fake.Values[1] = null;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("null"),
+                    operation + " null selection refused");
+                int reads = 0;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return ++reads == 1 ? 1 : 2; },
+                    delegate(int i) { return new object(); }, foldBack); }).Contains("changed"),
+                    operation + " unstable selection refused");
+                SheetFoldCompatibility.RequireAllBends(3, 3, true, foldBack);
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 2, false, foldBack); }).Contains("sheet." + operation),
+                    operation + " partial selection names unavailable command capability");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 3, false, foldBack); }).Contains("selected bends"),
+                    operation + " equal counts do not prove identical selections");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 4, true, foldBack); }).Contains("selected bends"),
+                    operation + " extra selected bend refused");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(0, 0, true, foldBack); }).Contains("no identifiable bends"),
+                    operation + " empty selection refused");
+            }
             ExtrudeTaperTests();
             BooleanBodyScopeTests();
             ThreadChamferTests();
@@ -991,8 +1329,10 @@ namespace Dutchman.Export.Tests
             SharedKindTests();
             OccurrencePatternTests();
             AssemblyPlacementTests();
+            FlexiblePlacementTests();
             ConstraintMapperTests();
             AssemblyJointTests();
+            StoredBodyTransferTests();
             StoredShapeTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
@@ -1002,6 +1342,7 @@ namespace Dutchman.Export.Tests
             ShellThickenSplitTests();
             SurfaceThickenTests();
             CurvedRegionTests();
+            NurbsInteriorTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();
@@ -1012,11 +1353,14 @@ namespace Dutchman.Export.Tests
             UnitTests();
             JsonTests();
             GeometryTests();
+            ExactSketchCurveTests();
             SketchTests();
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
             FlangeRefusalTests();
+            HemTests();
+            HemRefusalTests();
             LoftWallTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
@@ -1033,18 +1377,33 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
             Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
 
-            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionOutsideBaseFace") == "material_outside", "outside base face bend position");
-            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionInsideBaseFace") == "inside", "inside base face bend position");
-            foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionTangentToSideFace" })
+            foreach (double degrees in new[] { 60.0, 90.0 })
+                Check(ModelBuilder.FlangePosition("kBendPositionOutsideBaseFace", degrees * Math.PI / 180) == "inside",
+                    "outside base face is SolidCraft inside at " + degrees);
+            foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionInsideBendFace", "kBendPositionTangentToSideFace",
+                "kBendPositionInnerEdgeOffset", "kBendPositionOuterEdgeOffset", "kBendPositionInsideBaseFace", "unknown" })
             {
-                try { ModelBuilder.FlangeOption("bend position", other); Check(false, other + " refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains(other), other + " refusal names the value"); }
+                try { ModelBuilder.FlangePosition(other, Math.PI / 2); Check(false, other + " refused"); }
+                catch (InvalidOperationException ex)
+                {
+                    Check(ex.Message.Contains("flange bend position " + other) && ex.Message.Contains("not verified yet")
+                        && ex.Message.Contains("not supported yet"), other + " refusal names feature and option");
+                }
+            }
+            try { ModelBuilder.FlangePosition("kBendPositionOutsideBaseFace", 2.0 * Math.PI / 3); Check(false, "120 degree bend position refused"); }
+            catch (InvalidOperationException ex)
+            {
+                Check(ex.Message.Contains("kBendPositionOutsideBaseFace past 90 degrees") && ex.Message.Contains("not verified yet"),
+                    "120 degree refusal names position and angle");
             }
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "inner height datum (2016 enum)");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "outer height datum (2016 enum)");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumTangent") == "tangent", "tangent height datum (2016 enum)");
-            Check(ModelBuilder.FlangeDefaultBendPosition() == "outside", "2016 flange bend starts at the adjacent face");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "2016 outer datum is SolidCraft outer");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "2016 inner datum is SolidCraft inner");
+            foreach (string datum in new[] { "kHeightDatumTangent", "kTangent" })
+            {
+                try { ModelBuilder.FlangeOption("height datum", datum); Check(false, datum + " refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(datum), datum + " refusal names the value"); }
+            }
             ModelBuilder.FlangeRequireDistanceExtent("kFlangeDistanceExtent");
             foreach (string ext in new[] { "kDistanceExtent", "kFlangeLegacyDistanceExtent", "kFlangeToExtent", "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
             {
@@ -1118,8 +1477,169 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
         }
 
+        private static void HemTests()
+        {
+            HemCompatibility.RequireSingle(75265);
+            Check(HemCompatibility.SinglePlacementVerified, "guarded single placement verified");
+            HemCompatibility.RequireVerifiedPlacement("Synthetic single hem");
+            foreach (double gapMm in new[] { 1.0, 4.0 })
+            foreach (bool flip in new[] { false, true })
+            {
+                JObj flange = new JObj().Add("position", "inside").Add("height_from", "outer")
+                    .Add("flip", false).Add("angle", 90.0).Add("height", 30.0)
+                    .Add("edges", new JArr(new JArr(12.0, 0.0, 2.0)));
+                JObj row = new JObj().Add("kind", "sheet_flange").Add("suppressed", false).Add("parameters", flange);
+                JObj hem = HemCompatibility.Dimensions(1.0, gapMm / 10, 0.2, flip)
+                    .Add("edges", new JArr(new JArr(12.0, 0.0, 30.0)));
+                Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, true); }).Contains("not supported yet"), "suppressed hem refused");
+                Near((double)flange.Get("height"), 30, "refusal leaves flange intact");
+                foreach (string option in new[] { "position", "height_from", "angle", "flip" })
+                {
+                    object original = flange.Get(option);
+                    flange.Add(option, "unverified");
+                    Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, false); }).Contains("not supported yet"), "hem placement option refused: " + option);
+                    Near((double)flange.Get("height"), 30, "option refusal leaves height intact");
+                    flange.Add(option, original);
+                }
+                HemCompatibility.CorrectUprightFlange(row, hem, 2, false);
+                Near((double)flange.Get("height"), 30 - 2 - gapMm / 2, "hem envelope inside flange height");
+                Near((double)hem.Get("length"), 10, "return leg preserves source material");
+                Check((bool)hem.Get("flip") == flip, "fold side retained");
+                ((JArr)((JArr)hem.Get("edges"))[0])[0] = 13.0;
+                Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, false); }).Contains("attachment"), "mismatched attachment refused");
+            }
+            Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(null, new JObj(), 2, false); }).Contains("not supported yet"), "missing flange refused");
+            HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
+            HemCompatibility.RequireFullEdge("20751");
+            // Derivation: Inventor Length 8 mm, gap g, thickness 2 mm -> SolidCraft length 8 - 2 - g/2.
+            foreach (double gap in new[] { 0.1, 0.15, 0.0 })
+            {
+                JObj p = HemCompatibility.Dimensions(0.8, gap, 0.2, false);
+                Near((double)p.Get("length"), 8 - 2 - gap * 10 / 2, "hem leg past the outer bend mm");
+                Near((double)p.Get("gap"), gap * 10, "hem gap mm, twice inner radius");
+                Check(!(bool)p.Get("flip"), "hem negative side");
+            }
+            JObj flipped = HemCompatibility.Dimensions(1.2, 0.1, 0.2, true);
+            Near((double)flipped.Get("length"), 12 - 2 - 0.5, "hem longer leg");
+            Check((bool)flipped.Get("flip"), "hem positive side");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0.2, 0.1, 0.2, false); }).Contains("shorter than its bend"), "hem shorter than its bend refused");
+            long[] types = { 75268, 75266, 75267 };
+            string[] names = { "double", "teardrop", "rolled" };
+            for (int i = 0; i < types.Length; i++)
+            {
+                long type = types[i];
+                string reason = Refusal(delegate { HemCompatibility.RequireSingle(type); });
+                Check(reason.Contains(names[i]) && reason.Contains("single only"), "hem named type refusal");
+            }
+            foreach (string width in new[] { "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "kCutAcrossBendsExtent", "unknown" })
+                Check(Refusal(delegate { HemCompatibility.RequireFullEdge(width); }).Contains(width), "hem named width refusal");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0, 0.1, 0.2, false); }) != null, "hem invalid length");
+            Check(Refusal(delegate { HemCompatibility.Dimensions(0.8, -0.1, 0.2, false); }) != null, "hem invalid gap");
+        }
+
+        public sealed class SyntheticHemFeature { public object Definition { get; set; } }
+        public sealed class SyntheticHemDefinition { public object HemType { get; set; } }
+        private static void HemRefusalTests()
+        {
+            foreach (string kind in new[] { "kDoubleHem", "kTeardropHem", "kRolledHem", "kSingleHem", "future-hem", "12345" })
+            {
+                string reason = HemCompatibility.Refusal("Synthetic hem", new SyntheticHemFeature {
+                    Definition = new SyntheticHemDefinition { HemType = kind } });
+                Check(reason.Contains("Synthetic hem") && reason.Contains(kind)
+                    && reason.Contains("no exact mapping"), "hem refused by feature name and source type");
+                string json = W(ModelBuilder.Unsupported("hem1", "Synthetic hem", false, "HemFeature", reason));
+                Check(json.Contains(kind) && json.Contains("HemFeature"), "hem type retained in timeline refusal");
+            }
+            object[] numericTypes = { 75266, 75267L, 75268 };
+            string[] typeNames = { "teardrop", "rolled", "double" };
+            string[] enumNames = { "kTeardropHem", "kRolledHem", "kDoubleHem" };
+            for (int i = 0; i < numericTypes.Length; i++)
+            {
+                string reason = HemCompatibility.Refusal("S04 hem", new SyntheticHemFeature {
+                    Definition = new SyntheticHemDefinition { HemType = numericTypes[i] } });
+                Check(reason.Contains("S04 hem") && reason.Contains(typeNames[i])
+                    && reason.Contains(enumNames[i]) && reason.Contains(numericTypes[i].ToString())
+                    && reason.Contains("not supported yet"), "numeric hem refusal names feature and option");
+                string json = W(ModelBuilder.Unsupported("hem1", "S04 hem", false, "HemFeature", reason));
+                Check(json.Contains(enumNames[i]) && json.Contains("HemFeature")
+                    && !json.Contains("sheet_hem"), "numeric hem emits refusal without substitute geometry");
+            }
+            foreach (object definition in new object[] { null, new object(), new SyntheticHemDefinition() })
+            {
+                string reason = HemCompatibility.Refusal("Unreadable hem", new SyntheticHemFeature { Definition = definition });
+                Check(reason.Contains("Unreadable hem") && reason.Contains("hem type unavailable")
+                    && reason.Contains("exact hem translation refused"), "missing hem definition or type refused explicitly");
+            }
+            Check(HemCompatibility.Refusal("Missing feature", null).Contains("HemFeature.Definition"),
+                "missing hem feature identifies failed member");
+        }
+
         private static void FlangeRefusalTests()
         {
+            foreach (string kind in new[] { "kOffsetWidthExtent", "kWidthOffsetWidthExtent", "kFromToWidthExtent" })
+                Check(FlangeCompatibility.PartialWidth(kind), "measured width path " + kind);
+            Check(!FlangeCompatibility.PartialWidth("kEdgeWidthExtent"), "full width retains old path");
+            Check(Refusal(delegate { FlangeCompatibility.PartialWidth("kCenteredWidthExtent"); }).Contains("not supported yet"), "centered width named refusal");
+            var cylinders = new List<double[]> { new[] { 0.5, 3.5 }, new[] { 0.5, 3.5 } };
+            double[] measured = FlangeCompatibility.MeasuredSetbacks(4, cylinders, null);
+            Near(measured[0], 5, "measured start cm to mm");
+            Near(measured[1], 5, "measured end cm to mm");
+            cylinders[1] = new[] { 0.5, 3.4 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("inconsistent"), "mismatched bend skins refused");
+            cylinders[0] = cylinders[1] = new[] { 0.5, 2.8 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("growth side"), "unknown growth refuses unequal spans");
+            measured = FlangeCompatibility.MeasuredSetbacks(4, cylinders, false);
+            Near(measured[0], 12, "reverse orientation start");
+            Near(measured[1], 5, "reverse orientation end");
+            cylinders[0] = cylinders[1] = new[] { -0.1, 3.5 };
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("outside"), "out of edge refused");
+            cylinders.Clear();
+            Check(Refusal(delegate { FlangeCompatibility.MeasuredSetbacks(4, cylinders, null); }).Contains("pair"), "missing cylinders refused");
+            FlangeCompatibility.RequireFullEdgeWidth("kEdgeWidthExtent", false);
+            foreach (string kind in new[] { "kEdgeWidthExtent", "kWidthOffsetWidthExtent", "kOffsetWidthExtent", "kFromToWidthExtent", "kCenteredWidthExtent", "unknown" })
+            {
+                Check(Refusal(delegate { FlangeCompatibility.RequireFullEdgeWidth(kind, true); }).Contains(kind), "width override refused by extent name");
+                if (kind != "kEdgeWidthExtent")
+                    Check(Refusal(delegate { FlangeCompatibility.RequireFullEdgeWidth(kind, false); }).Contains(kind), "partial width refused by extent name");
+            }
+            var independent = new List<double[]> {
+                new double[] { 0, 0, 0 }, new double[] { 10, 0, 0 },
+                new double[] { 0, 10, 0 }, new double[] { 10, 10, 0 } };
+            FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2);
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 3, 2); }) != null, "multi-edge non-right angle refused");
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 5); }) != null, "touching clearance envelopes refused");
+            independent[2] = new double[] { 10, 0, 0 };
+            Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2); }) != null, "adjacent multi-edge corners refused");
+            FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2, true);
+            Func<object, double> cornerCm = delegate(object value) { return Convert.ToDouble(value); };
+            foreach (object choice in new object[] { 28417, 28418, 28419, 28420,
+                "kRoundCornerReliefShape", "kSquareCornerReliefShape", "kTearCornerReliefShape",
+                "kDefaultCornerReliefShape", "unknown" })
+            {
+                object cornerChoice = choice;
+                foreach (bool autoMiter in new[] { true, false })
+                {
+                    bool miter = autoMiter;
+                    string reason = Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
+                        if (field == "CornerOptions.CornerReliefShape") return cornerChoice;
+                        if (field == "ApplyAutoMitering") return miter;
+                        throw new Exception("unverified geometry must not read dimensions");
+                    }, cornerCm); });
+                    Check(reason.Contains(Convert.ToString(choice)) && reason.Contains("not verified yet")
+                        && reason.Contains("ApplyAutoMitering=" + miter), "corner refused with source shape and miter mode");
+                }
+            }
+            Check(Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
+                throw new InvalidOperationException();
+            }, cornerCm); }).Contains("unreadable CornerReliefShape"), "missing corner options refused");
+            foreach (string kind in new[] { "kButtSeam", "kOverlapSeam", "kReverseOverlapSeam", "unknown" })
+            {
+                string reason = FlangeCompatibility.CornerSeamRefusal(delegate(string field) { return kind; });
+                Check(reason.Contains(kind) && reason.Contains("not verified yet"), "seam refused by source kind");
+            }
+            Check(FlangeCompatibility.CornerSeamRefusal(delegate(string field) {
+                throw new InvalidOperationException();
+            }).Contains("unreadable SeamType: not verified yet"), "unreadable seam refused");
             Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
             Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
             Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");
@@ -1192,9 +1712,22 @@ namespace Dutchman.Export.Tests
             Check(audit.Contains("Edge=unavailable"), "attachment read failure is explicit");
             Check(audit.Contains("Face=null"), "null attachment differs from failed read");
             foreach (string path in new[] { "Extent.Distance", "Extent.Direction", "BendRadius",
-                "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
-                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
+                "EdgeSet.WidthExtent", "EdgeSet.Offset", "ApplyAutoMitering",
+                "CornerOptions.CornerReliefShape", "CornerOptions.CornerReliefSize" })
                 Check(reads.Contains(path), "audit continues after missing attachment: " + path);
+            string cornerValues = ModelBuilder.FlangeAudit(false, delegate(string path) {
+                if (path == "ApplyAutoMitering") return "synthetic-miter";
+                if (path == "MiterGap.Value") return 0.125;
+                if (path == "CornerOptions.CornerReliefShape") return "synthetic-round";
+                if (path == "CornerOptions.CornerReliefSize.Value") return 0.25;
+                if (path == "CornerOptions.CornerReliefSize") return new object();
+                throw new InvalidOperationException("missing");
+            });
+            Check(cornerValues.Contains("ApplyAutoMitering=synthetic-miter"), "corner kind retained");
+            Check(cornerValues.Contains("MiterGap.Value=0.125"), "corner gap parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefShape=synthetic-round"), "corner shape retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefSize.Value=0.25"), "corner size parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefSize=read"), "corner COM objects are not stringified");
             var cornerReads = new List<string>();
             string corner = ModelBuilder.FeatureReadRefusal("CornerRoundFeature", delegate(string path) {
                 cornerReads.Add(path);
@@ -1217,6 +1750,17 @@ namespace Dutchman.Export.Tests
             Check(cfr.Contains("unsupported (kOffsetWidthExtent)"), "contour flange names its unsupported width extent");
             Check(cfr.Contains("Edges.Count=2") && cfr.Contains("ExtentDirection=unreadable"), "contour flange reports typed reads and unreadable members");
             Check(ModelBuilder.ContourFlangeRefusal(delegate(string field) { return "kEdgeWidthExtent"; }).Contains("width extent edge-width"), "edge-width extent is named, still refused");
+            // Synthetic sheet cut: preserve the feature identity and name every missing semantic.
+            string sheetCutReason = ModelBuilder.UnsupportedReason("CutFeature");
+            JObj sheetCutFake = ModelBuilder.Unsupported("cut1", "Synthetic sheet cut", false,
+                "CutFeature", sheetCutReason);
+            Check((string)sheetCutFake.Get("kind") == "unsupported"
+                && (string)sheetCutFake.Get("source_type") == "CutFeature"
+                && (string)sheetCutFake.Get("name") == "Synthetic sheet cut", "sheet cut refusal retains identity");
+            foreach (string missingCutSemantic in new[] { "SheetCut_unmapped", "profile", "extent",
+                "material side", "across-bend", "ordinary solid extrusion cut" })
+                Check(((string)sheetCutFake.Get("reason")).Contains(missingCutSemantic),
+                    "sheet cut refusal names " + missingCutSemantic);
             string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
             foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
                 "side/direction", "bend radius", "relief", "unfold rule" })
@@ -1438,6 +1982,11 @@ namespace Dutchman.Export.Tests
                 "X01 new-body extrude of two disjoint regions refused by name");
             Check(ModelBuilder.CheckedExtrudeOperation("join", new[] {a,b}) == "join", "disjoint join regions stay in one extrude");
             Check(ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}) == "cut", "disjoint cut regions retained");
+            Check(ModelBuilder.CheckedExtrudeOperation("intersect", new[] {a,b}) == "intersect", "disjoint intersect regions retained");
+            string multiCut = W(ModelBuilder.Extrude("mc", "Selected regions", false, "s", new[] {a,b},
+                ModelBuilder.CheckedExtrudeOperation("cut", new[] {a,b}), ModelBuilder.DistanceExtent(1, "positive"), 0));
+            Check(multiCut.Contains("a0") && multiCut.Contains("b0") && multiCut.Contains("cut"),
+                "multi-region cut retains both selections and operation");
             string multi = W(ModelBuilder.Extrude("e", "Multi", false, "s", new[] {a,b}, "new", ModelBuilder.DistanceExtent(1, "positive"), 0));
             Check(multi.Contains("a0") && multi.Contains("b0"), "both disconnected loop selections serialized");
             Check(W(ModelBuilder.ToFaceExtent(new[] {1.0,2.0,3.0}, true, "negative")).Contains("\"extend_to_face\":true"), "To face extension retained");
@@ -1536,6 +2085,165 @@ namespace Dutchman.Export.Tests
             Near(Geo.CcwSweepRad(0, 0, 0, 1, 1, 0), 3 * Math.PI / 2, "three quarters");
             Check(!Geo.ArcEndsSwapped(0, 0, 1, 0, 0, 1, Math.PI / 2), "ccw arc keeps its ends");
             Check(Geo.ArcEndsSwapped(0, 0, 0, 1, 1, 0, Math.PI / 2), "cw arc swaps its ends");
+        }
+
+        public sealed class CurvePoint { public double X { get; set; } public double Y { get; set; } }
+        public sealed class EllipseGeometry
+        {
+            public CurvePoint Center { get { return new CurvePoint(); } }
+            public CurvePoint MajorAxis { get { return new CurvePoint { X = 1 }; } }
+            public double MajorRadius { get { return 2; } }
+            public double MinorRadius { get { return 1; } }
+            public double StartAngle { get { return 0.3; } }
+            public double SweepAngle { get { return -1.2; } }
+        }
+        public sealed class FullEllipseGeometry
+        {
+            public CurvePoint Center { get { return new CurvePoint(); } }
+            public CurvePoint MajorAxisVector { get { return new CurvePoint { X = 2 }; } }
+            public double MinorMajorRatio { get { return 0.5; } }
+        }
+        public sealed class SplineGeometry
+        {
+            public bool Periodic;
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = 3; poles = 3; knots = 6; rational = false; periodic = Periodic; closed = false; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            { poles = new[] { 0.0, 0.0, 1.0, 2.0, 3.0, 0.0 }; knots = new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }; weights = new double[0]; }
+        }
+        public sealed class RationalSplineGeometry
+        {
+            public int Degree = 3;
+            public bool Periodic, Unclamped, MissingWeights, Nonpositive;
+            public bool Rational = true;
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = Degree+1; poles = Degree == 2 ? 9 : Degree+1;
+              knots = poles+order; rational = Rational; periodic = Periodic; closed = Degree == 2; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            {
+                // Four exact quadratic quarter circles, including the repeated closing pole.
+                poles = Degree == 2 ? new double[] { 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1, 0,-1, 1,-1, 1,0 }
+                    : new double[2*(Degree+1)];
+                knots = Degree == 2 ? new double[] { 0,0,0, 0.25,0.25, 0.5,0.5, 0.75,0.75, 1,1,1 }
+                    : new double[2*(Degree+1)];
+                if (Degree != 2)
+                    for (int i = 0; i <= Degree; i++)
+                    { poles[2*i] = i; poles[2*i+1] = i%2; knots[Degree+1+i] = 1; }
+                weights = new double[poles.Length/2];
+                for (int i = 0; i < weights.Length; i++)
+                    weights[i] = i%2 == 0 ? 1 : Degree == 2 ? Math.Sqrt(0.5) : 0.75;
+                if (Unclamped) knots[0] = -1;
+                if (Nonpositive) weights[1] = 0;
+                if (MissingWeights) weights = new double[0];
+            }
+        }
+        public sealed class ClosedSplineGeometry
+        {
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = 5; poles = 20; knots = 25; rational = false; periodic = false; closed = true; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            {
+                poles = new double[40];
+                // Synthetic clamped closed curve with the observed array structure.
+                for (int i = 0; i < 19; i++)
+                { poles[2*i] = i < 10 ? -2 : 2; poles[2*i+1] = i < 10 ? 0 : 1; }
+                poles[38] = -2;
+                knots = new double[25];
+                for (int i = 5; i < 20; i++) knots[i] = (i-4)/16.0;
+                for (int i = 20; i < 25; i++) knots[i] = 1;
+                weights = new double[0];
+            }
+        }
+        public sealed class CurveEntity
+        {
+            public bool Construction { get; set; }
+            public object Geometry { get; set; }
+        }
+        private static void ExactSketchCurveTests()
+        {
+            foreach (string kind in new[] { "SketchEllipse", "SketchEllipticalArc", "SketchSpline",
+                "SketchControlPointSpline", "SketchEquationCurve" })
+            {
+                var entity = new CurveEntity { Geometry = kind.Contains("Ellipse") || kind.Contains("Elliptical")
+                    ? (kind == "SketchEllipse" ? (object)new FullEllipseGeometry() : new EllipseGeometry()) : new SplineGeometry() };
+                JObj curve = SketchCurveCompatibility.Read(entity, kind);
+                Check((int)curve.Get("degree") == 2, kind + " exact quadratic");
+                var builder = new SketchBuilder("curve", kind, false);
+                builder.AddSpline(curve);
+                Check(builder.EntityCount == 1 && builder.Build().Has("splines"), kind + " retained");
+                entity.Geometry = new SplineGeometry { Periodic = true };
+                Check(Refusal(delegate { SketchCurveCompatibility.Read(entity, "SketchSpline"); }).Contains("periodic"),
+                    kind + " periodic refusal");
+            }
+            // Synthetic profiles use the documented flat x,y layout, never part names.
+            foreach (int code in new[] { 5254, 5255, 5256 })
+            {
+                object geometry = code == 5254 ? (object)new FullEllipseGeometry() :
+                    code == 5255 ? (object)new EllipseGeometry() : new SplineGeometry();
+                JObj forward = SketchCurveCompatibility.ReadProfile(geometry, code, false);
+                JObj reverse = SketchCurveCompatibility.ReadProfile(geometry, code, true);
+                JArr points = (JArr)forward.Get("points"), reversed = (JArr)reverse.Get("points");
+                Check(W(points[0]) == W(reversed[reversed.Count-1]), "profile opposition " + code);
+                var builder = new SketchBuilder("profile", "synthetic", false);
+                Loop loop = new Loop(true);
+                loop.Curves.Add(builder.AddSpline(reverse));
+                if (code != 5254)
+                {
+                    JArr a = (JArr)reversed[0], b = (JArr)reversed[reversed.Count-1];
+                    loop.Curves.Add(builder.AddLine((double)b[0]/10, (double)b[1]/10,
+                        (double)a[0]/10, (double)a[1]/10, false));
+                }
+                Check(loop.Curves.Count == (code == 5254 ? 1 : 2), "closed exact profile " + code);
+                Check(builder.Build().Has("splines"), "profile spline emitted " + code);
+            }
+            JObj closed = SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, true);
+            Check((int)closed.Get("degree") == 4 && ((JArr)closed.Get("points")).Count == 20 &&
+                ((JArr)closed.Get("knots")).Count == 25, "closed order-five flat-pole profile");
+            var reuse = new SketchBuilder("reuse", "synthetic", false);
+            JObj natural = SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false);
+            string original = reuse.AddSpline(natural);
+            Check(reuse.AddProfileSpline(SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false),
+                closed) == original && reuse.EntityCount == 1, "profile reuses sketch curve");
+            foreach (int code in new[] { 5249, 5257 })
+                Check(Refusal(delegate { SketchCurveCompatibility.ReadProfile(null, code, false); }).Contains(
+                    code == 5249 ? "kUnknownCurve2d" : "kPolylineCurve2d"), "named profile refusal");
+            foreach (int degree in new[] { 2, 3, 9 })
+            {
+                var geometry = new RationalSplineGeometry { Degree = degree };
+                double[] poles, knots, weights;
+                geometry.GetBSplineData(out poles, out knots, out weights);
+                JObj curve = SketchCurveCompatibility.Read(new CurveEntity { Geometry = geometry }, "SketchSpline");
+                Check((int)curve.Get("degree") == degree, "rational degree preserved");
+                JArr ks = (JArr)curve.Get("knots");
+                Check(ks.Count == knots.Length, "rational knot count preserved");
+                for (int i = 0; i < knots.Length; i++) Check((double)ks[i] == knots[i], "rational knot preserved");
+                JArr ps = (JArr)curve.Get("points"), ws = (JArr)curve.Get("weights");
+                Check(ps.Count == weights.Length, "rational pole count preserved");
+                for (int i = 0; i < weights.Length; i++)
+                {
+                    Check((double)ws[i] == weights[i], "rational weight preserved");
+                    Check(W(ps[i]) == W(Units.Point2Mm(poles[2*i], poles[2*i+1])), "rational pole preserved");
+                }
+                JObj reverse = SketchCurveCompatibility.ReadProfile(geometry, 5256, true);
+                Check(W(((JArr)reverse.Get("weights"))[0]) == W(ws[ws.Count-1]), "rational profile weights reversed");
+            }
+            foreach (var geometry in new[] {
+                new RationalSplineGeometry { Degree = 10 },
+                new RationalSplineGeometry { Degree = 0 },
+                new RationalSplineGeometry { Periodic = true },
+                new RationalSplineGeometry { Unclamped = true },
+                new RationalSplineGeometry { Nonpositive = true },
+                new RationalSplineGeometry { MissingWeights = true },
+                new RationalSplineGeometry { Rational = false } })
+            {
+                string refusal = Refusal(delegate {
+                    SketchCurveCompatibility.Read(new CurveEntity { Geometry = geometry }, "SketchSpline"); });
+                Check(refusal.Contains("not supported yet") && refusal.Contains("degree " + geometry.Degree) &&
+                    refusal.Contains("weights"), "rational refusal names degree and weight state");
+            }
         }
 
         private static void SketchTests()

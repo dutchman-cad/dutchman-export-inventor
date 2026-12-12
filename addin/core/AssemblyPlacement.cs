@@ -3,6 +3,41 @@ namespace Dutchman.Export
 {
     public static class AssemblyPlacement
     {
+        public static double[] Identity() { return new double[] { 1,0,0,0, 0,1,0,0, 0,0,1,0 }; }
+
+        public static double[] Compose(double[] parent, double[] child)
+        {
+            var result = new double[12];
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 4; c++)
+                {
+                    for (int k = 0; k < 3; k++) result[r*4+c] += parent[r*4+k] * child[k*4+c];
+                    if (c == 3) result[r*4+c] += parent[r*4+3];
+                }
+            return result;
+        }
+
+        // Proxy geometry is in the owning definition's space. Only points translate.
+        public static void ConstraintWorld(ConstraintEntity entity, double[] world, string path)
+        {
+            if (entity == null) return;
+            entity.Point = Transform(world, entity.Point, true);
+            entity.Dir = Transform(world, entity.Dir, false);
+            if (entity.Occurrence != null) entity.Occurrence = path + "/" + entity.Occurrence;
+        }
+
+        private static double[] Transform(double[] matrix, double[] value, bool point)
+        {
+            if (value == null) return null;
+            var result = new double[3];
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++) result[r] += matrix[r*4+c] * value[c];
+                if (point) result[r] += matrix[r*4+3];
+            }
+            return result;
+        }
+
         // Inventor Matrix.Cell is one-based row,column. Only translation is in cm.
         public static double[] Rows(Func<int, int, double> cell)
         {

@@ -12,6 +12,7 @@ namespace Dutchman.Export
         public readonly bool Suppressed;
         public JObj Plane;
 
+        private readonly JArr _splines = new JArr();
         private readonly JArr _lines = new JArr();
         private readonly JArr _arcs = new JArr();
         private readonly JArr _circles = new JArr();
@@ -55,6 +56,28 @@ namespace Dutchman.Export
             string a = PointKey(x1, y1), b = PointKey(x2, y2);
             string ends = string.CompareOrdinal(a, b) <= 0 ? a + ":" + b : b + ":" + a;
             return "A:" + PointKey(cx, cy) + ":" + R(r) + ":" + ends;
+        }
+
+        public string AddProfileSpline(JObj natural, JObj directed)
+        {
+            foreach (JObj existing in _splines)
+            {
+                bool same = true;
+                foreach (string field in new[] { "degree", "points", "knots", "weights" })
+                    if (Json.Write(existing.Get(field), false) != Json.Write(natural.Get(field), false)) same = false;
+                if (!same) continue;
+                foreach (var field in directed.Items) existing.Add(field.Key, field.Value);
+                return (string)existing.Get("id");
+            }
+            return AddSpline(directed);
+        }
+
+        public string AddSpline(JObj curve)
+        {
+            string id = "s" + (_splines.Count + 1);
+            curve.Add("id", id);
+            _splines.Add(curve);
+            return id;
         }
 
         public string AddLine(double x1, double y1, double x2, double y2, bool construction)
@@ -136,7 +159,7 @@ namespace Dutchman.Export
             _dimensions.Add(new JObj().Add("type", type).Add("entities", ids).Add("value", Units.Clean(valueMmOrDeg)).Add("expression", expression ?? ""));
         }
 
-        public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count; } }
+        public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
 
         public JObj Build()
         {
@@ -152,7 +175,7 @@ namespace Dutchman.Export
             }
             return new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
                 .Add("plane", Plane)
-                .Add("lines", _lines).Add("arcs", _arcs).Add("circles", _circles).Add("points", points)
+                .Add("splines", _splines).Add("lines", _lines).Add("arcs", _arcs).Add("circles", _circles).Add("points", points)
                 .Add("constraints", _constraints).Add("dimensions", _dimensions);
         }
     }
