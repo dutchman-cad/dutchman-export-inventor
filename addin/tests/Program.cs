@@ -2058,6 +2058,33 @@ namespace Dutchman.Export.Tests
             public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
             { poles = new[] { 0.0, 0.0, 1.0, 2.0, 3.0, 0.0 }; knots = new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }; weights = new double[0]; }
         }
+        public sealed class RationalSplineGeometry
+        {
+            public int Degree = 3;
+            public bool Periodic, Unclamped, MissingWeights, Nonpositive;
+            public bool Rational = true;
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = Degree+1; poles = Degree == 2 ? 9 : Degree+1;
+              knots = poles+order; rational = Rational; periodic = Periodic; closed = Degree == 2; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            {
+                // Four exact quadratic quarter circles, including the repeated closing pole.
+                poles = Degree == 2 ? new double[] { 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1, 0,-1, 1,-1, 1,0 }
+                    : new double[2*(Degree+1)];
+                knots = Degree == 2 ? new double[] { 0,0,0, 0.25,0.25, 0.5,0.5, 0.75,0.75, 1,1,1 }
+                    : new double[2*(Degree+1)];
+                if (Degree != 2)
+                    for (int i = 0; i <= Degree; i++)
+                    { poles[2*i] = i; poles[2*i+1] = i%2; knots[Degree+1+i] = 1; }
+                weights = new double[poles.Length/2];
+                for (int i = 0; i < weights.Length; i++)
+                    weights[i] = i%2 == 0 ? 1 : Degree == 2 ? Math.Sqrt(0.5) : 0.75;
+                if (Unclamped) knots[0] = -1;
+                if (Nonpositive) weights[1] = 0;
+                if (MissingWeights) weights = new double[0];
+            }
+        }
         public sealed class ClosedSplineGeometry
         {
             public void GetBSplineInfo(out int order, out int poles, out int knots,
@@ -2129,9 +2156,40 @@ namespace Dutchman.Export.Tests
             foreach (int code in new[] { 5249, 5257 })
                 Check(Refusal(delegate { SketchCurveCompatibility.ReadProfile(null, code, false); }).Contains(
                     code == 5249 ? "kUnknownCurve2d" : "kPolylineCurve2d"), "named profile refusal");
-            Check(Refusal(delegate { SketchCurveCompatibility.Nurbs(3,
-                new double[8], new double[8], new[] { 1.0, 1.0, 1.0, 1.0 }, false); }).Contains("rational-degree"),
-                "unsupported rational degree named");
+            foreach (int degree in new[] { 2, 3, 9 })
+            {
+                var geometry = new RationalSplineGeometry { Degree = degree };
+                double[] poles, knots, weights;
+                geometry.GetBSplineData(out poles, out knots, out weights);
+                JObj curve = SketchCurveCompatibility.Read(new CurveEntity { Geometry = geometry }, "SketchSpline");
+                Check((int)curve.Get("degree") == degree, "rational degree preserved");
+                JArr ks = (JArr)curve.Get("knots");
+                Check(ks.Count == knots.Length, "rational knot count preserved");
+                for (int i = 0; i < knots.Length; i++) Check((double)ks[i] == knots[i], "rational knot preserved");
+                JArr ps = (JArr)curve.Get("points"), ws = (JArr)curve.Get("weights");
+                Check(ps.Count == weights.Length, "rational pole count preserved");
+                for (int i = 0; i < weights.Length; i++)
+                {
+                    Check((double)ws[i] == weights[i], "rational weight preserved");
+                    Check(W(ps[i]) == W(Units.Point2Mm(poles[2*i], poles[2*i+1])), "rational pole preserved");
+                }
+                JObj reverse = SketchCurveCompatibility.ReadProfile(geometry, 5256, true);
+                Check(W(((JArr)reverse.Get("weights"))[0]) == W(ws[ws.Count-1]), "rational profile weights reversed");
+            }
+            foreach (var geometry in new[] {
+                new RationalSplineGeometry { Degree = 10 },
+                new RationalSplineGeometry { Degree = 0 },
+                new RationalSplineGeometry { Periodic = true },
+                new RationalSplineGeometry { Unclamped = true },
+                new RationalSplineGeometry { Nonpositive = true },
+                new RationalSplineGeometry { MissingWeights = true },
+                new RationalSplineGeometry { Rational = false } })
+            {
+                string refusal = Refusal(delegate {
+                    SketchCurveCompatibility.Read(new CurveEntity { Geometry = geometry }, "SketchSpline"); });
+                Check(refusal.Contains("not supported yet") && refusal.Contains("degree " + geometry.Degree) &&
+                    refusal.Contains("weights"), "rational refusal names degree and weight state");
+            }
         }
 
         private static void SketchTests()

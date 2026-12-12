@@ -8,8 +8,21 @@ rational quadratic clamped NURBS.
 BSplineCurve2d.GetBSplineInfo returns order, pole count, knot count, rational,
 periodic, and closed flags. GetBSplineData returns three out arrays: flat x,y
 pole pairs, knots, and weights. Export preserves these without fitting.
-Periodic curves, unclamped curves, and rational degrees other than two receive
-named refusals. Construction NURBS remain unsupported.
+Clamped rational and non-rational curves of degrees 1 through 9 retain the
+API's poles, degree (order minus one), knots, and positive weights exactly.
+The shared schema permits weights for every supported degree; the emitter
+copies these fields to `sketch.spline.control_knots` without conversion.
+The former degree-two-only rational guard incorrectly refused rational cubics.
+No weights are dropped and no curve is fitted.
+
+Periodic curves, unclamped curves, degrees outside 1 through 9, invalid arrays,
+and nonpositive weights receive named “not supported yet” refusals including
+the degree and whether weights are present. A rational flag inconsistent with
+the weight array also refuses. Construction NURBS remain unsupported.
+Fake-object tests cover rational degrees 2, 3, and 9, including a full circle
+as four rational quadratic spans with alternating unit and sqrt(1/2) weights.
+Inventor 2016 X09a export and downstream geometry replay still need runtime
+verification.
 
 Profile curve types 5254 through 5256 retain exact NURBS with direction from
 OpposedToSketchEntity. Reversal reflects knots and reverses poles and weights.
