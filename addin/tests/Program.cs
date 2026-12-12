@@ -1475,32 +1475,35 @@ namespace Dutchman.Export.Tests
             independent[2] = new double[] { 10, 0, 0 };
             Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2); }) != null, "adjacent multi-edge corners refused");
             FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2, true);
-            Func<string, object> cornerRead = delegate(string field) {
-                if (field == "ApplyAutoMitering") return true;
-                if (field == "CornerOptions.CornerReliefShape") return 28417;
-                if (field == "MiterGap") return 0.06;
-                if (field == "CornerOptions.CornerReliefSize") return 0.3;
-                throw new InvalidOperationException(field);
-            };
             Func<object, double> cornerCm = delegate(object value) { return Convert.ToDouble(value); };
-            JObj mappedCorner = FlangeCompatibility.ResolveCorner(cornerRead, cornerCm);
-            Check((string)mappedCorner.Get("corner_relief_shape") == "round", "round corner mapped");
-            Near((double)mappedCorner.Get("gap"), 0.6, "miter gap mm");
-            Near((double)mappedCorner.Get("corner_relief"), 3, "corner relief mm");
-            foreach (object choice in new object[] { 28418, 28420, "unknown" })
+            foreach (object choice in new object[] { 28417, 28418, 28419, 28420,
+                "kRoundCornerReliefShape", "kSquareCornerReliefShape", "kTearCornerReliefShape",
+                "kDefaultCornerReliefShape", "unknown" })
             {
                 object cornerChoice = choice;
-                Check(Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
-                    return field == "CornerOptions.CornerReliefShape" ? cornerChoice : cornerRead(field);
-                }, cornerCm); }).Contains(Convert.ToString(choice)), "unsupported corner refused by name");
+                foreach (bool autoMiter in new[] { true, false })
+                {
+                    bool miter = autoMiter;
+                    string reason = Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
+                        if (field == "CornerOptions.CornerReliefShape") return cornerChoice;
+                        if (field == "ApplyAutoMitering") return miter;
+                        throw new Exception("unverified geometry must not read dimensions");
+                    }, cornerCm); });
+                    Check(reason.Contains(Convert.ToString(choice)) && reason.Contains("not verified yet")
+                        && reason.Contains("ApplyAutoMitering=" + miter), "corner refused with source shape and miter mode");
+                }
             }
             Check(Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
-                return field == "ApplyAutoMitering" ? (object)false : cornerRead(field);
-            }, cornerCm); }).Contains("ApplyAutoMitering"), "disabled auto miter refused");
-            JObj tearCorner = FlangeCompatibility.ResolveCorner(delegate(string field) {
-                return field == "CornerOptions.CornerReliefShape" ? (object)28419 : cornerRead(field);
-            }, cornerCm);
-            Check((string)tearCorner.Get("corner_relief_shape") == "tear", "tear corner mapped");
+                throw new InvalidOperationException();
+            }, cornerCm); }).Contains("unreadable CornerReliefShape"), "missing corner options refused");
+            foreach (string kind in new[] { "kButtSeam", "kOverlapSeam", "kReverseOverlapSeam", "unknown" })
+            {
+                string reason = FlangeCompatibility.CornerSeamRefusal(delegate(string field) { return kind; });
+                Check(reason.Contains(kind) && reason.Contains("not verified yet"), "seam refused by source kind");
+            }
+            Check(FlangeCompatibility.CornerSeamRefusal(delegate(string field) {
+                throw new InvalidOperationException();
+            }).Contains("unreadable SeamType: not verified yet"), "unreadable seam refused");
             Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
             Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
             Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");

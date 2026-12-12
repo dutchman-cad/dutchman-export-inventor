@@ -144,6 +144,9 @@ namespace Dutchman.Export.Inv
         {
             if (typeName == "UnfoldFeature" || typeName == "RefoldFeature")
                 return ReadSheetFold(f, name, suppressed, typeName == "RefoldFeature");
+            if (typeName == "CornerSeamFeature")
+                throw new UnsupportedException(FlangeCompatibility.CornerSeamRefusal(
+                    delegate(string path) { return FeatureProperty(f, path); }));
             if (typeName == "HemFeature")
                 return ReadHem((HemFeature)f, name, suppressed);
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")

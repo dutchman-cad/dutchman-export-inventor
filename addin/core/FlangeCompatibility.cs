@@ -57,21 +57,35 @@ namespace Dutchman.Export
 
         public static JObj ResolveCorner(Func<string, object> read, Func<object, double> centimeters)
         {
-            if (!Object.Equals(read("ApplyAutoMitering"), true))
-                throw new InvalidOperationException("flange ApplyAutoMitering off has no exact mapping");
-            string source = Convert.ToString(read("CornerOptions.CornerReliefShape"),
-                System.Globalization.CultureInfo.InvariantCulture);
-            string shape;
-            if (source == "28417" || source == "kRoundCornerReliefShape") shape = "round";
-            else if (source == "28419" || source == "kTearCornerReliefShape") shape = "tear";
-            else throw new InvalidOperationException("flange CornerReliefShape " + source +
-                (source == "28418" ? " (kSquareCornerReliefShape)" : "") + " has no exact mapping");
-            double gap = centimeters(read("MiterGap")) * 10;
-            double size = centimeters(read("CornerOptions.CornerReliefSize")) * 10;
-            if (Double.IsNaN(gap) || Double.IsInfinity(gap) || gap < 0 ||
-                Double.IsNaN(size) || Double.IsInfinity(size) || size <= 0)
-                throw new InvalidOperationException("flange MiterGap or CornerReliefSize is invalid");
-            return new JObj().Add("gap", gap).Add("corner_relief_shape", shape).Add("corner_relief", size);
+            string source;
+            try { source = Convert.ToString(read("CornerOptions.CornerReliefShape"),
+                System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { source = "unreadable CornerReliefShape"; }
+            if (String.IsNullOrEmpty(source)) source = "unreadable CornerReliefShape";
+            string shape = source == "28417" ? "kRoundCornerReliefShape"
+                : source == "28418" ? "kSquareCornerReliefShape"
+                : source == "28419" ? "kTearCornerReliefShape" : source;
+            string miter;
+            try { miter = Convert.ToString(read("ApplyAutoMitering"),
+                System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { miter = "unreadable"; }
+            // Synthetic replay proves syntax only. No Inventor volume variant table
+            // currently verifies any meeting-edge corner geometry.
+            throw new InvalidOperationException("flange CornerReliefShape " + shape +
+                " (" + source + "), ApplyAutoMitering=" + miter + ": not verified yet");
+        }
+
+        public static string CornerSeamRefusal(Func<string, object> read)
+        {
+            string kind;
+            try
+            {
+                kind = Convert.ToString(read("Definition.SeamType"),
+                    System.Globalization.CultureInfo.InvariantCulture);
+                if (String.IsNullOrEmpty(kind)) kind = "unreadable SeamType";
+            }
+            catch (Exception) { kind = "unreadable SeamType"; }
+            return "CornerSeamFeature " + kind + ": not verified yet";
         }
 
         public static bool UsesStyle(object value)
@@ -103,7 +117,7 @@ namespace Dutchman.Export
         public static void RequireDefaultCorner(string shape)
         {
             if (shape != "kDefaultCornerReliefShape")
-                throw new InvalidOperationException("flange corner relief " + shape + " has no exact mapping");
+                throw new InvalidOperationException("flange corner relief " + shape + ": not verified yet");
         }
 
         // DistanceHeightExtent.FlangeDirection is a PartFeatureExtentDirectionEnum.

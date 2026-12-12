@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Refuse unverified Inventor meeting-flange corner reliefs and name standalone corner seam kinds. See docs/inventor-corner-reliefs.md.
 - Export Inventor sketch ellipses, elliptical arcs, and splines as exact curves, including profiles they bound; unsupported forms get a named refusal. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
@@ -27,7 +28,7 @@ All notable changes to this project are listed here.
 ### Docs
 
 - Record synthetic hole, fillet, and edge flange mirror command fixtures and the downstream replay prerequisite. See docs/inventor-mirrors.md.
-- Describe supported flange miters and relief refusals in docs/inventor-flange-corners.md.
+- Document Inventor corner refusals and the required volume variant measurements in docs/inventor-corner-reliefs.md.
 - Record the source-data requirements for exact flange corner mapping in docs/inventor-flange-corners.md.
 
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
@@ -46,7 +47,7 @@ All notable changes to this project are listed here.
 - Capture stored iPart member solids using the Inventor body collection API. See docs/inventor-stored-shape.md.
 - Refuse Inventor lofts with differing section edge counts rather than assume equivalent automatic mapping. Preserve extractor warnings in emitted reports and flag legacy Inventor loft mass uncertainty. See docs/inventor-loft-mapping.md.
 - Export planar-face mirror planes and preserve body mirror join/new-body options; refuse source removal explicitly. See docs/inventor-mirrors.md.
-- Export meeting full-width flange edges with automatic miter gaps and round or tear corner relief.
+- Disable the former meeting-flange round and tear mappings pending Inventor volume verification.
 - Preserve available Inventor corner option values and parameter values in flange refusal diagnostics. See docs/inventor-flange-corners.md.
 
 - Require an established body name for sheet unfold and refold and preserve that name in base sheet commands. See docs/sheet-unfold.md.
