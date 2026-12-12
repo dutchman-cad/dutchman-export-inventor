@@ -32,6 +32,7 @@ All notable changes to this project are listed here.
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
 
 ### Assemblies
+- Export Inventor flexible instances with resolved child placements and named losses for omitted internal relations. See docs/inventor-flexible-subassemblies.md.
 - Refuse conflicting Inventor slider and cylindrical origin axes before as-built emission; preserve coaxial axes and limit channels. See docs/inventor-slider-cylindrical.md.
 
 - Include the Inventor angle solution type in named refusals when no exact angle mate mapping exists. See docs/assembly-angle-constraints.md.

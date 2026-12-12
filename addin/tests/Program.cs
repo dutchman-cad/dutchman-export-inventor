@@ -293,6 +293,33 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("mirrored"), "reflection refusal explains body mapping"); }
         }
 
+        public sealed class FlexibleMatrix
+        {
+            public double[,] Cell { get; set; }
+        }
+        public sealed class FlexibleProxy
+        {
+            public FlexibleMatrix Transformation { get; set; }
+        }
+        private static void FlexiblePlacementTests()
+        {
+            // Two proxies of the same native child, resolved differently by Inventor.
+            var first = new FlexibleProxy { Transformation = new FlexibleMatrix {
+                Cell = new double[,] { {0,0,0,0,0}, {0,0,-1,0,12}, {0,1,0,0,4}, {0,0,0,1,0} } } };
+            var second = new FlexibleProxy { Transformation = new FlexibleMatrix {
+                Cell = new double[,] { {0,0,0,0,0}, {0,0,-1,0,20}, {0,1,0,0,9}, {0,0,0,1,0} } } };
+            double[] parent = new double[] {0,-1,0,100, 1,0,0,20, 0,0,1,0};
+            double[] firstLocal = Dutchman.Export.Inv.FlexiblePlacement.Local(first, parent);
+            double[] secondLocal = Dutchman.Export.Inv.FlexiblePlacement.Local(second, parent);
+            Check(Math.Abs(firstLocal[3] - 20) < 1e-8 && Math.Abs(firstLocal[7] + 20) < 1e-8,
+                "flexible child converted from root to rotated parent space");
+            Check(Math.Abs(secondLocal[3] - 70) < 1e-8 && Math.Abs(secondLocal[7] + 100) < 1e-8,
+                "second flexible instance retains its distinct resolved position");
+            double[] recomposed = AssemblyPlacement.Compose(parent, secondLocal);
+            Check(Math.Abs(recomposed[3] - 200) < 1e-8 && Math.Abs(recomposed[7] - 90) < 1e-8,
+                "flexible placement composes back to root context without double translation");
+        }
+
         private static void AssemblyPlacementTests()
         {
             double[,] m = { {0,-1,0,4}, {1,0,0,2}, {0,0,1,3}, {0,0,0,1} };
@@ -1156,6 +1183,7 @@ namespace Dutchman.Export.Tests
             SharedKindTests();
             OccurrencePatternTests();
             AssemblyPlacementTests();
+            FlexiblePlacementTests();
             ConstraintMapperTests();
             AssemblyJointTests();
             StoredBodyTransferTests();

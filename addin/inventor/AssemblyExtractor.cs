@@ -172,7 +172,7 @@ namespace Dutchman.Export.Inv
             return OccurrencePatternCompatibility.Unique(all, occ => occ.Name);
         }
 
-        private JArr Walk(AssemblyComponentDefinition def, int depth, double[] world, string path, bool flexible)
+        private JArr Walk(AssemblyComponentDefinition def, int depth, double[] world, string path, bool flexible, System.Collections.IEnumerable resolved = null)
         {
             dynamic memberDefinition = def;
             bool isMember;
@@ -194,7 +194,7 @@ namespace Dutchman.Export.Inv
             {
                 operation = "AssemblyConstraint.Suppressed/ReadConstraint"; Progress.Report(operation);
                 if (constraint.Suppressed) continue;
-                if (flexible) { refusals.Add(path + "/" + constraint.Name + ": constraint inside a flexible subassembly cannot preserve definition-level placements"); continue; }
+                if (flexible) { refusals.Add(path + "/" + constraint.Name + ": constraint inside a flexible subassembly was omitted; children grounded at resolved flexible positions"); continue; }
                 var record = ReadConstraint(constraint);
                 if (depth > 0)
                 {
@@ -218,6 +218,7 @@ namespace Dutchman.Export.Inv
                     string name = (string)joint.Name;
                     try
                     {
+                        if (flexible) throw new InvalidOperationException(path + "/" + name + ": joint omitted; children grounded at resolved flexible positions");
                         if (depth != 0) throw new InvalidOperationException("nested joint has no world placement context");
                         joints.Add(ReadJoint(joint));
                     }
@@ -226,7 +227,7 @@ namespace Dutchman.Export.Inv
             }
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
             var result = new JArr();
-            foreach (ComponentOccurrence occ in ExpandedOccurrences(def))
+            foreach (dynamic occ in resolved ?? (System.Collections.IEnumerable)ExpandedOccurrences(def))
             {
                 operation = "ComponentOccurrence.Name/Suppressed"; Progress.Report(operation);
                 var item = new JObj().Add("name", occ.Name).Add("suppressed", occ.Suppressed);
@@ -236,11 +237,13 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     operation = "ComponentOccurrence " + occ.Name + ": Visible/Grounded/Transformation.Cell(row=1..3,column=1..4)"; Progress.Report(operation);
-                    local = AssemblyPlacement.Rows((r,c) => occ.Transformation.Cell[r,c]);
-                    item.Add("visible", occ.Visible).Add("grounded", occ.Grounded)
+                    local = resolved == null
+                        ? AssemblyPlacement.Rows((r,c) => (double)occ.Transformation.Cell[r,c])
+                        : FlexiblePlacement.Local((object)occ, world);
+                    item.Add("visible", occ.Visible).Add("grounded", flexible || (bool)occ.Grounded)
                         .Add("matrix_mm", local);
                 }
-                catch (InvalidOperationException ex) { refusals.Add(occ.Name + ": " + ex.Message); volumeUnverifiable = true; continue; }
+                catch (Exception ex) { refusals.Add((string)occ.Name + ": resolved placement unavailable: " + ex.Message); volumeUnverifiable = true; continue; }
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
                 if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
@@ -259,7 +262,7 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     childFlexible = flexible || occ.Flexible;
-                    if (occ.Flexible) refusals.Add(occ.Name + ": flexible subassembly cannot preserve definition-level placements");
+
                 }
                 catch (System.Runtime.InteropServices.COMException) { }
                 operation = "ComponentOccurrence " + occ.Name + ": DefinitionDocumentType"; Progress.Report(operation);
@@ -267,10 +270,21 @@ namespace Dutchman.Export.Inv
                 operation = "ComponentOccurrence " + occ.Name + ": Definition"; Progress.Report(operation);
                 if (type == DocumentTypeEnum.kAssemblyDocumentObject)
                 {
-                    // Native definition occurrences are parent-relative (not top-level proxies).
-                    // The shared emitter composes these matrices and emits leaves in assembly space.
-                    item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1,
-                        AssemblyPlacement.Compose(world, local), path.Length == 0 ? occ.Name : path + "/" + occ.Name, childFlexible));
+                    // Keep a distinct child tree per occurrence. Proxy transforms are in
+                    // the root assembly context; the model requires parent-relative rows.
+                    try
+                    {
+                        System.Collections.IEnumerable children = null;
+                        children = (System.Collections.IEnumerable)occ.SubOccurrences;
+                        if (children == null) throw new InvalidOperationException("SubOccurrences returned null");
+                        item.Add("children", Walk((AssemblyComponentDefinition)occ.Definition, depth+1,
+                            AssemblyPlacement.Compose(world, local), path.Length == 0 ? (string)occ.Name : path + "/" + (string)occ.Name, childFlexible, children));
+                    }
+                    catch (Exception ex)
+                    {
+                        refusals.Add((string)occ.Name + ": resolved flexible SubOccurrences unavailable: " + ex.Message);
+                        volumeUnverifiable = true;
+                    }
                     continue;
                 }
                 if (type != DocumentTypeEnum.kPartDocumentObject)
@@ -304,7 +318,7 @@ namespace Dutchman.Export.Inv
             return result;
         }
 
-        private static PartDocument ReadPartDocument(ComponentOccurrence occ)
+        private static PartDocument ReadPartDocument(dynamic occ)
         {
             Exception descriptorError;
             try
