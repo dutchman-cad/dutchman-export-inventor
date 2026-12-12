@@ -39,8 +39,8 @@ namespace Dutchman.Export.Tests
                 HasLinearPositionStartLimit = true, HasLinearPositionEndLimit = true,
                 LinearPositionStartLimit = new LimitParameter { Value = 0 },
                 LinearPositionEndLimit = new LimitParameter { Value = 5 } };
-            JArr angle = JointCompatibility.ReadLimits(limited, true);
-            Check(Math.Abs((double)angle[0] + 90) < 1e-9 && Math.Abs((double)angle[1] - 45) < 1e-9, "2016 single angle-limit switch reads both ends");
+            JArr angle2016 = JointCompatibility.ReadLimits(limited, true);
+            Check(Math.Abs((double)angle2016[0] + 90) < 1e-9 && Math.Abs((double)angle2016[1] - 45) < 1e-9, "2016 single angle-limit switch reads both ends");
             JArr slide = JointCompatibility.ReadLimits(limited, false);
             Check((double)slide[0] == 0 && (double)slide[1] == 50, "2016 separate linear limit switches");
             limited.HasLinearPositionEndLimit = false;
