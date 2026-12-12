@@ -88,8 +88,10 @@ namespace Dutchman.Export
             var paths = new List<string> {
                 "BendRadius", "BendOptions.ReliefShape", "BendOptions.ReliefWidth",
                 "BendOptions.ReliefDepth", "EdgeSet.ExtentType", "EdgeSet.WidthExtent",
-                "EdgeSet.Offset", "CornerOptions.MiterType", "CornerOptions.GapSize",
-                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize"
+                "EdgeSet.Offset", "ApplyAutoMitering", "MiterGap",
+                "CornerOptions.CornerReliefShape", "CornerOptions.CornerReliefSize",
+                "MiterGap.Value",
+                "CornerOptions.CornerReliefSize.Value"
             };
             if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
                 "Extent", "Extent.Distance", "Extent.Direction" });
@@ -105,7 +107,14 @@ namespace Dutchman.Export
                     object value = read(path);
                     // Avoid COM ToString (often only System.__ComObject) and do not
                     // serialize source geometry or unconverted CAD parameters.
-                    results.Add(path + (value == null ? "=null" : "=read"));
+                    bool corner = path.StartsWith("CornerOptions.", StringComparison.Ordinal)
+                        || path.StartsWith("MiterGap", StringComparison.Ordinal) || path == "ApplyAutoMitering";
+                    bool scalar = value is string || value is bool || value is Enum
+                        || value is byte || value is short || value is int || value is long
+                        || value is float || value is double || value is decimal;
+                    results.Add(path + (value == null ? "=null" : corner && scalar
+                        ? "=" + Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
+                        : "=read"));
                 }
                 catch (Exception) { results.Add(path + "=unavailable"); }
             }
@@ -167,18 +176,12 @@ namespace Dutchman.Export
         {
             switch (option + ":" + value)
             {
-                // Inventor BendPositionEnum. Outside of the base face puts the flange's inner
-                // face at the edge (SolidCraft setback R·tan(θ/2): material_outside); inside
-                // puts its outer face there (setback (R+T)·tan(θ/2): inside). Every other
-                // value is refused by its own name.
-                case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
-                case "bend position:kBendPositionInsideBaseFace": return "inside";
+                // Inventor datum names mean what SolidCraft's height_from names mean, so the
+                // height is written unchanged. The tangent datum was never measured.
                 case "height datum:kHeightDatumOuter": return "outer";
                 case "height datum:kHeightDatumInner": return "inner";
-                case "height datum:kHeightDatumTangent": return "tangent";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
-                case "height datum:kTangent": return "tangent";
                 case "relief:kRectangularReliefShape": return "rectangular";
                 case "relief:kRoundReliefShape": return "obround";
                 case "relief:kTearReliefShape": return "tear";
@@ -207,10 +210,22 @@ namespace Dutchman.Export
                 + ") has no sheet.flange equivalent; only kFlangeDistanceExtent maps to height + height datum");
         }
 
-        // Inventor 2016 FlangeDefinition exposes no bend-position member (the fixture builder
-        // probes this: HeightDatumType is its only placement option), so the one bend
-        // behaviour Inventor has, starting at the adjacent face, is "outside".
-        public static string FlangeDefaultBendPosition() { return "outside"; }
+        /// <summary>
+        /// SolidCraft position for an Inventor BendPositionEnum name. Only a position confirmed
+        /// against bodies Inventor built is mapped (docs/inventor-bend-positions.md):
+        /// kBendPositionOutsideBaseFace keeps the flange's outer face on the picked edge, which
+        /// is SolidCraft's "inside", at 60 and 90 degrees. No other name or angle is inferred.
+        /// </summary>
+        public static string FlangePosition(string position, double angleRad)
+        {
+            string refusal = "flange bend position " + position;
+            if (position != "kBendPositionOutsideBaseFace")
+                throw new InvalidOperationException(refusal + " is not supported yet: not verified yet");
+            double angle = Units.RadToDeg(angleRad);
+            if (!(angle > 0 && angle <= 90 + 1e-6))
+                throw new InvalidOperationException(refusal + " past 90 degrees is not supported yet: not verified yet");
+            return "inside";
+        }
 
         public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
         {
@@ -253,6 +268,133 @@ namespace Dutchman.Export
                 loop.Boundary.Add(new[] { x+radius*Math.Cos(a), y+radius*Math.Sin(a),
                     x+radius*Math.Cos(b), y+radius*Math.Sin(b) });
             }
+        }
+
+        public const int MaxNurbsBoundarySegments = 20000;
+
+        /// <summary>
+        /// Adds a B-spline (or rational B-spline with positive weights) to a loop boundary as chords.
+        /// The curve is split into Bezier pieces by knot insertion and each piece is halved (de Casteljau)
+        /// until every control point lies within tolerance of the chord. A Bezier piece lies in the convex hull
+        /// of its control points (weights positive), and distance to a segment is convex, so the whole piece
+        /// lies within that distance of its chord: BoundaryError grows by exactly that rigorous bound.
+        /// Tolerance defaults to 1e-6 of the pole extent. Exceeding the segment cap refuses by name.
+        /// </summary>
+        public static void AddNurbsBoundary(Loop loop, NurbsData curve, double tolerance)
+        {
+            int p = curve.Degree, n = curve.Poles.Length/2;
+            bool rational = curve.Weights.Length > 0;
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = -double.MaxValue, maxY = -double.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                minX = Math.Min(minX, curve.Poles[2*i]); maxX = Math.Max(maxX, curve.Poles[2*i]);
+                minY = Math.Min(minY, curve.Poles[2*i+1]); maxY = Math.Max(maxY, curve.Poles[2*i+1]);
+            }
+            double extent = Math.Max(maxX-minX, maxY-minY);
+            if (!(tolerance > 0)) tolerance = extent*1e-6;
+            if (!(tolerance > 0)) throw new InvalidOperationException("nurbs_boundary_degenerate: all poles coincide");
+            // Homogeneous control points (w*x, w*y, w).
+            var pts = new List<double[]>();
+            for (int i = 0; i < n; i++)
+            {
+                double w = rational ? curve.Weights[i] : 1;
+                if (!(w > 0)) throw new InvalidOperationException("nurbs_boundary_weights: nonpositive weight breaks the convex-hull bound");
+                pts.Add(new[] { w*curve.Poles[2*i], w*curve.Poles[2*i+1], w });
+            }
+            var knots = new List<double>(curve.Knots);
+            // Boehm knot insertion until every interior knot has multiplicity p: Bezier pieces then
+            // are the groups pts[s*p .. s*p+p].
+            while (true)
+            {
+                double u = 0; int mult = 0; bool found = false;
+                for (int i = p+1; i < pts.Count && !found; i++)
+                {
+                    if (!(knots[i] > knots[p] && knots[i] < knots[pts.Count])) continue;
+                    int m = 0;
+                    foreach (double k in knots) if (k == knots[i]) m++;
+                    if (m > p) throw new InvalidOperationException("nurbs_boundary_knots: interior knot multiplicity above the degree");
+                    if (m < p) { u = knots[i]; mult = m; found = true; }
+                }
+                if (!found) break;
+                int span = p;
+                while (!(knots[span] <= u && u < knots[span+1])) span++;
+                var q = new List<double[]>();
+                for (int i = 0; i <= pts.Count; i++)
+                {
+                    if (i <= span-p) q.Add(pts[i]);
+                    else if (i > span-mult) q.Add(pts[i-1]);
+                    else
+                    {
+                        double a = (u-knots[i])/(knots[i+p]-knots[i]);
+                        var r = new double[3];
+                        for (int c = 0; c < 3; c++) r[c] = a*pts[i][c]+(1-a)*pts[i-1][c];
+                        q.Add(r);
+                    }
+                }
+                knots.Insert(span+1, u);
+                pts = q;
+            }
+            if ((pts.Count-1) % p != 0) throw new InvalidOperationException("nurbs_boundary_knots: pieces do not split into Bezier segments");
+            int emitted = 0;
+            double worst = 0;
+            for (int s = 0; s < (pts.Count-1)/p; s++)
+            {
+                // Zero-length parameter pieces cannot occur: knots are distinct after insertion.
+                var stack = new Stack<double[][]>();
+                var piece = new double[p+1][];
+                for (int i = 0; i <= p; i++) piece[i] = pts[s*p+i];
+                stack.Push(piece);
+                while (stack.Count > 0)
+                {
+                    double[][] b = stack.Pop();
+                    double dev = BezierChordDeviation(b);
+                    if (dev > tolerance)
+                    {
+                        if (emitted + stack.Count + 2 > MaxNurbsBoundarySegments)
+                            throw new InvalidOperationException("nurbs_boundary_segment_cap: needs more than "
+                                + MaxNurbsBoundarySegments + " chords for tolerance " + tolerance.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                        double[][] left = new double[p+1][], right = new double[p+1][];
+                        var work = new double[p+1][];
+                        for (int i = 0; i <= p; i++) work[i] = b[i];
+                        left[0] = work[0]; right[p] = work[p];
+                        for (int level = 1; level <= p; level++)
+                        {
+                            for (int i = 0; i <= p-level; i++)
+                            {
+                                var m = new double[3];
+                                for (int c = 0; c < 3; c++) m[c] = 0.5*(work[i][c]+work[i+1][c]);
+                                work[i] = m;
+                            }
+                            left[level] = work[0]; right[p-level] = work[p-level];
+                        }
+                        // Push right first so the left half is emitted first (loop order).
+                        stack.Push(right); stack.Push(left);
+                        continue;
+                    }
+                    worst = Math.Max(worst, dev);
+                    double[] a0 = Project(b[0]), a1 = Project(b[p]);
+                    loop.Boundary.Add(new[] { a0[0], a0[1], a1[0], a1[1] });
+                    emitted++;
+                }
+            }
+            loop.BoundaryError = Math.Max(loop.BoundaryError, worst);
+        }
+
+        private static double[] Project(double[] h) { return new[] { h[0]/h[2], h[1]/h[2] }; }
+
+        // Largest distance of a Bezier piece's control points from the segment first-to-last.
+        private static double BezierChordDeviation(double[][] b)
+        {
+            double[] a = Project(b[0]), e = Project(b[b.Length-1]);
+            double vx = e[0]-a[0], vy = e[1]-a[1], d = vx*vx+vy*vy, worst = 0;
+            for (int i = 1; i < b.Length-1; i++)
+            {
+                double[] q = Project(b[i]);
+                double t = d == 0 ? 0 : Math.Max(0, Math.Min(1, ((q[0]-a[0])*vx+(q[1]-a[1])*vy)/d));
+                double ax = q[0]-a[0]-t*vx, ay = q[1]-a[1]-t*vy;
+                worst = Math.Max(worst, Math.Sqrt(ax*ax+ay*ay));
+            }
+            return worst;
         }
 
         public static double[] InteriorPoint(Region region)
@@ -761,16 +903,42 @@ namespace Dutchman.Export
             return o;
         }
 
-        // Feature mirror replays each selected feature across the plane with its own operation, so
-        // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
-        // and optimized compute can re-terminate on faces the replay cannot see.
+        // Selected features retain their own operation when replayed across the plane.
+        public static void MirrorExportedSource(string name, JArr timeline)
+        {
+            int matches = 0;
+            foreach (object entry in timeline)
+            {
+                JObj item = entry as JObj;
+                if (item == null || Convert.ToString(item.Get("name")) != name) continue;
+                if (Convert.ToString(item.Get("kind")) == "unsupported" ||
+                    object.Equals(item.Get("suppressed"), true))
+                    throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source is refused or suppressed");
+                matches++;
+            }
+            if (matches != 1)
+                throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source must be exported once before its mirror");
+        }
+
+        public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
+        {
+            if (removeOriginal)
+                throw new InvalidOperationException("Mirror_remove_original: source removal has no exact mirror command mapping");
+            return !newBody;
+        }
+
+        static readonly string[] MirrorReplayable = {
+            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature" };
+
         public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
         {
             if (compute != "kIdenticalCompute")
                 throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
+            // SolidCraft's solid.mirror replays the named features across the plane; these kinds are
+            // ones the exporter writes as named timeline features of their own.
             foreach (string type in parentTypes)
-                if (type != "ExtrudeFeature" && type != "RevolveFeature")
-                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path (only extrude and revolve)");
+                if (Array.IndexOf(MirrorReplayable, type) < 0)
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " is not supported yet: no exact replay path");
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)
@@ -866,6 +1034,7 @@ namespace Dutchman.Export
         {
             switch (type)
             {
+                case "CutFeature": return "SheetCut_unmapped: CutFeature sheet-metal cut profile, extent, material side, and across-bend behavior have no verified exact replay mapping; an ordinary solid extrusion cut cannot preserve these semantics";
                 case "FaceFeature": return "sheet-metal face thickness, side, bend radius, and unfold rule are not translated";
                 case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction, and relief are not translated exactly";
                 case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief, and unfold rule are not translated exactly";

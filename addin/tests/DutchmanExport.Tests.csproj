@@ -8,6 +8,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\inventor\FlexiblePlacement.cs" Link="FlexiblePlacement.cs" />
+    <Compile Include="..\inventor\StoredBodyTransfer.cs" Link="StoredBodyTransfer.cs" />
+    <Reference Include="Microsoft.CSharp" />
     <ProjectReference Include="..\core\DutchmanExport.Core.csproj" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

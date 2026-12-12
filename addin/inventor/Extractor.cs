@@ -142,6 +142,13 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFeature(PartFeature f, string name, bool suppressed, string typeName)
         {
+            if (typeName == "UnfoldFeature" || typeName == "RefoldFeature")
+                return ReadSheetFold(f, name, suppressed, typeName == "RefoldFeature");
+            if (typeName == "CornerSeamFeature")
+                throw new UnsupportedException(FlangeCompatibility.CornerSeamRefusal(
+                    delegate(string path) { return FeatureProperty(f, path); }));
+            if (typeName == "HemFeature")
+                return ReadHem((HemFeature)f, name, suppressed);
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
@@ -254,8 +261,26 @@ namespace Dutchman.Export.Inv
                 catch (Exception) { bad++; }
             }
             if (bad > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": " + bad + " sketch entities could not be read; partial sketches are refused");
-            int other = sk.SketchEllipses.Count + sk.SketchSplines.Count;
-            if (other > 0 && !_profileOnly) throw new UnsupportedException(sk.Name + ": ellipse or spline curves cannot be translated exactly");
+            int other = 0;
+            foreach (string collection in new[] { "SketchEllipses", "SketchEllipticalArcs", "SketchSplines",
+                "SketchControlPointSplines", "SketchEquationCurves" })
+            {
+                object curves;
+                try { curves = Property(sk, collection); }
+                catch (Exception ex) { throw new UnsupportedException(sk.Name + ": " + collection + ": exact collection unavailable: " + ex.Message); }
+                int count = Convert.ToInt32(Property(curves, "Count"));
+                for (int index = 1; index <= count; index++)
+                {
+                    string kind = collection.Substring(0, collection.Length-1);
+                    try { sb.AddSpline(SketchCurveCompatibility.Read(Indexed(curves, index), kind)); }
+                    catch (Exception ex)
+                    {
+                        if (!_profileOnly) throw new UnsupportedException(sk.Name + ": " + ex.Message);
+                        other++;
+                        _ctx.Warn(sk.Name + ": " + ex.Message);
+                    }
+                }
+            }
             if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
             try { ReadConstraints(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
@@ -397,6 +422,20 @@ namespace Dutchman.Export.Inv
                     object curve = pe.Curve;
                     if (curve == null) throw new UnsupportedException("ProfileEntity.Curve: null at path " + i + ", entity " + j);
                     string curveType = EnumName(pe.CurveType, "Curve2dTypeEnum");
+                    int curveCode = (int)pe.CurveType;
+                    if (curveCode == 5254 || curveCode == 5255 || curveCode == 5256)
+                    {
+                        try
+                        {
+                            loop.Curves.Add(sketch.AddProfileSpline(
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, false),
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity)));
+                            ModelBuilder.AddNurbsBoundary(loop, SketchCurveCompatibility.ReadProfileData(curve, curveCode), 0);
+                            straight = false;
+                        }
+                        catch (Exception ex) { throw new UnsupportedException(planar.Name + ": " + curveType + ": " + ex.Message); }
+                        continue;
+                    }
                     LineSegment2d segment = null;
                     Arc2d arcPiece = null;
                     Circle2d circle = null;
@@ -637,9 +676,65 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
         {
-            // Reading a contour flange's definition (its consumed edges and path) left
-            // Inventor 2016 unresponsive after the export, so the refusal is stated without it.
-            throw new UnsupportedException("contour flange: attachment edges, material side, width extent, and relief are not mapped exactly yet");
+            ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
+            if (d.Edges.Count != 0)
+                throw new UnsupportedException(d.ApplyAutoMitering
+                    ? "ContourFlange_auto_miter_edges: auto-mitering across attachment edges"
+                    : "ContourFlange_attached: edge-attached contour flange");
+            if (_hasBody || (d.Operation != PartFeatureOperationEnum.kNewBodyOperation &&
+                d.Operation != PartFeatureOperationEnum.kJoinOperation))
+                throw new UnsupportedException("ContourFlange_operation: only standalone sheet bodies are supported");
+            if (d.DefaultWidthExtentType != PartFeatureExtentEnum.kDistanceExtent)
+                throw new UnsupportedException("ContourFlange_extent: no exact equivalent for " + d.DefaultWidthExtentType);
+            DistanceExtent extent = (DistanceExtent)d.DefaultWidthExtent;
+            string direction = Direction(d.ExtentDirection);
+            if (extent.Direction != d.ExtentDirection)
+                throw new UnsupportedException("ContourFlange_direction: conflicting width directions");
+            SketchBuilder sb = null;
+            PlanarSketch sk = null;
+            JArr curves = new JArr();
+            for (int i = 1; i <= d.Path.Count; i++)
+            {
+                SketchEntity e = d.Path[i].SketchEntity as SketchEntity;
+                if (!(e is SketchLine) && !(e is SketchArc))
+                    throw new UnsupportedException("ContourFlange_path: only planar sketch lines and arcs");
+                PlanarSketch plane = e.Parent as PlanarSketch;
+                if (plane == null || (sk != null && plane.Name != sk.Name))
+                    throw new UnsupportedException("ContourFlange_path: one planar sketch required");
+                sk = plane;
+                sb = SketchFor(sk);
+                string curve = sb.Find(KeyOf(e));
+                if (curve == null) throw new UnsupportedException("ContourFlange_path: unreadable curve");
+                curves.Add(curve);
+            }
+            if (sb == null) throw new UnsupportedException("ContourFlange_path: empty path");
+            SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
+            object unfold = d.IsUnfoldMethodOverridden ? (object)d.UnfoldMethod : Property(sheet, "UnfoldMethod");
+            if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
+            object bend = d.BendOptions;
+            object style = sheet.ActiveSheetMetalStyle;
+            JObj rule = FlangeCompatibility.ResolveRelief(
+                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
+                delegate(string field) { return Property(bend, field); },
+                delegate(string field) { return Property(style, field); },
+                delegate(object value) {
+                    string expression = value as string;
+                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
+                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                });
+            rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
+                .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
+                .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))
+                .Add("unfold_method", "k_factor");
+            JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name)
+                .Add("kind", "sheet_contour").Add("suppressed", suppressed)
+                .Add("sketch", sb.Id).Add("curves", curves).Add("rule", rule)
+                .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
+                .Add("symmetric", direction == "symmetric")
+                .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
+            if (!suppressed) _hasBody = true;
+            return item;
         }
 
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
@@ -663,17 +758,16 @@ namespace Dutchman.Export.Inv
             JObj parameters;
             try
             {
-                parameters = ModelBuilder.FlangeDimensions(height,
-                    Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture), radius);
+                double angleRad = Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture);
+                string datum = extent.HeightDatumType.ToString();
+                parameters = ModelBuilder.FlangeDimensions(height, angleRad, radius);
                 if (!contour)
                 {
-                    object position = null;
-                    try { position = ReadFlangeField(d, "bend position", "BendPosition", "FlangePosition"); }
-                    catch (UnsupportedException) { }
-                    parameters.Add("position", position == null ? ModelBuilder.FlangeDefaultBendPosition()
-                        : ModelBuilder.FlangeOption("bend position", EnumName(position, "BendPositionEnum")));
-                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum",
-                        extent.HeightDatumType.ToString()));
+                    string position;
+                    try { position = fd.BendPosition.ToString(); }
+                    catch (Exception ex) { throw new UnsupportedException("flange bend position could not be read; not supported yet: " + ex.Message); }
+                    parameters.Add("position", ModelBuilder.FlangePosition(position, angleRad));
+                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum", datum));
                 }
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
@@ -689,8 +783,8 @@ namespace Dutchman.Export.Inv
             JObj reliefRule;
             try
             {
-                // Corner relief applies only where flange edges meet; a flange on more than one
-                // edge is refused below, so a single-edge flange's corner relief changes nothing.
+                // Corner relief is irrelevant only when the selected edges cannot interact;
+                // the clearance proof below also excludes adjacent corners.
                 object style = null;
                 reliefRule = FlangeCompatibility.ResolveRelief(relief,
                     delegate(string field) { return ReadFlangeField(reliefSource, field,
@@ -720,6 +814,8 @@ namespace Dutchman.Export.Inv
             // The flange consumes its attachment edges, so they exist only with the end of
             // part rolled back to just before the flange. Typed first: the late-bound reads
             // fail on Inventor 2016 even though FlangeDefinition.Edges exists in its interop.
+            List<double[]> flangeEnds = new List<double[]>();
+            List<bool> partialWidths = new List<bool>();
             JArr points = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                     object edges = null;
@@ -732,25 +828,216 @@ namespace Dutchman.Export.Inv
                         catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges before the flange: " + (typedEdges ?? "null")); }
                     }
                     int edgeCount = Convert.ToInt32(Property(edges, "Count"));
-                    if (edgeCount > 1) throw new UnsupportedException("flange multiple edges require exact corner miter/relief mapping");
                     if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
                     JArr found = new JArr();
+                    List<double[]> ends = new List<double[]>();
                     for (int i = 1; i <= edgeCount; i++)
                     {
                         Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
+                        bool hasOverride;
+                        string widthKind = fd.GetWidthExtentType(edge, out hasOverride).ToString();
+                        try { partialWidths.Add(FlangeCompatibility.PartialWidth(widthKind)); }
+                        catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                         if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
+                        LineSegment line = (LineSegment)edge.Geometry;
+                        ends.Add(Coordinates(line.StartPoint));
+                        ends.Add(Coordinates(line.EndPoint));
+                        flangeEnds.Add(Coordinates(line.StartPoint));
+                        flangeEnds.Add(Coordinates(line.EndPoint));
                         double[] point = PointOn(edge);
                         found.Add(Units.Point3Mm(point[0], point[1], point[2]));
                     }
+                    if (edgeCount > 1)
+                    {
+                        double reliefReach = 0;
+                        foreach (string field in new[] { "relief_width", "relief_depth" })
+                            if (reliefRule.Get(field) != null)
+                                reliefReach += Convert.ToDouble(reliefRule.Get(field), System.Globalization.CultureInfo.InvariantCulture) / 10;
+                        double reach = height + 2 * radius
+                            + 2 * ParameterValue(Property(sheet, "Thickness")) + reliefReach;
+                        bool meeting = false;
+                        for (int a = 0; a < ends.Count; a += 2)
+                            for (int b = a + 2; b < ends.Count; b += 2)
+                                meeting |= FlangeCompatibility.Meet(ends[a], ends[a + 1], ends[b], ends[b + 1]);
+                        if (meeting && partialWidths.Contains(true))
+                            throw new UnsupportedException("flange partial width edges meeting at corners: not supported yet");
+                        if (meeting)
+                        {
+                            try
+                            {
+                                JObj corner = FlangeCompatibility.ResolveCorner(
+                                    delegate(string field) { return ReadFlangeField(d, field, field); },
+                                    delegate(object value) { return ParameterValue(value); });
+                                reliefRule.Add("gap", corner.Get("gap"));
+                                parameters.Add("corner_relief_shape", corner.Get("corner_relief_shape"))
+                                    .Add("corner_relief", corner.Get("corner_relief"));
+                            }
+                            catch (Exception ex) { throw new UnsupportedException("flange corner: " + ex.Message); }
+                        }
+                        try { FlangeCompatibility.RequireIndependentEdges(ends,
+                            Convert.ToDouble(parameters.Get("angle"), System.Globalization.CultureInfo.InvariantCulture) * Math.PI / 180, reach, meeting); }
+                        catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+                    }
                     return found;
                 });
-            // Non-default edge extents can trim or split a flange independently of its height.
-            object edgeSet = FlangeProperty(d, "EdgeSet");
-            if (edgeSet != null) throw new UnsupportedException("flange per-edge EdgeSet overrides are not mapped exactly");
+            if (partialWidths.Contains(true))
+            {
+                if (partialWidths.Contains(false))
+                    throw new UnsupportedException("flange multiple edges with different width extents: not supported yet");
+                if ((string)reliefRule.Get("bend_relief_shape") != "tear")
+                    throw new UnsupportedException("flange partial width non-Tear bend relief: not supported yet");
+                try
+                {
+                    double[] setbacks = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                            double[] shared = null;
+                            for (int i = 0; i < flangeEnds.Count; i += 2)
+                            {
+                                double[] a = flangeEnds[i], b = flangeEnds[i + 1];
+                                double length = Math.Sqrt(Math.Pow(b[0]-a[0],2) + Math.Pow(b[1]-a[1],2) + Math.Pow(b[2]-a[2],2));
+                                double[] axis = new[] { (b[0]-a[0])/length, (b[1]-a[1])/length, (b[2]-a[2])/length };
+                                List<double[]> spans = new List<double[]>();
+                                foreach (Face face in f.Faces)
+                                {
+                                    Cylinder cylinder = face.Geometry as Cylinder;
+                                    if (cylinder == null) continue;
+                                    double dot = cylinder.AxisVector.X*axis[0] + cylinder.AxisVector.Y*axis[1] + cylinder.AxisVector.Z*axis[2];
+                                    if (Math.Abs(Math.Abs(dot)-1) > 1e-8) continue;
+                                    double bendThickness = ParameterValue(Property(sheet, "Thickness"));
+                                    if (Math.Abs(cylinder.Radius - radius) > 1e-7
+                                        && Math.Abs(cylinder.Radius - radius - bendThickness) > 1e-7)
+                                        throw new InvalidOperationException("flange partial width unexpected bend radius: not supported yet");
+                                    double[] origin = Coordinates(cylinder.BasePoint);
+                                    double along = 0, distance2 = 0;
+                                    for (int k = 0; k < 3; k++) along += (origin[k]-a[k])*axis[k];
+                                    for (int k = 0; k < 3; k++) distance2 += Math.Pow(origin[k]-a[k]-along*axis[k],2);
+                                    double thickness = ParameterValue(Property(sheet, "Thickness"));
+                                    if (Math.Sqrt(distance2) > radius + thickness + 1e-7) continue;
+                                    double lo = Double.PositiveInfinity, hi = Double.NegativeInfinity;
+                                    foreach (Vertex vertex in face.Vertices)
+                                    {
+                                        double[] v = Coordinates(vertex.Point);
+                                        double t = 0;
+                                        for (int k = 0; k < 3; k++) t += (v[k]-a[k])*axis[k];
+                                        lo = Math.Min(lo,t); hi = Math.Max(hi,t);
+                                    }
+                                    spans.Add(new[] { lo, hi });
+                                }
+                                double[] measured = FlangeCompatibility.MeasuredSetbacks(length, spans, null);
+                                if (shared != null && (Math.Abs(shared[0]-measured[0]) > 1e-6 || Math.Abs(shared[1]-measured[1]) > 1e-6))
+                                    throw new InvalidOperationException("flange multiple edges with different setbacks: not supported yet");
+                                shared = measured;
+                            }
+                            return shared;
+                        });
+                    parameters.Add("start_setback", setbacks[0]).Add("end_setback", setbacks[1]);
+                }
+                catch (Exception ex) { throw new UnsupportedException(name + ": flange partial width: not supported yet; " + ex.Message); }
+            }
             parameters.Add("type", "edge").Add("edges", points).Add("flip", flip)
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
                 .Add("suppressed", suppressed).Add("parameters", parameters).Add("relief_rule", reliefRule);
+        }
+
+        private JObj ReadSheetFold(PartFeature feature, string name, bool suppressed, bool refold)
+        {
+            // Read the feature while it is still in history. Rolling before it can
+            // invalidate its Bends selection in Inventor 2016.
+            Face stationary;
+            List<Bend> selected;
+            try
+            {
+                if (refold)
+                {
+                    RefoldFeature fold = (RefoldFeature)feature;
+                    stationary = fold.StationaryFace;
+                    selected = SheetFoldCompatibility.ReadSelection<Bend>(
+                        delegate { return fold.Bends.Count; },
+                        delegate(int i) { return fold.Bends[i]; }, true);
+                }
+                else
+                {
+                    UnfoldFeature unfold = (UnfoldFeature)feature;
+                    stationary = unfold.StationaryFace;
+                    selected = SheetFoldCompatibility.ReadSelection<Bend>(
+                        delegate { return unfold.Bends.Count; },
+                        delegate(int i) { return unfold.Bends[i]; }, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new UnsupportedException(name + " " + (refold ? "RefoldFeature" : "UnfoldFeature")
+                    + " Bends selection not supported yet: " + ex.Message);
+            }
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    if (stationary == null || stationary.SurfaceType != SurfaceTypeEnum.kPlaneSurface)
+                        throw new UnsupportedException("unfold/refold requires a planar stationary face");
+                    SurfaceBody body = stationary.SurfaceBody;
+                    SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
+                    int count = 0;
+                    bool complete = true;
+                    foreach (Bend bend in sheet.Bends)
+                    {
+                        if (bend.FrontFaces.Count == 0)
+                            throw new UnsupportedException("unfold/refold cannot identify a bend body");
+                        if (!bend.FrontFaces[1].SurfaceBody.Equals(body)) continue;
+                        count++;
+                        bool found = false;
+                        foreach (Bend picked in selected)
+                            if (picked.Equals(bend)) { found = true; break; }
+                        if (!found) complete = false;
+                    }
+                    try { SheetFoldCompatibility.RequireAllBends(count, selected.Count, complete, refold); }
+                    catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+                    Point point = stationary.PointOnFace;
+                    return new JObj().Add("id", _ctx.NextId()).Add("name", name)
+                        .Add("kind", refold ? "sheet_refold" : "sheet_unfold").Add("suppressed", suppressed)
+                        .Add("all_bends", true).Add("body", body.Name)
+                        .Add("fixed", new JArr(Units.CmToMm(point.X),
+                            Units.CmToMm(point.Y), Units.CmToMm(point.Z)));
+                });
+        }
+
+        private JObj ReadHem(HemFeature feature, string name, bool suppressed)
+        {
+            HemDefinition definition = feature.Definition;
+            try
+            {
+                if ((long)definition.HemType != 75265)
+                    throw new UnsupportedException(HemCompatibility.Refusal(name, feature));
+                HemCompatibility.RequireVerifiedPlacement(name);
+                HemCompatibility.RequireFullEdge(definition.WidthExtentType.ToString());
+                object single = definition.HemTypeDefinition;
+                JObj parameters = HemCompatibility.Dimensions(
+                    ParameterValue(EdgeCompatibility.Property(single, "Length")),
+                    ParameterValue(EdgeCompatibility.Property(single, "Gap")),
+                    ParameterValue(Property((SheetMetalComponentDefinition)feature.Parent, "Thickness")),
+                    definition.IsOnEdgeSide);
+                JArr points = EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                        EdgeCollection edges = definition.Edges;
+                        if (edges.Count == 0) throw new UnsupportedException("hem Edges is empty");
+                        JArr found = new JArr();
+                        for (int i = 1; i <= edges.Count; i++)
+                        {
+                            Edge edge = (Edge)edges[i];
+                            if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("hem curved attachment edge");
+                            double[] point = PointOn(edge);
+                            found.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                        }
+                        return found;
+                    });
+                parameters.Add("edges", points).Add("name", name);
+                HemCompatibility.CorrectUprightFlange(
+                    _timeline.Count == 0 ? null : _timeline[_timeline.Count - 1] as JObj,
+                    parameters, Units.CmToMm(ParameterValue(Property(
+                        (SheetMetalComponentDefinition)feature.Parent, "Thickness"))), suppressed);
+                return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_hem")
+                    .Add("suppressed", suppressed).Add("parameters", parameters);
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
         private static object Indexed(object source, int index)
@@ -922,8 +1209,9 @@ namespace Dutchman.Export.Inv
             // Inventor 2016 exposes MirrorPlaneEntity on MirrorFeature itself.
             object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
             WorkPlane work = entity as WorkPlane;
-            if (work == null) throw new UnsupportedException("Mirror_plane: only work planes are mapped exactly");
-            Plane plane = WorkPlaneGeometry(work);
+            Face face = entity as Face;
+            Plane plane = work != null ? WorkPlaneGeometry(work) : face == null ? null : face.Geometry as Plane;
+            if (plane == null) throw new UnsupportedException("Mirror_plane: expected a work plane or planar face");
             JObj mapped = ModelBuilder.MirrorPlane(
                 new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
                 new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
@@ -941,8 +1229,9 @@ namespace Dutchman.Export.Inv
                     throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
                 parents.Add(Convert.ToString(Property(parent, "Name")));
+                if (!body) ModelBuilder.MirrorExportedSource(Convert.ToString(Property(parent, "Name")), _timeline);
                 if (!body) parentTypes.Add(parent is ExtrudeFeature ? "ExtrudeFeature" :
-                    parent is RevolveFeature ? "RevolveFeature" : ((PartFeature)parent).Type.ToString());
+                    parent is RevolveFeature ? "RevolveFeature" : TypeName(((PartFeature)parent).Type));
             }
             if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
             if (!bodies.GetValueOrDefault())
@@ -954,9 +1243,20 @@ namespace Dutchman.Export.Inv
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             }
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
+            JObj result = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
                 .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
                 .Add("plane", mapped);
+            if (bodies.GetValueOrDefault())
+            {
+                try
+                {
+                    bool remove = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "RemoveOriginal"));
+                    bool create = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "NewBodyOperation"));
+                    result.Add("combine", ModelBuilder.MirrorBodyCombine(remove, create));
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException("Mirror_body_options: " + ex.Message); }
+            }
+            return result;
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)
@@ -1305,7 +1605,6 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
-        private static readonly string[] SplitFaceNames = { "SplitFaces", "FacesToSplit", "Faces", "InputFaces", "TargetFaces" };
 
         // Face split: the faces are input topology, so their points are read with the
         // feature rolled back. The tool is a work plane or a planar sketch; any other
@@ -1317,17 +1616,24 @@ namespace Dutchman.Export.Inv
             if (work == null && sketch == null)
                 throw new UnsupportedException(SolidFeatureCompatibility.SplitFaceToolRefusal(
                     tool == null ? "null" : tool.GetType().Name));
-            if (CountSolidBodies() != 1) throw new UnsupportedException("Split: face split needs exactly one solid body to name the replay body");
+            SplitFeature split = (SplitFeature)f;
+            // Faces is the feature's result collection, not the consumed input selection.
+            // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody.
+            try { SolidFeatureCompatibility.RequireAllSplitFaces(split.FaceSplitSplitAll); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             string faceInputBody = "Body1";
-            foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
-                if (solid.IsSolid && _namedBodies.Contains(solid.Name)) faceInputBody = solid.Name;
-            string used;
             JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
                 delegate {
-                    object collection = SolidFeatureCompatibility.FirstInput(f, "Split faces", SplitFaceNames, out used);
-                    JArr points = FacePoints(collection);
-                    return points;
+                    if (CountSolidBodies() != 1)
+                        throw new UnsupportedException("Split: all-face split needs exactly one input solid body");
+                    foreach (SurfaceBody solid in _partDefinition.SurfaceBodies)
+                        if (solid.IsSolid)
+                        {
+                            if (_namedBodies.Contains(solid.Name)) faceInputBody = solid.Name;
+                            return FacePoints(solid.Faces);
+                        }
+                    throw new UnsupportedException("Split: all-face split has no input solid body");
                 });
             try
             {
@@ -1389,7 +1695,13 @@ namespace Dutchman.Export.Inv
         private static string EntityTypeName(object entity)
         {
             if (entity == null) return "null entity";
-            try { return Convert.ToString(Property(entity, "Type")); }
+            try
+            {
+                // Late-bound COM properties can return an integer rather than the enum.
+                int value = Convert.ToInt32(Property(entity, "Type"));
+                string name = Enum.GetName(typeof(ObjectTypeEnum), value);
+                return name ?? ("unknown ObjectTypeEnum (0x" + value.ToString("X8") + ")");
+            }
             catch (Exception) { return entity.GetType().Name; }
         }
 
@@ -1409,10 +1721,15 @@ namespace Dutchman.Export.Inv
                 // A vertex or work point ends the extrusion on the plane through it,
                 // parallel to the sketch: the same point extent a face uses.
                 if (entity is Vertex || entity is WorkPoint) return entity;
+                // Faces and FaceCollection are distinct Inventor interfaces.
+                Faces bodyFaces = entity as Faces;
+                if (bodyFaces != null && bodyFaces.Count == 1) return bodyFaces[1];
                 FaceCollection toFaces = entity as FaceCollection;
                 if (toFaces != null && toFaces.Count == 1) return toFaces[1];
                 throw new UnsupportedException("kToExtent: ToEntity is a " + EntityTypeName(entity) +
-                    (body != null ? " with " + body.Faces.Count + " faces" : "") +
+                    (body != null ? " with " + body.Faces.Count + " faces" :
+                        bodyFaces != null ? " with " + bodyFaces.Count + " faces" :
+                        toFaces != null ? " with " + toFaces.Count + " faces" : "") +
                     "; only a face, work plane, single-face surface body, vertex, or work point is mapped exactly");
             }
             string[] names = { "ToEntity", "ToFace", "ToPlane", "Entity", "Face" };
@@ -1423,6 +1740,8 @@ namespace Dutchman.Export.Inv
                     object value = Property(extent, name);
                     if (value is Face || value is WorkPlane) return value;
                     // Some interop versions expose the termination as a face collection.
+                    Faces bodyFaces = value as Faces;
+                    if (bodyFaces != null && bodyFaces.Count == 1) return bodyFaces[1];
                     FaceCollection faces = value as FaceCollection;
                     if (faces != null && faces.Count == 1) return faces[1];
                 }
@@ -1817,22 +2136,27 @@ namespace Dutchman.Export.Inv
                 Label(Property(definition, "FirstSectionCondition"), "LoftConditionEnum"),
                 Label(Property(definition, "LastSectionCondition"), "LoftConditionEnum"),
                 Convert.ToBoolean(Property(definition, "Closed")),
-                null, Property(definition, "Centerline"),
-                Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
+                null, Property(definition, "Centerline"));
+            string mergeNote = LoftWallCompatibility.MergeTangentFacesNote(name, Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
             object sections = Property(definition, "Sections");
             int count = CountOf(sections);
             List<JObj> outSections = new List<JObj>();
             List<Profile> profiles = new List<Profile>();
+            List<int> sectionEdges = new List<int>();
             for (int i = 1; i <= count; i++)
             {
                 object section = Indexed(sections, i);
                 Profile profile = section as Profile;
                 if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
                 profiles.Add(profile);
+                int edges = 0;
+                foreach (ProfilePath path in profile) edges += path.Count;
+                sectionEdges.Add(edges);
                 SketchBuilder sb;
                 IList<Region> regions = ReadSelectedProfile(profile, out sb);
                 outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
             }
+            LoftWallCompatibility.RequireMatchingSectionEdges(sectionEdges);
             List<JObj> rails = new List<JObj>();
             object sourceRails = Property(definition, "LoftRails");
             for (int i = 1; i <= CountOf(sourceRails); i++)
@@ -1849,6 +2173,7 @@ namespace Dutchman.Export.Inv
                 rails, null, false,
                 Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"))));
             if (connectors != null) item.Add("connectors", connectors);
+            if (mergeNote != null) _ctx.Warn(mergeNote);
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2218,7 +2543,7 @@ namespace Dutchman.Export.Inv
                 double area = 0;
                 foreach (Face face in body.Faces) area += face.Evaluator.Area;
                 // SurfaceBody has no per-body center-of-mass API. Never use the part center.
-                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null));
+                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null).Add("visible", body.Visible));
             }
         }
 

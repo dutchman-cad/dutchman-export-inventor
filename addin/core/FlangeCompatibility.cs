@@ -4,6 +4,119 @@ namespace Dutchman.Export
 {
     public static class FlangeCompatibility
     {
+        // Partial widths need an oriented input edge and a proven extent datum before
+        // they can become sheet.flange setbacks. Never drop an explicit override.
+        public static void RequireFullEdgeWidth(string kind, bool hasOverride)
+        {
+            if (kind != "kEdgeWidthExtent" || hasOverride)
+                throw new InvalidOperationException("flange width extent " + kind +
+                    (hasOverride ? " (per-edge override)" : "") + " has no exact mapping");
+        }
+
+        public static bool PartialWidth(string kind)
+        {
+            if (kind == "kEdgeWidthExtent") return false;
+            if (kind == "kOffsetWidthExtent" || kind == "kWidthOffsetWidthExtent"
+                || kind == "kFromToWidthExtent") return true;
+            throw new InvalidOperationException("flange width extent " + kind + ": not supported yet");
+        }
+
+        // Each measured cylinder contributes its axial minimum and maximum in cm.
+        // Require both bend skins to agree; never infer a span from definition offsets.
+        public static double[] MeasuredSetbacks(double length,
+            System.Collections.Generic.IList<double[]> spans, bool? forward)
+        {
+            if (Double.IsNaN(length) || Double.IsInfinity(length) || length <= 0 || spans.Count != 2)
+                throw new InvalidOperationException("flange partial width bend cylinder pair: not supported yet");
+            double lo = spans[0][0], hi = spans[0][1];
+            foreach (double[] span in spans)
+                if (Double.IsNaN(span[0]) || Double.IsNaN(span[1])
+                    || Double.IsInfinity(span[0]) || Double.IsInfinity(span[1])
+                    || Math.Abs(span[0] - lo) > 1e-7 || Math.Abs(span[1] - hi) > 1e-7)
+                    throw new InvalidOperationException("flange partial width inconsistent bend spans: not supported yet");
+            if (lo < -1e-7 || hi > length + 1e-7 || hi - lo <= 1e-7)
+                throw new InvalidOperationException("flange partial width outside attachment edge: not supported yet");
+            double start = Math.Max(0, lo), end = Math.Max(0, length - hi);
+            if (Math.Abs(start - end) > 1e-7 && !forward.HasValue)
+                throw new InvalidOperationException("flange unequal setbacks without proven base thickness growth side: not supported yet");
+            return forward == false ? new[] { end * 10, start * 10 } : new[] { start * 10, end * 10 };
+        }
+
+        // Endpoints and reach use Inventor database units (cm). Disjoint expanded
+        // boxes prove that neither bends, walls nor end reliefs can meet. Deliberately
+        // conservative: proximity is a refusal, not evidence of equivalent miters.
+        public static void RequireIndependentEdges(System.Collections.Generic.IList<double[]> ends,
+            double angle, double reach, bool allowMeeting = false)
+        {
+            if (ends.Count <= 2) return;
+            if (Math.Abs(angle - Math.PI / 2) > 1e-10)
+                throw new InvalidOperationException("flange multiple edges require a shared 90 degree angle");
+            if (Double.IsNaN(reach) || Double.IsInfinity(reach) || reach <= 0)
+                throw new InvalidOperationException("flange multiple edges have invalid clearance");
+            for (int i = 0; i < ends.Count; i += 2)
+                for (int j = i + 2; j < ends.Count; j += 2)
+                {
+                    if (allowMeeting && Meet(ends[i], ends[i + 1], ends[j], ends[j + 1])) continue;
+                    bool separate = false;
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        double loA = Math.Min(ends[i][axis], ends[i + 1][axis]);
+                        double hiA = Math.Max(ends[i][axis], ends[i + 1][axis]);
+                        double loB = Math.Min(ends[j][axis], ends[j + 1][axis]);
+                        double hiB = Math.Max(ends[j][axis], ends[j + 1][axis]);
+                        if (loB - hiA > 2 * reach || loA - hiB > 2 * reach)
+                            separate = true;
+                    }
+                    if (!separate)
+                        throw new InvalidOperationException("flange multiple edges: adjacent or interacting corners require exact miter, gap, overlap, and corner relief mapping");
+                }
+        }
+
+        private static bool Same(double[] a, double[] b)
+        {
+            for (int axis = 0; axis < 3; axis++)
+                if (Math.Abs(a[axis] - b[axis]) > 1e-8) return false;
+            return true;
+        }
+
+        public static bool Meet(double[] a, double[] b, double[] c, double[] d)
+        {
+            return Same(a, c) || Same(a, d) || Same(b, c) || Same(b, d);
+        }
+
+        public static JObj ResolveCorner(Func<string, object> read, Func<object, double> centimeters)
+        {
+            string source;
+            try { source = Convert.ToString(read("CornerOptions.CornerReliefShape"),
+                System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { source = "unreadable CornerReliefShape"; }
+            if (String.IsNullOrEmpty(source)) source = "unreadable CornerReliefShape";
+            string shape = source == "28417" ? "kRoundCornerReliefShape"
+                : source == "28418" ? "kSquareCornerReliefShape"
+                : source == "28419" ? "kTearCornerReliefShape" : source;
+            string miter;
+            try { miter = Convert.ToString(read("ApplyAutoMitering"),
+                System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { miter = "unreadable"; }
+            // Synthetic replay proves syntax only. No Inventor volume variant table
+            // currently verifies any meeting-edge corner geometry.
+            throw new InvalidOperationException("flange CornerReliefShape " + shape +
+                " (" + source + "), ApplyAutoMitering=" + miter + ": not verified yet");
+        }
+
+        public static string CornerSeamRefusal(Func<string, object> read)
+        {
+            string kind;
+            try
+            {
+                kind = Convert.ToString(read("Definition.SeamType"),
+                    System.Globalization.CultureInfo.InvariantCulture);
+                if (String.IsNullOrEmpty(kind)) kind = "unreadable SeamType";
+            }
+            catch (Exception) { kind = "unreadable SeamType"; }
+            return "CornerSeamFeature " + kind + ": not verified yet";
+        }
+
         public static bool UsesStyle(object value)
         {
             string text = value as string;
@@ -33,7 +146,7 @@ namespace Dutchman.Export
         public static void RequireDefaultCorner(string shape)
         {
             if (shape != "kDefaultCornerReliefShape")
-                throw new InvalidOperationException("flange corner relief " + shape + " has no exact mapping");
+                throw new InvalidOperationException("flange corner relief " + shape + ": not verified yet");
         }
 
         // DistanceHeightExtent.FlangeDirection is a PartFeatureExtentDirectionEnum.
