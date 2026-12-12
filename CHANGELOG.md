@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Name both section edge counts in unsupported Inventor lofts and suggest splitting the section with fewer edges. See docs/inventor-loft-mapping.md.
 - Refuse unverified Inventor meeting-flange corner reliefs and name standalone corner seam kinds. See docs/inventor-corner-reliefs.md.
 - Export Inventor sketch ellipses, elliptical arcs, and splines as exact curves, including profiles they bound; unsupported forms get a named refusal. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.

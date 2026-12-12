@@ -783,10 +783,21 @@ namespace Dutchman.Export.Tests
             Check(LoftWallCompatibility.Optional(new object(), none, "CenterLine") == null, "optional miss is null");
             LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 3, 3 });
             LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 1, 1 });
-            foreach (int[] counts in new[] { new[] { 3, 1 }, new[] { 1, 3 }, new[] { 3, 3, 1 } })
+            foreach (int[] counts in new[] { new[] { 3, 1 }, new[] { 1, 3 }, new[] { 3, 3, 1 }, new[] { 4, 6 }, new[] { 4, 4, 6, 4 } })
             {
                 try { LoftWallCompatibility.RequireMatchingSectionEdges(counts); Check(false, "mixed loft refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains("automatic section mapping") && ex.Message.Contains("mass may differ"), "mixed loft diagnostic"); }
+                catch (InvalidOperationException ex)
+                {
+                    int mismatch = 1;
+                    while (counts[mismatch] == counts[0]) mismatch++;
+                    Check(ex.Message.Contains("LoftFeature") && ex.Message.Contains("not supported yet")
+                        && ex.Message.Contains("section 1 has " + counts[0] + " edges")
+                        && ex.Message.Contains("section " + (mismatch + 1) + " has " + counts[mismatch] + " edges")
+                        && ex.Message.Contains("Split the section with fewer edges")
+                        && ex.Message.Contains("same number of edges")
+                        && ex.Message.Contains("automatic section mapping") && ex.Message.Contains("mass may differ"),
+                        "mixed loft names both counts, sections, and corrective action");
+                }
             }
             JArr profiles = new JArr(new JObj().Add("point", new JArr(1, 1)));
             IList<JObj> two = new List<JObj> { LoftWallCompatibility.Section("a", profiles), LoftWallCompatibility.Section("b", profiles) };
