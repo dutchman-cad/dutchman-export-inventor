@@ -644,6 +644,19 @@ namespace Dutchman.Export.Tests
             Check(true, "identical hole/fillet/chamfer feature mirror accepted");
             try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FlangeFeature" }); Check(false, "flange source refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlangeFeature"), "unreplayable source kind named"); }
+            var mirrorTimeline = new JArr(new JObj().Add("name", "Hole1").Add("kind", "hole"));
+            ModelBuilder.MirrorExportedSource("Hole1", mirrorTimeline);
+            Check(true, "exported mirror source accepted");
+            foreach (string state in new[] { "missing", "unsupported", "suppressed", "duplicate" })
+            {
+                var entries = new JArr();
+                if (state != "missing") entries.Add(new JObj().Add("name", "Source")
+                    .Add("kind", state == "unsupported" ? "unsupported" : "hole")
+                    .Add("suppressed", state == "suppressed"));
+                if (state == "duplicate") entries.Add(new JObj().Add("name", "Source").Add("kind", "hole"));
+                try { ModelBuilder.MirrorExportedSource("Source", entries); Check(false, "invalid source refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Source") && ex.Message.Contains("not supported yet"), "mirror source refusal " + state); }
+            }
             string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
             Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
                 "mirror preserves offset and oblique geometry in millimetres");

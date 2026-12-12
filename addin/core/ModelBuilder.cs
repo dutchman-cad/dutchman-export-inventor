@@ -924,9 +924,23 @@ namespace Dutchman.Export
             return o;
         }
 
-        // Feature mirror replays each selected feature across the plane with its own operation, so
-        // only sketch-based extrudes and revolves with identical compute are mapped. Adjust-to-model
-        // and optimized compute can re-terminate on faces the replay cannot see.
+        // Selected features retain their own operation when replayed across the plane.
+        public static void MirrorExportedSource(string name, JArr timeline)
+        {
+            int matches = 0;
+            foreach (object entry in timeline)
+            {
+                JObj item = entry as JObj;
+                if (item == null || Convert.ToString(item.Get("name")) != name) continue;
+                if (Convert.ToString(item.Get("kind")) == "unsupported" ||
+                    object.Equals(item.Get("suppressed"), true))
+                    throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source is refused or suppressed");
+                matches++;
+            }
+            if (matches != 1)
+                throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source must be exported once before its mirror");
+        }
+
         public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
         {
             if (removeOriginal)
@@ -945,7 +959,7 @@ namespace Dutchman.Export
             // ones the exporter writes as named timeline features of their own.
             foreach (string type in parentTypes)
                 if (Array.IndexOf(MirrorReplayable, type) < 0)
-                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " has no exact replay path");
+                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " is not supported yet: no exact replay path");
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)

@@ -6,6 +6,7 @@ All notable changes to this project are listed here.
 
 ### Formats
 - Read Inventor unfold and refold bend selections by index before history rollback. Retain exact whole-sheet coverage checks and named refusals. See docs/sheet-unfold.md.
+- Replay Inventor hole and fillet mirrors using normalized feature types and refuse sources that were not exported successfully. See docs/inventor-mirrors.md.
 - Refuse unverified Inventor meeting-flange corner reliefs and name standalone corner seam kinds. See docs/inventor-corner-reliefs.md.
 - Export Inventor sketch ellipses, elliptical arcs, and splines as exact curves, including profiles they bound; unsupported forms get a named refusal. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
