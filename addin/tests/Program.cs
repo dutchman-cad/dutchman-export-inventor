@@ -1377,27 +1377,33 @@ namespace Dutchman.Export.Tests
             Check(ModelBuilder.TaperRefusal(-3, "first side").Contains("-3 degrees"), "signed taper retained");
             Check(ModelBuilder.TaperRefusal(double.NaN, "second side").Contains("not finite"), "invalid taper refused");
 
-            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionOutsideBaseFace") == "material_outside", "outside base face bend position");
-            Check(ModelBuilder.FlangeOption("bend position", "kBendPositionInsideBaseFace") == "inside", "inside base face bend position");
-            foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionTangentToSideFace" })
+            foreach (double degrees in new[] { 60.0, 90.0 })
+                Check(ModelBuilder.FlangePosition("kBendPositionOutsideBaseFace", degrees * Math.PI / 180) == "inside",
+                    "outside base face is SolidCraft inside at " + degrees);
+            foreach (string other in new[] { "kBendPositionAdjacentFace", "kBendPositionInsideBendFace", "kBendPositionTangentToSideFace",
+                "kBendPositionInnerEdgeOffset", "kBendPositionOuterEdgeOffset", "kBendPositionInsideBaseFace", "unknown" })
             {
-                try { ModelBuilder.FlangeOption("bend position", other); Check(false, other + " refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains(other), other + " refusal names the value"); }
+                try { ModelBuilder.FlangePosition(other, Math.PI / 2); Check(false, other + " refused"); }
+                catch (InvalidOperationException ex)
+                {
+                    Check(ex.Message.Contains("flange bend position " + other) && ex.Message.Contains("not verified yet")
+                        && ex.Message.Contains("not supported yet"), other + " refusal names feature and option");
+                }
+            }
+            try { ModelBuilder.FlangePosition("kBendPositionOutsideBaseFace", 2.0 * Math.PI / 3); Check(false, "120 degree bend position refused"); }
+            catch (InvalidOperationException ex)
+            {
+                Check(ex.Message.Contains("kBendPositionOutsideBaseFace past 90 degrees") && ex.Message.Contains("not verified yet"),
+                    "120 degree refusal names position and angle");
             }
             Check(ModelBuilder.FlangeOption("height datum", "kOuterVirtualSharp") == "outer", "outer height datum");
-            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "outer", "2016 inner datum is SolidCraft outer");
-            Check(ModelBuilder.FlangeHeightFrom("kHeightDatumOuter") == "outer", "2016 outer datum is SolidCraft outer, lowered");
-            Near(ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, Math.PI / 2, 0.2), 1.8, "2016 outer datum at 90 degrees: one thickness lower");
-            Near(ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, Math.PI / 3, 0.2), 2.0 - 0.2 * Math.Tan(Math.PI / 6), "2016 outer datum at 60 degrees: thickness times tan(30)");
-            Near(ModelBuilder.FlangeHeight("kHeightDatumInner", 2.0, Math.PI / 2, 0.2), 2.0, "2016 inner datum keeps its height");
-            try { ModelBuilder.FlangeHeight("kHeightDatumOuter", 2.0, 2.0 * Math.PI / 3, 0.2); Check(false, "outer datum past 90 refused"); }
-            catch (InvalidOperationException) { }
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumOuter") == "outer", "2016 outer datum is SolidCraft outer");
+            Check(ModelBuilder.FlangeOption("height datum", "kHeightDatumInner") == "inner", "2016 inner datum is SolidCraft inner");
             foreach (string datum in new[] { "kHeightDatumTangent", "kTangent" })
             {
                 try { ModelBuilder.FlangeOption("height datum", datum); Check(false, datum + " refused"); }
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains(datum), datum + " refusal names the value"); }
             }
-            Check(ModelBuilder.FlangeDefaultBendPosition() == "outside", "2016 flange bend starts at the adjacent face");
             ModelBuilder.FlangeRequireDistanceExtent("kFlangeDistanceExtent");
             foreach (string ext in new[] { "kDistanceExtent", "kFlangeLegacyDistanceExtent", "kFlangeToExtent", "kToExtent", "kToNextExtent", "kFromToExtent", "kThroughAllExtent", "kToSurfaceExtent", "kOther" })
             {

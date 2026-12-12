@@ -176,15 +176,10 @@ namespace Dutchman.Export
         {
             switch (option + ":" + value)
             {
-                // Inventor BendPositionEnum. Outside of the base face puts the flange's inner
-                // face at the edge (SolidCraft setback R·tan(θ/2): material_outside); inside
-                // puts its outer face there (setback (R+T)·tan(θ/2): inside). Every other
-                // value is refused by its own name.
-                case "bend position:kBendPositionOutsideBaseFace": return "material_outside";
-                case "bend position:kBendPositionInsideBaseFace": return "inside";
-                // Inventor 2016's own datum names need the height adjusted too: see
-                // FlangeHeight. Its tangent datum was never measured, so it is refused by name.
-                case "height datum:kHeightDatumInner": return "outer";
+                // Inventor datum names mean what SolidCraft's height_from names mean, so the
+                // height is written unchanged. The tangent datum was never measured.
+                case "height datum:kHeightDatumOuter": return "outer";
+                case "height datum:kHeightDatumInner": return "inner";
                 case "height datum:kOuterVirtualSharp": return "outer";
                 case "height datum:kInnerVirtualSharp": return "inner";
                 case "relief:kRectangularReliefShape": return "rectangular";
@@ -215,37 +210,21 @@ namespace Dutchman.Export
                 + ") has no sheet.flange equivalent; only kFlangeDistanceExtent maps to height + height datum");
         }
 
-        // Inventor 2016 FlangeDefinition exposes no bend-position member (the fixture builder
-        // probes this: HeightDatumType is its only placement option), so the one bend
-        // behaviour Inventor has, starting at the adjacent face, is "outside".
-        public static string FlangeDefaultBendPosition() { return "outside"; }
-
         /// <summary>
-        /// Inventor 2016 flange height in SolidCraft terms, measured on Inventor 2016 parts at 90
-        /// and 60 degrees: kHeightDatumInner stands exactly at SolidCraft's outer virtual sharp,
-        /// and kHeightDatumOuter stands one thickness times tan(angle/2) short of it, so it maps
-        /// to an outer height that much lower. Angles past 90 degrees were never measured and are
-        /// refused by name. Other datum names keep their height and go through FlangeOption.
+        /// SolidCraft position for an Inventor BendPositionEnum name. Only a position confirmed
+        /// against bodies Inventor built is mapped (docs/inventor-bend-positions.md):
+        /// kBendPositionOutsideBaseFace keeps the flange's outer face on the picked edge, which
+        /// is SolidCraft's "inside", at 60 and 90 degrees. No other name or angle is inferred.
         /// </summary>
-        public static double FlangeHeight(string datum, double heightCm, double angleRad, double thicknessCm)
+        public static string FlangePosition(string position, double angleRad)
         {
-            if (datum != "kHeightDatumOuter") return heightCm;
+            string refusal = "flange bend position " + position;
+            if (position != "kBendPositionOutsideBaseFace")
+                throw new InvalidOperationException(refusal + " is not supported yet: not verified yet");
             double angle = Units.RadToDeg(angleRad);
-            if (!(angle > 0 && angle <= 90))
-                throw new InvalidOperationException("flange height datum kHeightDatumOuter past 90 degrees has no measured mapping yet");
-            if (!(thicknessCm > 0) || double.IsInfinity(thicknessCm))
-                throw new InvalidOperationException("flange height datum kHeightDatumOuter needs the sheet thickness");
-            double adjusted = heightCm - thicknessCm * Math.Tan(angleRad / 2);
-            if (!(adjusted > 0))
-                throw new InvalidOperationException("flange height is not longer than its outer datum offset");
-            return adjusted;
-        }
-
-        /// <summary>SolidCraft height_from for an Inventor height datum (after FlangeHeight).</summary>
-        public static string FlangeHeightFrom(string datum)
-        {
-            if (datum == "kHeightDatumOuter") return "outer";
-            return FlangeOption("height datum", datum);
+            if (!(angle > 0 && angle <= 90 + 1e-6))
+                throw new InvalidOperationException(refusal + " past 90 degrees is not supported yet: not verified yet");
+            return "inside";
         }
 
         public static JObj FlangeDimensions(double heightCm, double angleRad, double radiusCm)
