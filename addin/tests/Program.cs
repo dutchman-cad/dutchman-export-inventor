@@ -1215,6 +1215,33 @@ namespace Dutchman.Export.Tests
             Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 5); }) != null, "touching clearance envelopes refused");
             independent[2] = new double[] { 10, 0, 0 };
             Check(Refusal(delegate { FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2); }) != null, "adjacent multi-edge corners refused");
+            FlangeCompatibility.RequireIndependentEdges(independent, Math.PI / 2, 2, true);
+            Func<string, object> cornerRead = delegate(string field) {
+                if (field == "ApplyAutoMitering") return true;
+                if (field == "CornerOptions.CornerReliefShape") return 28417;
+                if (field == "MiterGap") return 0.06;
+                if (field == "CornerOptions.CornerReliefSize") return 0.3;
+                throw new InvalidOperationException(field);
+            };
+            Func<object, double> cornerCm = delegate(object value) { return Convert.ToDouble(value); };
+            JObj mappedCorner = FlangeCompatibility.ResolveCorner(cornerRead, cornerCm);
+            Check((string)mappedCorner.Get("corner_relief_shape") == "round", "round corner mapped");
+            Near((double)mappedCorner.Get("gap"), 0.6, "miter gap mm");
+            Near((double)mappedCorner.Get("corner_relief"), 3, "corner relief mm");
+            foreach (object choice in new object[] { 28418, 28420, "unknown" })
+            {
+                object cornerChoice = choice;
+                Check(Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
+                    return field == "CornerOptions.CornerReliefShape" ? cornerChoice : cornerRead(field);
+                }, cornerCm); }).Contains(Convert.ToString(choice)), "unsupported corner refused by name");
+            }
+            Check(Refusal(delegate { FlangeCompatibility.ResolveCorner(delegate(string field) {
+                return field == "ApplyAutoMitering" ? (object)false : cornerRead(field);
+            }, cornerCm); }).Contains("ApplyAutoMitering"), "disabled auto miter refused");
+            JObj tearCorner = FlangeCompatibility.ResolveCorner(delegate(string field) {
+                return field == "CornerOptions.CornerReliefShape" ? (object)28419 : cornerRead(field);
+            }, cornerCm);
+            Check((string)tearCorner.Get("corner_relief_shape") == "tear", "tear corner mapped");
             Check(!FlangeCompatibility.FlipFromDirection(20993), "positive flange side");
             Check(FlangeCompatibility.FlipFromDirection(20994), "negative flange side");
             Check(Refusal(delegate { FlangeCompatibility.FlipFromDirection(20995); }) != null, "symmetric flange refused");
@@ -1287,22 +1314,22 @@ namespace Dutchman.Export.Tests
             Check(audit.Contains("Edge=unavailable"), "attachment read failure is explicit");
             Check(audit.Contains("Face=null"), "null attachment differs from failed read");
             foreach (string path in new[] { "Extent.Distance", "Extent.Direction", "BendRadius",
-                "EdgeSet.WidthExtent", "EdgeSet.Offset", "CornerOptions.MiterType",
-                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize" })
+                "EdgeSet.WidthExtent", "EdgeSet.Offset", "ApplyAutoMitering",
+                "CornerOptions.CornerReliefShape", "CornerOptions.CornerReliefSize" })
                 Check(reads.Contains(path), "audit continues after missing attachment: " + path);
             string cornerValues = ModelBuilder.FlangeAudit(false, delegate(string path) {
-                if (path == "CornerOptions.MiterType") return "synthetic-miter";
-                if (path == "CornerOptions.GapSize.Value") return 0.125;
-                if (path == "CornerOptions.ReliefShape") return "synthetic-round";
-                if (path == "CornerOptions.ReliefSize.Value") return 0.25;
-                if (path == "CornerOptions.ReliefSize") return new object();
+                if (path == "ApplyAutoMitering") return "synthetic-miter";
+                if (path == "MiterGap.Value") return 0.125;
+                if (path == "CornerOptions.CornerReliefShape") return "synthetic-round";
+                if (path == "CornerOptions.CornerReliefSize.Value") return 0.25;
+                if (path == "CornerOptions.CornerReliefSize") return new object();
                 throw new InvalidOperationException("missing");
             });
-            Check(cornerValues.Contains("CornerOptions.MiterType=synthetic-miter"), "corner kind retained");
-            Check(cornerValues.Contains("CornerOptions.GapSize.Value=0.125"), "corner gap parameter value retained");
-            Check(cornerValues.Contains("CornerOptions.ReliefShape=synthetic-round"), "corner shape retained");
-            Check(cornerValues.Contains("CornerOptions.ReliefSize.Value=0.25"), "corner size parameter value retained");
-            Check(cornerValues.Contains("CornerOptions.ReliefSize=read"), "corner COM objects are not stringified");
+            Check(cornerValues.Contains("ApplyAutoMitering=synthetic-miter"), "corner kind retained");
+            Check(cornerValues.Contains("MiterGap.Value=0.125"), "corner gap parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefShape=synthetic-round"), "corner shape retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefSize.Value=0.25"), "corner size parameter value retained");
+            Check(cornerValues.Contains("CornerOptions.CornerReliefSize=read"), "corner COM objects are not stringified");
             var cornerReads = new List<string>();
             string corner = ModelBuilder.FeatureReadRefusal("CornerRoundFeature", delegate(string path) {
                 cornerReads.Add(path);

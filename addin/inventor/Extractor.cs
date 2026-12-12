@@ -764,8 +764,25 @@ namespace Dutchman.Export.Inv
                                 reliefReach += Convert.ToDouble(reliefRule.Get(field), System.Globalization.CultureInfo.InvariantCulture) / 10;
                         double reach = height + 2 * radius
                             + 2 * ParameterValue(Property(sheet, "Thickness")) + reliefReach;
+                        bool meeting = false;
+                        for (int a = 0; a < ends.Count; a += 2)
+                            for (int b = a + 2; b < ends.Count; b += 2)
+                                meeting |= FlangeCompatibility.Meet(ends[a], ends[a + 1], ends[b], ends[b + 1]);
+                        if (meeting)
+                        {
+                            try
+                            {
+                                JObj corner = FlangeCompatibility.ResolveCorner(
+                                    delegate(string field) { return ReadFlangeField(d, field, field); },
+                                    delegate(object value) { return ParameterValue(value); });
+                                reliefRule.Add("gap", corner.Get("gap"));
+                                parameters.Add("corner_relief_shape", corner.Get("corner_relief_shape"))
+                                    .Add("corner_relief", corner.Get("corner_relief"));
+                            }
+                            catch (Exception ex) { throw new UnsupportedException("flange corner: " + ex.Message); }
+                        }
                         try { FlangeCompatibility.RequireIndependentEdges(ends,
-                            Convert.ToDouble(parameters.Get("angle"), System.Globalization.CultureInfo.InvariantCulture) * Math.PI / 180, reach); }
+                            Convert.ToDouble(parameters.Get("angle"), System.Globalization.CultureInfo.InvariantCulture) * Math.PI / 180, reach, meeting); }
                         catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                     }
                     return found;

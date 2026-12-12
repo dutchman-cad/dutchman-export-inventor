@@ -458,6 +458,19 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     {
         return Err("flange: unrecognized position, height datum, direction, or relief".into());
     }
+    if p.get("corner_relief_shape").is_some() || p.get("corner_relief").is_some() {
+        if !matches!(str_of(p, "corner_relief_shape"), Some("round" | "tear"))
+            || need_num(p, "corner_relief", "flange corner")? <= 0.0
+        {
+            return Err("flange corner relief has no exact mapping".into());
+        }
+        let rule = item
+            .get("relief_rule")
+            .ok_or("flange corner requires a miter gap rule")?;
+        if need_num(rule, "gap", "flange miter")? < 0.0 {
+            return Err("flange miter gap must be nonnegative".into());
+        }
+    }
     let allowed = [
         "type",
         "height",
@@ -469,6 +482,8 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         "bend_relief_shape",
         "flip",
         "name",
+        "corner_relief_shape",
+        "corner_relief",
     ];
     if p.as_object()
         .ok_or("flange: parameters must be an object")?

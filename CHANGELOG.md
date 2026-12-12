@@ -11,6 +11,8 @@ All notable changes to this project are listed here.
 
 ### Docs
 
+- Describe supported flange miters and relief refusals in docs/inventor-flange-corners.md.
+
 - Record the source-data requirements for exact flange corner mapping in docs/inventor-flange-corners.md.
 
 - Document source release installation for Inventor 2016 or newer in README.md. See docs/install.md.
@@ -20,6 +22,8 @@ All notable changes to this project are listed here.
 - Read separate slider and cylindrical joint limit switches; keep hidden occurrences at their stored placements and report visibility loss. Retain named Angle and Tangent refusals. See docs/assembly-relation-capabilities.md.
 
 ### Formats
+
+- Export meeting full-width flange edges with automatic miter gaps and round or tear corner relief.
 
 - Preserve available Inventor corner option values and parameter values in flange refusal diagnostics. See docs/inventor-flange-corners.md.
 

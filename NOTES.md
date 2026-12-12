@@ -1,23 +1,16 @@
-# Flange corner lane
+# Flange corner mapping
 
-Done: inspected the requested private model/log records and the released
-SolidCraft 0.61 sheet.flange command schema. No private fixture files or numeric
-fixture data were copied into the repository. Added diagnostic capture of scalar
-corner choices and nested gap/size parameter values, synthetic unit assertions,
-and capability documentation.
+Implemented definition-level ApplyAutoMitering and MiterGap reads with actual
+CornerOptions.CornerReliefShape and CornerReliefSize members. Round and tear map
+to feature overrides; square remains a named refusal because rectangular relief
+has no established exact equivalence. Attachment rollback is preserved.
 
-Blocked: exact corner mappings and mapped-kind synthetic goldens. All requested
-model records report CornerOptions.MiterType, GapSize, ReliefShape, and ReliefSize
-as unavailable. The logs contain export progress, not additional corner options.
-Inventor cannot run here. SolidCraft overlap joins additionally require source rim
-identities. The available evidence does not establish any exact miter, gap,
-overlap, or relief equivalence. The named interacting-corner refusal is retained;
-no recipe is claimed fixed. Windows recapture through the installed interop is
-required before implementing those mappings.
+Shared changes to mirror to Fusion: solidcraft-emit accepts validated round/tear
+corner overrides with an explicit nonnegative gap in relief_rule. Added the
+synthetic sheet_flange_corner model, golden, and golden test. The schema uses
+existing open parameters and relief_rule objects.
 
-Shared mirror: no changes to solidcraft-emit, model-schema, tests/models, or
-tests/golden; no Fusion mirror needed.
-
-Validation: git diff --check passed. C# assertions added but not executed locally;
-the draft's Windows CI must compile and run the add-in core test harness. No cargo,
-Inventor run, or buildq job was started.
+Validation: SolidCraft 0.61 replay of the new golden exited 0. C# fake-object
+assertions cover gap/size units, supported shapes, unsupported shapes, disabled
+auto-mitering, and endpoint clearance. Rust and C# test execution remains for CI;
+no cargo build or test was run on fleet.
