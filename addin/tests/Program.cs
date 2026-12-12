@@ -1235,12 +1235,56 @@ namespace Dutchman.Export.Tests
                 Check(SurfaceCompatibility.Refusal(type).Contains(type), "surface refusal names feature");
         }
 
+        // Models a 2016 collection with a broken/empty enumerator but valid Item.
+        private sealed class FoldBends : System.Collections.IEnumerable
+        {
+            public bool RolledBack;
+            public bool ThrowItem;
+            public object[] Values = new object[] { new object(), new object() };
+            public int Count { get { return RolledBack ? 0 : Values.Length; } }
+            public object Item(int index)
+            {
+                if (ThrowItem) throw new InvalidOperationException("COM Item failed");
+                return Values[index - 1];
+            }
+            public System.Collections.IEnumerator GetEnumerator()
+            { return new object[0].GetEnumerator(); }
+        }
+
         public static int Main()
 
         {
             foreach (bool foldBack in new[] { false, true })
             {
                 string operation = foldBack ? "refold" : "unfold";
+                FoldBends fake = new FoldBends();
+                List<object> snapshot = SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack);
+                fake.RolledBack = true;
+                Check(snapshot.Count == 2 && Object.ReferenceEquals(snapshot[0], fake.Values[0]),
+                    operation + " indexed selection survives rollback and empty enumerator");
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("not supported yet"),
+                    operation + " empty selection is not assumed to mean all bends");
+                fake.RolledBack = false;
+                fake.ThrowItem = true;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("Bends selection"),
+                    operation + " unreadable indexed item refused");
+                fake.ThrowItem = false;
+                fake.Values[1] = fake.Values[0];
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("duplicate"),
+                    operation + " duplicate selection refused");
+                fake.Values[1] = null;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("null"),
+                    operation + " null selection refused");
+                int reads = 0;
+                Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
+                    delegate { return ++reads == 1 ? 1 : 2; },
+                    delegate(int i) { return new object(); }, foldBack); }).Contains("changed"),
+                    operation + " unstable selection refused");
                 SheetFoldCompatibility.RequireAllBends(3, 3, true, foldBack);
                 Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 2, false, foldBack); }).Contains("sheet." + operation),
                     operation + " partial selection names unavailable command capability");
