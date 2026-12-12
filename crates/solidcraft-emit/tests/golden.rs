@@ -651,8 +651,83 @@ fn assembly_suppressed_unresolved_reference_is_not_dereferenced() {
     assert!(emit(&model).is_ok());
 }
 
+/// The commands of a script, without its visibility commands.
+fn without_visibility(script: &Value) -> Vec<Value> {
+    script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["command"] != "browser.visibility")
+        .cloned()
+        .collect()
+}
+
+fn visibility_commands(script: &Value) -> Vec<&Value> {
+    script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["command"] == "browser.visibility")
+        .collect()
+}
+
 #[test]
-fn assembly_hidden_occurrence_keeps_geometry_with_info() {
+fn hidden_body_matches_golden() {
+    check("hidden_body");
+}
+
+#[test]
+fn assembly_hidden_matches_golden() {
+    check("assembly_hidden");
+}
+
+#[test]
+fn hidden_named_body_is_hidden_without_a_note() {
+    let mut model = read(repo_root().join("tests/models/hidden_body.json"));
+    let hidden = emit(&model).unwrap();
+    model["bodies"][0]["visible"] = json!(true);
+    let visible = emit(&model).unwrap();
+    assert_eq!(
+        without_visibility(&hidden.script),
+        without_visibility(&visible.script)
+    );
+    assert!(visibility_commands(&visible.script).is_empty());
+    assert_eq!(visibility_commands(&hidden.script).len(), 1);
+    assert!(hidden.infos.is_empty() && hidden.warnings.is_empty());
+}
+
+#[test]
+fn hidden_occurrence_keeps_geometry_and_is_hidden_without_a_note() {
+    let mut model = read(repo_root().join("tests/models/assembly_hidden.json"));
+    let hidden = emit(&model).unwrap();
+    model["assembly"]["occurrences"][1]["visible"] = json!(true);
+    let visible = emit(&model).unwrap();
+    assert_eq!(
+        without_visibility(&hidden.script),
+        without_visibility(&visible.script)
+    );
+    assert!(visibility_commands(&visible.script).is_empty());
+    assert!(hidden.warnings.is_empty() && hidden.infos.is_empty());
+}
+
+#[test]
+fn hidden_parent_hides_every_part_below_it() {
+    let mut model = read(repo_root().join("tests/models/assembly_hidden.json"));
+    model["assembly"]["occurrences"] = json!([{
+        "name": "sub", "suppressed": false, "visible": false, "grounded": false,
+        "matrix_mm": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+        "children": model["assembly"]["occurrences"].clone()
+    }]);
+    let hidden = emit(&model).unwrap();
+    let names: Vec<_> = visibility_commands(&hidden.script)
+        .iter()
+        .flat_map(|c| c["params"]["items"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(names.len(), 2);
+}
+
+#[test]
+fn assembly_hidden_occurrence_without_body_names_stays_visible_with_info() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
     let visible = emit(&model).unwrap();
     model["assembly"]["occurrences"][0]["visible"] = json!(false);
@@ -666,7 +741,7 @@ fn assembly_hidden_occurrence_keeps_geometry_with_info() {
 }
 
 #[test]
-fn hidden_body_in_referenced_part_is_informational() {
+fn hidden_unnamed_body_in_referenced_part_stays_visible_with_info() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
     let visible = emit(&model).unwrap();
     for (_, document) in model["assembly"]["documents"].as_object_mut().unwrap() {
@@ -691,7 +766,7 @@ fn hidden_parent_keeps_nested_geometry_with_info() {
     model["assembly"]["occurrences"][0]["visible"] = json!(false);
     let hidden = emit(&model).unwrap();
     assert_eq!(hidden.script, visible.script);
-    assert_eq!(hidden.infos.len(), 1);
+    assert_eq!(hidden.infos.len(), 2);
 }
 
 #[test]

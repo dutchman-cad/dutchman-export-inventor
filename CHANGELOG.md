@@ -16,7 +16,7 @@ All notable changes to this project are listed here.
 
 ### Formats
 
-- Keep hidden Inventor solid bodies and occurrences in exported geometry, with named Info notes when exported visible. See docs/visibility.md.
+- Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
 
 - Clarify the Inventor angle refusal after reviewing SolidCraft 0.61 relation semantics; retain tangent and disconnected new-body refusals. See docs/assembly-relation-capabilities.md.
 
