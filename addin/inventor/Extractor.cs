@@ -1007,10 +1007,7 @@ namespace Dutchman.Export.Inv
             {
                 if ((long)definition.HemType != 75265)
                     throw new UnsupportedException(HemCompatibility.Refusal(name, feature));
-                // Single hems matched Inventor's volume and area but landed 5 mm out of place on
-                // every compared part, so they stay refused until their placement is verified.
-                if (!HemCompatibility.SinglePlacementVerified)
-                    throw new UnsupportedException("hem " + name + ": single hem not verified yet: its placement does not match Inventor's");
+                HemCompatibility.RequireVerifiedPlacement(name);
                 HemCompatibility.RequireFullEdge(definition.WidthExtentType.ToString());
                 object single = definition.HemTypeDefinition;
                 JObj parameters = HemCompatibility.Dimensions(

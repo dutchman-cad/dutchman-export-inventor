@@ -1,7 +1,8 @@
 # Inventor single hems
 
-Inventor 2016 single hems with `kEdgeWidthExtent` export as SolidCraft 0.61
-`sheet.hem`. Double, teardrop, and rolled hems are refused by name because
+Inventor 2016 single hems are currently refused because their placement is
+unverified. The candidate mapping below targets SolidCraft `sheet.hem`; it is
+not enabled. See [inventor-hems.md](inventor-hems.md) for placement evidence. Double, teardrop, and rolled hems are refused by name because
 SolidCraft's hem is single only. Offset, centered, from/to, and other partial
 widths are also refused. Curved attachment edges are refused.
 
