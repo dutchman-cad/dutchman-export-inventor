@@ -1480,10 +1480,35 @@ namespace Dutchman.Export.Tests
         private static void HemTests()
         {
             HemCompatibility.RequireSingle(75265);
-            Check(!HemCompatibility.SinglePlacementVerified, "single hems stay refused until their placement is verified");
-            string placement = Refusal(delegate { HemCompatibility.RequireVerifiedPlacement("Synthetic single hem"); });
-            Check(placement.Contains("Synthetic single hem") && placement.Contains("not supported yet"),
-                "single placement refusal names the feature and unsupported option");
+            Check(HemCompatibility.SinglePlacementVerified, "guarded single placement verified");
+            HemCompatibility.RequireVerifiedPlacement("Synthetic single hem");
+            foreach (double gapMm in new[] { 1.0, 4.0 })
+            foreach (bool flip in new[] { false, true })
+            {
+                JObj flange = new JObj().Add("position", "inside").Add("height_from", "outer")
+                    .Add("flip", false).Add("angle", 90.0).Add("height", 30.0)
+                    .Add("edges", new JArr(new JArr(12.0, 0.0, 2.0)));
+                JObj row = new JObj().Add("kind", "sheet_flange").Add("suppressed", false).Add("parameters", flange);
+                JObj hem = HemCompatibility.Dimensions(1.0, gapMm / 10, 0.2, flip)
+                    .Add("edges", new JArr(new JArr(12.0, 0.0, 30.0)));
+                Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, true); }).Contains("not supported yet"), "suppressed hem refused");
+                Near((double)flange.Get("height"), 30, "refusal leaves flange intact");
+                foreach (string option in new[] { "position", "height_from", "angle", "flip" })
+                {
+                    object original = flange.Get(option);
+                    flange.Add(option, "unverified");
+                    Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, false); }).Contains("not supported yet"), "hem placement option refused: " + option);
+                    Near((double)flange.Get("height"), 30, "option refusal leaves height intact");
+                    flange.Add(option, original);
+                }
+                HemCompatibility.CorrectUprightFlange(row, hem, 2, false);
+                Near((double)flange.Get("height"), 30 - 2 - gapMm / 2, "hem envelope inside flange height");
+                Near((double)hem.Get("length"), 10, "return leg preserves source material");
+                Check((bool)hem.Get("flip") == flip, "fold side retained");
+                ((JArr)((JArr)hem.Get("edges"))[0])[0] = 13.0;
+                Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(row, hem, 2, false); }).Contains("attachment"), "mismatched attachment refused");
+            }
+            Check(Refusal(delegate { HemCompatibility.CorrectUprightFlange(null, new JObj(), 2, false); }).Contains("not supported yet"), "missing flange refused");
             HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
             HemCompatibility.RequireFullEdge("20751");
             // Derivation: Inventor Length 8 mm, gap g, thickness 2 mm -> SolidCraft length 8 - 2 - g/2.
