@@ -1502,3 +1502,60 @@ fn remove_without_exact_body_correspondence_refuses_by_name() {
         && w.contains("Detached solid")
         && w.contains("no exact exported body identity")));
 }
+
+// Retain Fusion's original first-occurrence scenarios under the shared Info
+// contract: unknown target names cannot be hidden, but geometry is preserved.
+#[test]
+fn assembly_hidden_occurrence_reports_by_name() {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let visible = emit(&model).unwrap();
+    model["assembly"]["occurrences"][0]["visible"] = json!(false);
+    let hidden = emit(&model).unwrap();
+    assert_eq!(hidden.script, visible.script);
+    assert!(hidden.warnings.is_empty());
+    assert!(hidden
+        .infos
+        .iter()
+        .any(|s| s.contains("block: hidden occurrence exported visible")));
+}
+
+#[test]
+fn assembly_hidden_occurrence_refuses_by_name() {
+    // Visibility loss is informational rather than a geometry refusal, and
+    // must still identify the leaf below an invisible assembly occurrence.
+    let mut model = read(repo_root().join("tests/models/assembly_nested.json"));
+    let visible = emit(&model).unwrap();
+    model["assembly"]["occurrences"][0]["visible"] = json!(false);
+    let hidden = emit(&model).unwrap();
+    assert_eq!(hidden.script, visible.script);
+    assert!(hidden.warnings.is_empty());
+    assert_eq!(hidden.infos.len(), 2);
+    assert!(hidden
+        .infos
+        .iter()
+        .all(|s| s.contains("hidden occurrence exported visible")));
+}
+
+#[test]
+fn named_first_occurrence_hides_only_its_own_bodies() {
+    let mut model = read(repo_root().join("tests/models/assembly_hidden.json"));
+    model["assembly"]["occurrences"][0]["visible"] = json!(false);
+    model["assembly"]["occurrences"][1]["visible"] = json!(true);
+    let hidden = emit(&model).unwrap();
+    let visibility = visibility_commands(&hidden.script);
+    assert_eq!(visibility.len(), 1);
+    assert_eq!(
+        visibility[0]["params"],
+        json!({
+            "items": ["Plate__component_1"], "visible": false
+        })
+    );
+    assert!(hidden.warnings.is_empty() && hidden.infos.is_empty());
+    model["assembly"]["occurrences"][0]["visible"] = json!(true);
+    let visible = emit(&model).unwrap();
+    assert_eq!(
+        without_visibility(&hidden.script),
+        without_visibility(&visible.script)
+    );
+    assert!(visibility_commands(&visible.script).is_empty());
+}

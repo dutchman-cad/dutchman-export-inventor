@@ -1359,7 +1359,8 @@ fn flatten_placements(
             let mut leaf = item.clone();
             leaf["name"] = json!(name);
             leaf["matrix_mm"] = json!(world);
-            // A hidden parent hides everything below it.
+            // Propagate ancestor visibility through every nesting level, including
+            // visible children of a hidden assembly occurrence.
             leaf["visible"] = json!(shown);
             leaves.push(leaf);
         } else {
