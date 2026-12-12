@@ -246,8 +246,14 @@ namespace Dutchman.Export.Inv
                 catch (Exception ex) { refusals.Add((string)occ.Name + ": resolved placement unavailable: " + ex.Message); volumeUnverifiable = true; continue; }
                 operation = "ComponentOccurrence " + occ.Name + ": BOMStructure"; Progress.Report(operation);
                 // Reference geometry is emitted as solids by the target but excluded from Inventor mass.
-                if (occ.BOMStructure == BOMStructureEnum.kReferenceBOMStructure)
-                    refusals.Add(occ.Name + ": reference occurrence cannot preserve assembly mass; exclude it or use a normal BOM structure before exporting");
+                // occ is dynamic and Inventor 2016 returns BOMStructure as an int, so compare as ints;
+                // an unreadable value is treated as not set, like the reads below.
+                try
+                {
+                    if ((int)occ.BOMStructure == (int)BOMStructureEnum.kReferenceBOMStructure)
+                        refusals.Add(occ.Name + ": reference occurrence cannot preserve assembly mass; exclude it or use a normal BOM structure before exporting");
+                }
+                catch (Exception) { }
                 // Inventor 2016 throws E_FAIL reading these on some occurrences; both only add a
                 // refusal when set, so an unreadable value is treated as not set.
                 operation = "ComponentOccurrence " + occ.Name + ": AppearanceSourceType"; Progress.Report(operation);
