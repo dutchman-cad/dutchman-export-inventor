@@ -7,7 +7,7 @@ we will work out how it fits.
 ## The merge gate: a recorded smoke run
 
 GitHub runners have no Inventor. CI builds and tests the pure logic and the Rust program, but the
-part that talks to Inventor can only be checked on a machine with Inventor 2016. So a pull request that
+part that talks to Inventor can only be run on a machine with Inventor. So a pull request that
 touches `addin/inventor/`, `addin/batch/`, or the `.addin` manifest is merged only with a **recorded smoke
 run** in the pull request: what was run, on which part files, and the result.
 
