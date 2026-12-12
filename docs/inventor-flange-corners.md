@@ -1,25 +1,21 @@
 # Inventor flange corners
 
-Interacting flange edges remain refused. Missing corner members are not default
-settings, and bend-end relief is not corner relief.
+Full-width edges sharing an endpoint can be exported together at 90 degrees when
+`Definition.ApplyAutoMitering` is true. SolidCraft closes meeting bends with the
+rule's gap. The exporter reads `Definition.MiterGap.Value` in centimeters and
+writes millimeters to a dedicated flange rule, preserving its bend relief.
+Attachment edges are still read with the end of part rolled back before the
+feature; the stored definition's empty Edges collection is not used.
 
-The SolidCraft 0.61 `sheet.flange` schema provides `corner_relief_shape`
-(`notch`, `round`, `rectangular`, `tear`) and `corner_relief` (size across).
-Its `corners` array provides `butt`, `partial_overlap`, and `full_overlap` joins,
-with `gap`, `overlap`, and mandatory `covering` and `covered` source rim names.
-These join kinds do not establish an Inventor miter equivalence by themselves.
-An exact translation needs source corner settings, their resolved style defaults,
-measurement conventions, and the correspondence between source edges and rims.
-Do not infer these from a feature name or an unavailable property.
+`Definition.CornerOptions.CornerReliefShape` maps round (28417) to `round` and
+tear (28419) to `tear`. `CornerReliefSize.Value` becomes the per-feature
+`corner_relief` in millimeters. Auto-mitering off is refused by name. Square
+(28418) is refused by name: the SolidCraft reference lists `rectangular` but does
+not establish that its geometry matches Inventor square relief. Other relief
+values and unreadable members are also refused rather than defaulted.
 
-Flange refusal diagnostics now retain readable scalar `CornerOptions` values,
-and separately probe the `Value` members of gap and relief-size parameters.
-Numbers in these diagnostics use invariant culture and remain in source database
-units; they are diagnostic evidence, not normalized command parameters. COM
-objects are reported as `read`, without calling their `ToString` methods.
+Nonmeeting edges retain the clearance proof. Partial widths, curved edges, and
+multi-edge angles other than 90 degrees retain their named refusals.
 
-A Windows recapture must expose the actual corner settings (using the installed
-Inventor interop when late-bound members are unavailable). Until those settings
-and their geometry semantics are established, there are no verified corner kinds
-to add to the synthetic export goldens. Independent edges retain their existing
-clearance proof and supported behavior.
+The synthetic `sheet_flange_corner` model and golden exercise meeting edges with
+a round relief and a dedicated gap rule. SolidCraft 0.61 replay exited 0.

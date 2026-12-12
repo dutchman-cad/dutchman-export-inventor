@@ -88,10 +88,10 @@ namespace Dutchman.Export
             var paths = new List<string> {
                 "BendRadius", "BendOptions.ReliefShape", "BendOptions.ReliefWidth",
                 "BendOptions.ReliefDepth", "EdgeSet.ExtentType", "EdgeSet.WidthExtent",
-                "EdgeSet.Offset", "CornerOptions.MiterType", "CornerOptions.GapSize",
-                "CornerOptions.ReliefShape", "CornerOptions.ReliefSize",
-                "CornerOptions.MiterType.Value", "CornerOptions.GapSize.Value",
-                "CornerOptions.ReliefSize.Value"
+                "EdgeSet.Offset", "ApplyAutoMitering", "MiterGap",
+                "CornerOptions.CornerReliefShape", "CornerOptions.CornerReliefSize",
+                "MiterGap.Value",
+                "CornerOptions.CornerReliefSize.Value"
             };
             if (contour) paths.AddRange(new[] { "Profile", "Edge", "Face", "Edges",
                 "Extent", "Extent.Distance", "Extent.Direction" });
@@ -107,7 +107,8 @@ namespace Dutchman.Export
                     object value = read(path);
                     // Avoid COM ToString (often only System.__ComObject) and do not
                     // serialize source geometry or unconverted CAD parameters.
-                    bool corner = path.StartsWith("CornerOptions.", StringComparison.Ordinal);
+                    bool corner = path.StartsWith("CornerOptions.", StringComparison.Ordinal)
+                        || path.StartsWith("MiterGap", StringComparison.Ordinal) || path == "ApplyAutoMitering";
                     bool scalar = value is string || value is bool || value is Enum
                         || value is byte || value is short || value is int || value is long
                         || value is float || value is double || value is decimal;
