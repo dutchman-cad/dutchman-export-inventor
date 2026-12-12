@@ -5,11 +5,9 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
-- Select interior points for Inventor profiles bounded by ellipses, elliptical arcs and splines, using chords with a proven deviation bound. See docs/inventor-sketch-nurbs.md.
-- Correct Inventor 2016 curve bindings and retain exact NURBS profile loops. See docs/inventor-sketch-nurbs.md.
-- Export exact Inventor sketch NURBS where geometry is available, with named refusals for unsupported forms. See docs/inventor-sketch-nurbs.md.
+- Export Inventor sketch ellipses, elliptical arcs, and splines as exact curves, including profiles they bound; unsupported forms get a named refusal. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
-- Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry. See docs/shared-union.md.
+- Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
 - Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
 
 - Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
