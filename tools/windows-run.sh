@@ -14,7 +14,7 @@ if [[ ${1:-} == --inputs-from ]]; then from=${2:-}; shift 2 || true; [[ $from =~
 tag=$1
 [[ $tag =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d "$root/.lane/windows-run.XXXXXX"); trap 'rm -rf "$work"' EXIT
 manifest="$work/ids-$tag.txt"
 # Validate the entire set before uploading anything. No paths or ambiguous ids.
 python3 -I - "$2" "$3" "$manifest" "$dry" <<'PY'
@@ -24,11 +24,11 @@ ids=[]
 for line in pathlib.Path(src).read_text().splitlines():
     for token in re.split(r'[\s,]+', line.split('#')[0].strip()):
         if not token: continue
-        if not re.fullmatch(r'[A-Za-z0-9_-]+(?:\.(?:ipt|iam))?', token, re.I):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+(?:\.(?:ipt|iam|idw))?', token, re.I):
             raise SystemExit('invalid recipe id')
         p=pathlib.Path(folder)/token
         if not p.suffix:
-            p=p.with_suffix('.ipt') if p.with_suffix('.ipt').is_file() else p.with_suffix('.iam')
+            p=next((p.with_suffix(ext) for ext in ('.ipt', '.iam', '.idw') if p.with_suffix(ext).is_file()), p)
         if not p.is_file(): raise SystemExit('missing input: '+token)
         if p.name not in ids: ids.append(p.name)
 if not ids: raise SystemExit('empty fixture set')
@@ -55,7 +55,7 @@ else
   have=''
   if [[ -n $from ]]; then
     # top-level parts and assemblies, plus each iPart factory's member folder (<factory>\\<factory>-NN.ipt): assemblies reference the member
-    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam' } | Copy-Item -Destination '$base'; Get-ChildItem \$s -Directory | Where-Object { \$_.Name -match '^[A-Za-z0-9_-]+\$' -and @(Get-ChildItem \$_.FullName -Filter *.ipt).Count } | Copy-Item -Destination '$base' -Recurse }" >/dev/null
+    wr "\$s='C:\\FixtureOut\\invexp-$from'; if (Test-Path \$s) { Get-ChildItem \$s -File | Where-Object { \$_.Extension -in '.ipt','.iam','.idw' } | Copy-Item -Destination '$base'; Get-ChildItem \$s -Directory | Where-Object { \$_.Name -match '^[A-Za-z0-9_-]+\$' -and @(Get-ChildItem \$_.FullName -Filter *.ipt).Count } | Copy-Item -Destination '$base' -Recurse }" >/dev/null
     have=$(wr "Get-ChildItem '$base' -File | ForEach-Object { \$_.Name + ' ' + \$_.Length }" | tr -d '\r')
   fi
 fi

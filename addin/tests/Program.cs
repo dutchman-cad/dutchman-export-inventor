@@ -1235,6 +1235,65 @@ namespace Dutchman.Export.Tests
                 Check(SurfaceCompatibility.Refusal(type).Contains(type), "surface refusal names feature");
         }
 
+        public sealed class DrawingFake
+        {
+            public string DisplayName = "Example.idw";
+            public StylesFake StylesManager = new StylesFake();
+            public object[] Sheets;
+        }
+        public sealed class StylesFake { public StandardFake ActiveStandardStyle = new StandardFake(); }
+        public sealed class StandardFake { public bool FirstAngleProjection = true; }
+        public sealed class SheetFake
+        {
+            public string Name = "Main";
+            public double Width = 42, Height = 29.7;
+            public object[] DrawingViews = new object[0], DrawingDimensions = new object[0];
+        }
+        public sealed class ViewFake
+        {
+            public string Name = "Front", ViewType = "kStandardDrawingViewType";
+            public double Scale = 0.5;
+            public PointFake Position = new PointFake();
+            public CameraFake Camera = new CameraFake();
+            public DescriptorFake ReferencedDocumentDescriptor = new DescriptorFake();
+        }
+        public sealed class PointFake { public double X = 12, Y = 8; }
+        public sealed class CameraFake { public string ViewOrientationType = "kFrontViewOrientation"; }
+        public sealed class DescriptorFake
+        {
+            public bool ReferenceMissing = false, ReferenceSuppressed = false;
+            public DocumentFake ReferencedDocument = new DocumentFake();
+        }
+        public sealed class DocumentFake { public string FullFileName = "C:/models/part.ipt"; }
+        public sealed class DimensionFake { public string Type = "kLinearGeneralDimensionObject"; }
+        private static void DrawingTests()
+        {
+            var view = new ViewFake();
+            var first = new SheetFake { DrawingViews = new object[] { view } };
+            var doc = new DrawingFake { Sheets = new object[] { first, new SheetFake { Name = "Portrait", Width = 21, Height = 29.7 } } };
+            JObj root = new Dutchman.Export.Inv.DrawingExtractor().Extract(doc);
+            JObj drawing = (JObj)root.Get("drawing");
+            JArr sheets = (JArr)drawing.Get("sheets");
+            JObj sheet = (JObj)sheets[0];
+            JObj v = (JObj)((JArr)sheet.Get("views"))[0];
+            Check((string)drawing.Get("projection") == "first", "drawing projection");
+            Check((double)sheet.Get("width_mm") == 420 && (string)((JObj)sheets[1]).Get("name") == "Portrait", "drawing paper and order");
+            Check((string)v.Get("orientation") == "front" && (string)v.Get("scale") == "0.5:1", "drawing orientation and scale");
+            Check(((double[])v.Get("position_mm"))[0] == 120, "drawing paper centimetres to millimetres");
+            Check((string)v.Get("source_model") == "C:/models/part.ipt", "drawing resolved source retained");
+            foreach (string kind in new[] { "kProjectedDrawingViewType", "kSectionDrawingViewType" })
+            {
+                view.ViewType = kind;
+                string json = Json.Write(new Dutchman.Export.Inv.DrawingExtractor().Extract(doc), false);
+                Check(json.Contains("Main/Front") && json.Contains("generated parent IDs"), "dependent drawing view named refusal");
+            }
+            view.ViewType = "kStandardDrawingViewType";
+            view.ReferencedDocumentDescriptor.ReferenceMissing = true;
+            first.DrawingDimensions = new object[] { new DimensionFake() };
+            string refused = Json.Write(new Dutchman.Export.Inv.DrawingExtractor().Extract(doc), false);
+            Check(refused.Contains("Main/Front: unresolved") && refused.Contains("Main/dimension-1") && refused.Contains("generated view IDs"), "broken reference and dimension named refusals");
+        }
+
         public static int Main()
 
         {

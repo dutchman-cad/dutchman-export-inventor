@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $core = @(Get-ChildItem (Join-Path $PSScriptRoot 'core') -Filter *.cs | % { $_.FullName })
 if ($Test) {
   $exe = Join-Path $Out 'core-tests.exe'
-  & $csc /nologo /langversion:5 /target:exe /out:$exe /warn:4 /warnaserror+ /r:Microsoft.CSharp.dll $core (Join-Path $PSScriptRoot 'inventor\StoredBodyTransfer.cs') (Join-Path $PSScriptRoot 'inventor\FlexiblePlacement.cs') (Join-Path $PSScriptRoot 'tests\Program.cs')
+  & $csc /nologo /langversion:5 /target:exe /out:$exe /warn:4 /warnaserror+ /r:Microsoft.CSharp.dll $core (Join-Path $PSScriptRoot 'inventor\StoredBodyTransfer.cs') (Join-Path $PSScriptRoot 'inventor\FlexiblePlacement.cs') (Join-Path $PSScriptRoot 'inventor\DrawingExtractor.cs') (Join-Path $PSScriptRoot 'tests\Program.cs')
   if ($LASTEXITCODE -ne 0) { throw 'tests did not compile' }
   & $exe
   if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }

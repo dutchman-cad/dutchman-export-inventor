@@ -8,7 +8,7 @@ namespace Dutchman.Export.Inv
     /// <summary>
     /// A command-line entry point for tests: attach to the Inventor that is already running, open one part (hidden),
     /// export it, and close only that document.
-    ///   dutchman-export-inventor-batch.exe DOCUMENT.ipt|DOCUMENT.iam OUT-BASE [--emit]
+    ///   dutchman-export-inventor-batch.exe DOCUMENT.ipt|DOCUMENT.iam|DOCUMENT.idw OUT-BASE [--emit]
     /// writes OUT-BASE.model.json (and with --emit the script via the module program).
     /// It never starts or quits Inventor and never closes a document it did not open.
     /// </summary>
@@ -19,7 +19,7 @@ namespace Dutchman.Export.Inv
         {
             if (args.Length < 2)
             {
-                Console.Error.WriteLine("usage: dutchman-export-inventor-batch DOCUMENT.ipt|DOCUMENT.iam OUT-BASE [--emit]");
+                Console.Error.WriteLine("usage: dutchman-export-inventor-batch DOCUMENT.ipt|DOCUMENT.iam|DOCUMENT.idw OUT-BASE [--emit]");
                 return 2;
             }
             string part = Path.GetFullPath(args[0]);
@@ -62,9 +62,9 @@ namespace Dutchman.Export.Inv
                     Console.WriteLine("refdoc " + referenced.FullFileName);
                 operation = "Document.DocumentType"; Progress.Report(operation);
                 DocumentTypeEnum type = doc.DocumentType;
-                if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)
+                if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject && type != DocumentTypeEnum.kDrawingDocumentObject)
                 {
-                    Console.Error.WriteLine("error: not a part or assembly document");
+                    Console.Error.WriteLine("error: not a part, assembly or drawing document");
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;

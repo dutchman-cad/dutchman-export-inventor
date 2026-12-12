@@ -92,7 +92,9 @@ namespace Dutchman.Export.Inv
             r.ScriptPath = scriptPath;
             r.ModelPath = ModelPathFor(scriptPath);
             Extractor x = new Extractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath)));
-            r.Model = doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject
+            r.Model = doc.DocumentType == DocumentTypeEnum.kDrawingDocumentObject
+                ? new DrawingExtractor().Extract((DrawingDocument)doc)
+                : doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject
                 ? new AssemblyExtractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath))).Extract((AssemblyDocument)doc)
                 : x.Extract((PartDocument)doc);
             File.WriteAllText(r.ModelPath, Json.Write(r.Model, true) + "\n", new UTF8Encoding(false));

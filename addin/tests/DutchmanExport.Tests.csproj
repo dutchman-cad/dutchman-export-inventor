@@ -8,6 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\inventor\DrawingExtractor.cs" Link="DrawingExtractor.cs" />
     <Compile Include="..\inventor\FlexiblePlacement.cs" Link="FlexiblePlacement.cs" />
     <Compile Include="..\inventor\StoredBodyTransfer.cs" Link="StoredBodyTransfer.cs" />
     <Reference Include="Microsoft.CSharp" />

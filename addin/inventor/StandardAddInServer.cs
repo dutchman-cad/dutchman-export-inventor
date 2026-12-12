@@ -95,14 +95,15 @@ namespace Dutchman.Export.Inv
             try
             {
                 Document doc = _app.ActiveDocument;
-                PartDocument part = doc as PartDocument;
-                if (part == null)
+                if (doc == null || (doc.DocumentType != DocumentTypeEnum.kPartDocumentObject
+                    && doc.DocumentType != DocumentTypeEnum.kAssemblyDocumentObject
+                    && doc.DocumentType != DocumentTypeEnum.kDrawingDocumentObject))
                 {
-                    MessageBox.Show("Open a part (.ipt) first. Export to SolidCraft reads the feature history of a part.", "Export to SolidCraft");
+                    MessageBox.Show("Open a part (.ipt), assembly (.iam) or drawing (.idw) first.", "Export to SolidCraft");
                     return;
                 }
-                string baseName = Path.GetFileNameWithoutExtension(part.FullFileName ?? "");
-                if (string.IsNullOrEmpty(baseName)) baseName = part.DisplayName;
+                string baseName = Path.GetFileNameWithoutExtension(doc.FullFileName ?? "");
+                if (string.IsNullOrEmpty(baseName)) baseName = doc.DisplayName;
                 using (SaveFileDialog dlg = new SaveFileDialog())
                 {
                     dlg.Title = "Export to SolidCraft";
@@ -112,7 +113,7 @@ namespace Dutchman.Export.Inv
                     // ".solidcraft.json" again; keep the name the user chose and normalize it below.
                     dlg.AddExtension = false;
                     if (dlg.ShowDialog() != DialogResult.OK) return;
-                    ExportResult r = ExportService.Export(_app, (Document)part, ExportService.ScriptPathFor(dlg.FileName));
+                    ExportResult r = ExportService.Export(_app, doc, ExportService.ScriptPathFor(dlg.FileName));
                     string msg = "Model: " + r.ModelPath + "\n";
                     if (r.Emitted) msg += "Script: " + r.ScriptPath + "\n";
                     if (r.Validated.HasValue) msg += r.Validated.Value ? "Checked in SolidCraft: the body matches.\n" : "Checked in SolidCraft: the body does NOT match.\n";

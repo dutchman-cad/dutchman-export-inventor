@@ -138,3 +138,8 @@ See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 Apache-2.0. See `LICENSE`.
 
 Inventor hem coverage and dimension conversion: [single hems](docs/inventor-hem.md). Double, teardrop, rolled, and partial-width hems are refused.
+
+Inventor `.idw` drawings are accepted by the batch exporter and export service.
+The drawing adapter preserves sheet order, paper sizes and base-view metadata.
+Linked model replay, dependent views and dimensions remain refused. See
+[Drawing extraction](docs/drawings.md) for the supported boundary.
