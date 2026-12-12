@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Write Inventor's `kBendPositionOutsideBaseFace` flanges as SolidCraft `inside` with the height and height datum unchanged, which puts the flange where Inventor built it instead of one thickness outside; every other bend position, and angles above 90 degrees, are not supported yet. See docs/inventor-bend-positions.md.
 - Preserve Inventor rational sketch splines of degrees 1 through 9 with exact poles, knots, and weights; retain named refusals for unsupported forms. See docs/inventor-sketch-nurbs.md.
 - Measure Inventor partial flange widths from bend cylinders and export equal setbacks; retain named refusals for unproven spans and unequal-setback direction. See docs/inventor-flange-setbacks.md.
 - Read Inventor unfold and refold bend selections by index before history rollback. Retain exact whole-sheet coverage checks and named refusals. See docs/sheet-unfold.md.

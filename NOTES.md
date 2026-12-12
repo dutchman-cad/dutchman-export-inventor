@@ -41,3 +41,10 @@ Fake tests cover rational quadratic circles, cubics, degree nine, invalid degree
 periodic and unclamped curves, nonpositive weights, and inconsistent rational flags.
 Windows add-in tests and Inventor 2016 X09a/replay verification remain for CI
 and the runtime host; this machine has no .NET or Mono runner.
+
+Inventor flange bend positions
+
+Changed addin/core/ModelBuilder.cs, addin/inventor/Extractor.cs, and addin/tests/Program.cs.
+These read an Inventor-only API, so there is nothing to mirror to the Fusion exporter.
+No changes to crates/solidcraft-emit, model-schema, tests/golden, or tests/models.
+C# tests await Windows CI, and a replay of the corrected script in SolidCraft is still needed.

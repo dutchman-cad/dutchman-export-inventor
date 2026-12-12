@@ -760,18 +760,14 @@ namespace Dutchman.Export.Inv
             {
                 double angleRad = Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture);
                 string datum = extent.HeightDatumType.ToString();
-                if (!contour)
-                    height = ModelBuilder.FlangeHeight(datum, height, angleRad,
-                        ParameterValue(Property((SheetMetalComponentDefinition)f.Parent, "Thickness")));
                 parameters = ModelBuilder.FlangeDimensions(height, angleRad, radius);
                 if (!contour)
                 {
-                    object position = null;
-                    try { position = ReadFlangeField(d, "bend position", "BendPosition", "FlangePosition"); }
-                    catch (UnsupportedException) { }
-                    parameters.Add("position", position == null ? ModelBuilder.FlangeDefaultBendPosition()
-                        : ModelBuilder.FlangeOption("bend position", EnumName(position, "BendPositionEnum")));
-                    parameters.Add("height_from", ModelBuilder.FlangeHeightFrom(datum));
+                    string position;
+                    try { position = fd.BendPosition.ToString(); }
+                    catch (Exception ex) { throw new UnsupportedException("flange bend position could not be read; not supported yet: " + ex.Message); }
+                    parameters.Add("position", ModelBuilder.FlangePosition(position, angleRad));
+                    parameters.Add("height_from", ModelBuilder.FlangeOption("height datum", datum));
                 }
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
