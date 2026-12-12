@@ -818,6 +818,8 @@ namespace Dutchman.Export.Inv
             // The flange consumes its attachment edges, so they exist only with the end of
             // part rolled back to just before the flange. Typed first: the late-bound reads
             // fail on Inventor 2016 even though FlangeDefinition.Edges exists in its interop.
+            List<double[]> flangeEnds = new List<double[]>();
+            List<bool> partialWidths = new List<bool>();
             JArr points = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                     object edges = null;
@@ -838,12 +840,14 @@ namespace Dutchman.Export.Inv
                         Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
                         bool hasOverride;
                         string widthKind = fd.GetWidthExtentType(edge, out hasOverride).ToString();
-                        try { FlangeCompatibility.RequireFullEdgeWidth(widthKind, hasOverride); }
+                        try { partialWidths.Add(FlangeCompatibility.PartialWidth(widthKind)); }
                         catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                         if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
                         LineSegment line = (LineSegment)edge.Geometry;
                         ends.Add(Coordinates(line.StartPoint));
                         ends.Add(Coordinates(line.EndPoint));
+                        flangeEnds.Add(Coordinates(line.StartPoint));
+                        flangeEnds.Add(Coordinates(line.EndPoint));
                         double[] point = PointOn(edge);
                         found.Add(Units.Point3Mm(point[0], point[1], point[2]));
                     }
@@ -859,6 +863,8 @@ namespace Dutchman.Export.Inv
                         for (int a = 0; a < ends.Count; a += 2)
                             for (int b = a + 2; b < ends.Count; b += 2)
                                 meeting |= FlangeCompatibility.Meet(ends[a], ends[a + 1], ends[b], ends[b + 1]);
+                        if (meeting && partialWidths.Contains(true))
+                            throw new UnsupportedException("flange partial width edges meeting at corners: not supported yet");
                         if (meeting)
                         {
                             try
@@ -878,6 +884,60 @@ namespace Dutchman.Export.Inv
                     }
                     return found;
                 });
+            if (partialWidths.Contains(true))
+            {
+                if (partialWidths.Contains(false))
+                    throw new UnsupportedException("flange multiple edges with different width extents: not supported yet");
+                if ((string)reliefRule.Get("bend_relief_shape") != "tear")
+                    throw new UnsupportedException("flange partial width non-Tear bend relief: not supported yet");
+                try
+                {
+                    double[] setbacks = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                            double[] shared = null;
+                            for (int i = 0; i < flangeEnds.Count; i += 2)
+                            {
+                                double[] a = flangeEnds[i], b = flangeEnds[i + 1];
+                                double length = Math.Sqrt(Math.Pow(b[0]-a[0],2) + Math.Pow(b[1]-a[1],2) + Math.Pow(b[2]-a[2],2));
+                                double[] axis = new[] { (b[0]-a[0])/length, (b[1]-a[1])/length, (b[2]-a[2])/length };
+                                List<double[]> spans = new List<double[]>();
+                                foreach (Face face in f.Faces)
+                                {
+                                    Cylinder cylinder = face.Geometry as Cylinder;
+                                    if (cylinder == null) continue;
+                                    double dot = cylinder.AxisVector.X*axis[0] + cylinder.AxisVector.Y*axis[1] + cylinder.AxisVector.Z*axis[2];
+                                    if (Math.Abs(Math.Abs(dot)-1) > 1e-8) continue;
+                                    double bendThickness = ParameterValue(Property(sheet, "Thickness"));
+                                    if (Math.Abs(cylinder.Radius - radius) > 1e-7
+                                        && Math.Abs(cylinder.Radius - radius - bendThickness) > 1e-7)
+                                        throw new InvalidOperationException("flange partial width unexpected bend radius: not supported yet");
+                                    double[] origin = Coordinates(cylinder.BasePoint);
+                                    double along = 0, distance2 = 0;
+                                    for (int k = 0; k < 3; k++) along += (origin[k]-a[k])*axis[k];
+                                    for (int k = 0; k < 3; k++) distance2 += Math.Pow(origin[k]-a[k]-along*axis[k],2);
+                                    double thickness = ParameterValue(Property(sheet, "Thickness"));
+                                    if (Math.Sqrt(distance2) > radius + thickness + 1e-7) continue;
+                                    double lo = Double.PositiveInfinity, hi = Double.NegativeInfinity;
+                                    foreach (Vertex vertex in face.Vertices)
+                                    {
+                                        double[] v = Coordinates(vertex.Point);
+                                        double t = 0;
+                                        for (int k = 0; k < 3; k++) t += (v[k]-a[k])*axis[k];
+                                        lo = Math.Min(lo,t); hi = Math.Max(hi,t);
+                                    }
+                                    spans.Add(new[] { lo, hi });
+                                }
+                                double[] measured = FlangeCompatibility.MeasuredSetbacks(length, spans, null);
+                                if (shared != null && (Math.Abs(shared[0]-measured[0]) > 1e-6 || Math.Abs(shared[1]-measured[1]) > 1e-6))
+                                    throw new InvalidOperationException("flange multiple edges with different setbacks: not supported yet");
+                                shared = measured;
+                            }
+                            return shared;
+                        });
+                    parameters.Add("start_setback", setbacks[0]).Add("end_setback", setbacks[1]);
+                }
+                catch (Exception ex) { throw new UnsupportedException(name + ": flange partial width: not supported yet; " + ex.Message); }
+            }
             parameters.Add("type", "edge").Add("edges", points).Add("flip", flip)
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
             return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")

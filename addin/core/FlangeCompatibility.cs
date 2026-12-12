@@ -13,6 +13,35 @@ namespace Dutchman.Export
                     (hasOverride ? " (per-edge override)" : "") + " has no exact mapping");
         }
 
+        public static bool PartialWidth(string kind)
+        {
+            if (kind == "kEdgeWidthExtent") return false;
+            if (kind == "kOffsetWidthExtent" || kind == "kWidthOffsetWidthExtent"
+                || kind == "kFromToWidthExtent") return true;
+            throw new InvalidOperationException("flange width extent " + kind + ": not supported yet");
+        }
+
+        // Each measured cylinder contributes its axial minimum and maximum in cm.
+        // Require both bend skins to agree; never infer a span from definition offsets.
+        public static double[] MeasuredSetbacks(double length,
+            System.Collections.Generic.IList<double[]> spans, bool? forward)
+        {
+            if (Double.IsNaN(length) || Double.IsInfinity(length) || length <= 0 || spans.Count != 2)
+                throw new InvalidOperationException("flange partial width bend cylinder pair: not supported yet");
+            double lo = spans[0][0], hi = spans[0][1];
+            foreach (double[] span in spans)
+                if (Double.IsNaN(span[0]) || Double.IsNaN(span[1])
+                    || Double.IsInfinity(span[0]) || Double.IsInfinity(span[1])
+                    || Math.Abs(span[0] - lo) > 1e-7 || Math.Abs(span[1] - hi) > 1e-7)
+                    throw new InvalidOperationException("flange partial width inconsistent bend spans: not supported yet");
+            if (lo < -1e-7 || hi > length + 1e-7 || hi - lo <= 1e-7)
+                throw new InvalidOperationException("flange partial width outside attachment edge: not supported yet");
+            double start = Math.Max(0, lo), end = Math.Max(0, length - hi);
+            if (Math.Abs(start - end) > 1e-7 && !forward.HasValue)
+                throw new InvalidOperationException("flange unequal setbacks without proven base thickness growth side: not supported yet");
+            return forward == false ? new[] { end * 10, start * 10 } : new[] { start * 10, end * 10 };
+        }
+
         // Endpoints and reach use Inventor database units (cm). Disjoint expanded
         // boxes prove that neither bends, walls nor end reliefs can meet. Deliberately
         // conservative: proximity is a refusal, not evidence of equivalent miters.
