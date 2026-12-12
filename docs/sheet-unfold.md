@@ -24,3 +24,15 @@ The released 0.61.0 command catalog confirms that `sheet.unfold` accepts only
 identifiers. Selected-bend operations cannot be represented exactly by those
 commands. Synthetic C# coverage checks full, partial, mismatched, and empty
 selections for both operations without depending on Inventor COM.
+
+Inventor 2016 selection reads use the documented feature `Bends` collection's
+one-based `Count`/`Item` access before end-of-part rollback. A COM enumerator
+returning no items is not evidence that no bends were selected. The exporter
+snapshots the selected bend objects first, then reads the input body's bends
+under rollback. Complete identity coverage maps to whole-sheet unfold/refold;
+partial, unreadable, empty, duplicate, null, or changing selections remain named
+“not supported yet” refusals. No undocumented definition properties or implicit
+“empty means all” fallback are used. Fake collections cover indexed reads with
+an empty enumerator, rollback invalidation, and each selection-read refusal.
+Windows Inventor 2016 S11a, S11b, and S12a replay remains required to confirm the
+COM behavior and resulting geometry.

@@ -1,18 +1,47 @@
 using System;
+using System.Collections.Generic;
 
 namespace Dutchman.Export
 {
     /// <summary>SolidCraft 0.61 fold commands have no bend selection parameter.</summary>
     public static class SheetFoldCompatibility
     {
+        // Snapshot before rolling history back: feature selection is state-dependent.
+        // Use Count/Item, not the COM enumerator (which can be empty in 2016).
+        public static List<T> ReadSelection<T>(Func<int> count, Func<int, T> item,
+            bool refold) where T : class
+        {
+            string operation = refold ? "RefoldFeature" : "UnfoldFeature";
+            try
+            {
+                int length = count();
+                if (length <= 0) throw new InvalidOperationException("Bends is empty");
+                List<T> bends = new List<T>();
+                for (int i = 1; i <= length; i++)
+                {
+                    T bend = item(i);
+                    if (bend == null || bends.Contains(bend))
+                        throw new InvalidOperationException("Bends contains a null or duplicate item");
+                    bends.Add(bend);
+                }
+                if (count() != length) throw new InvalidOperationException("Bends changed during read");
+                return bends;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(operation
+                    + " Bends selection not supported yet: cannot read an exact bend set: " + ex.Message, ex);
+            }
+        }
+
         public static void RequireAllBends(int bodyBends, int selectedBends,
             bool everyBodyBendSelected, bool refold)
         {
             string operation = refold ? "refold" : "unfold";
             if (bodyBends <= 0 || selectedBends <= 0)
-                throw new InvalidOperationException(operation + " bend selection is empty or its body has no identifiable bends");
+                throw new InvalidOperationException(operation + " not supported yet: bend selection is empty or its body has no identifiable bends");
             if (!everyBodyBendSelected || bodyBends != selectedBends)
-                throw new InvalidOperationException(operation + " of selected bends: SolidCraft 0.61 sheet."
+                throw new InvalidOperationException(operation + " not supported yet: unfold/refold of selected bends: SolidCraft 0.61 sheet."
                     + operation + " takes no bend selection and operates on every bend only");
         }
     }

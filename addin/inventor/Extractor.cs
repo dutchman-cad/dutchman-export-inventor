@@ -886,23 +886,36 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSheetFold(PartFeature feature, string name, bool suppressed, bool refold)
         {
+            // Read the feature while it is still in history. Rolling before it can
+            // invalidate its Bends selection in Inventor 2016.
+            Face stationary;
+            List<Bend> selected;
+            try
+            {
+                if (refold)
+                {
+                    RefoldFeature fold = (RefoldFeature)feature;
+                    stationary = fold.StationaryFace;
+                    selected = SheetFoldCompatibility.ReadSelection<Bend>(
+                        delegate { return fold.Bends.Count; },
+                        delegate(int i) { return fold.Bends[i]; }, true);
+                }
+                else
+                {
+                    UnfoldFeature unfold = (UnfoldFeature)feature;
+                    stationary = unfold.StationaryFace;
+                    selected = SheetFoldCompatibility.ReadSelection<Bend>(
+                        delegate { return unfold.Bends.Count; },
+                        delegate(int i) { return unfold.Bends[i]; }, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new UnsupportedException(name + " " + (refold ? "RefoldFeature" : "UnfoldFeature")
+                    + " Bends selection not supported yet: " + ex.Message);
+            }
             return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                    // Use the 2016 interop rather than late-bound COM property lookup.
-                    Face stationary;
-                    List<Bend> selected = new List<Bend>();
-                    if (refold)
-                    {
-                        RefoldFeature fold = (RefoldFeature)feature;
-                        stationary = fold.StationaryFace;
-                        foreach (Bend bend in fold.Bends) selected.Add(bend);
-                    }
-                    else
-                    {
-                        UnfoldFeature unfold = (UnfoldFeature)feature;
-                        stationary = unfold.StationaryFace;
-                        foreach (Bend bend in unfold.Bends) selected.Add(bend);
-                    }
                     if (stationary == null || stationary.SurfaceType != SurfaceTypeEnum.kPlaneSurface)
                         throw new UnsupportedException("unfold/refold requires a planar stationary face");
                     SurfaceBody body = stationary.SurfaceBody;
