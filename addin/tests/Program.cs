@@ -1481,6 +1481,9 @@ namespace Dutchman.Export.Tests
         {
             HemCompatibility.RequireSingle(75265);
             Check(!HemCompatibility.SinglePlacementVerified, "single hems stay refused until their placement is verified");
+            string placement = Refusal(delegate { HemCompatibility.RequireVerifiedPlacement("Synthetic single hem"); });
+            Check(placement.Contains("Synthetic single hem") && placement.Contains("not supported yet"),
+                "single placement refusal names the feature and unsupported option");
             HemCompatibility.RequireFullEdge("kEdgeWidthExtent");
             HemCompatibility.RequireFullEdge("20751");
             // Derivation: Inventor Length 8 mm, gap g, thickness 2 mm -> SolidCraft length 8 - 2 - g/2.

@@ -7,6 +7,12 @@ namespace Dutchman.Export
         // Off until a bounding-box comparison with Inventor's own body confirms where the hem lands.
         public static readonly bool SinglePlacementVerified = false;
 
+        public static void RequireVerifiedPlacement(string name)
+        {
+            if (!SinglePlacementVerified)
+                throw new InvalidOperationException("hem " + name + ": single placement not supported yet: attachment datum and fold side are unverified");
+        }
+
         public static void RequireSingle(long type)
         {
             if (type == 75265) return;
