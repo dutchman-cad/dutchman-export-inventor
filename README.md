@@ -92,7 +92,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Tested on Inventor 2016; the installer compiles against newer releases too, but they are not tested yet.
+- Needs Inventor 2016 or newer; the installer compiles the add-in against the Inventor on your machine.
 - The add-in is unsigned (see Install).
 
 ## Build and test
