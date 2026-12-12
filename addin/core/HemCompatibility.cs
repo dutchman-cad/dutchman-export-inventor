@@ -4,13 +4,43 @@ namespace Dutchman.Export
 {
     public static class HemCompatibility
     {
-        // Off until a bounding-box comparison with Inventor's own body confirms where the hem lands.
-        public static readonly bool SinglePlacementVerified = false;
+        // Verified for the guarded upright flange path below against four Inventor STEP bodies.
+        public static readonly bool SinglePlacementVerified = true;
 
         public static void RequireVerifiedPlacement(string name)
         {
             if (!SinglePlacementVerified)
                 throw new InvalidOperationException("hem " + name + ": single placement not supported yet: attachment datum and fold side are unverified");
+        }
+
+        // Mutate only after every guard passes: refused hems must leave earlier rows intact.
+        public static void CorrectUprightFlange(JObj row, JObj hem, double thicknessMm, bool suppressed)
+        {
+            JObj flange = row == null ? null : row.Get("parameters") as JObj;
+            JArr edges = hem.Get("edges") as JArr;
+            JArr baseEdges = flange == null ? null : flange.Get("edges") as JArr;
+            string reason = "hem single upright flange placement not supported yet: ";
+            if (suppressed || row == null || !object.Equals(row.Get("kind"), "sheet_flange")
+                || object.Equals(row.Get("suppressed"), true) || flange == null
+                || !object.Equals(flange.Get("position"), "inside")
+                || !object.Equals(flange.Get("height_from"), "outer")
+                || !object.Equals(flange.Get("flip"), false)
+                || !object.Equals(flange.Get("angle"), 90.0)
+                || edges == null || edges.Count != 1 || baseEdges == null || baseEdges.Count != 1)
+                throw new InvalidOperationException(reason + "requires an adjacent active outer-height inside 90 degree flange with one edge");
+            JArr point = edges[0] as JArr, origin = baseEdges[0] as JArr;
+            double height = Convert.ToDouble(flange.Get("height"));
+            double radius = thicknessMm + Convert.ToDouble(hem.Get("gap")) / 2;
+            if (point == null || origin == null || point.Count != 3 || origin.Count != 3
+                || height <= radius || thicknessMm <= 0
+                || Math.Abs(Convert.ToDouble(point[0]) - Convert.ToDouble(origin[0])) > 1e-6
+                || Math.Abs(Convert.ToDouble(point[1]) - Convert.ToDouble(origin[1])) > 1e-6
+                || Math.Abs(Convert.ToDouble(point[2]) - height) > 1e-6
+                || Math.Abs(Convert.ToDouble(origin[2]) - thicknessMm) > 1e-6)
+                throw new InvalidOperationException(reason + "attachment must be the upright flange top above the horizontal base");
+            flange.Add("height", height - radius);
+            point[2] = height - radius;
+            hem.Add("length", Convert.ToDouble(hem.Get("length")) + radius);
         }
 
         public static void RequireSingle(long type)

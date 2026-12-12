@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Correct the height and return length of verified Inventor single hems on upright flanges; refuse other attachment configurations. See docs/inventor-hems.md.
 - Keep Inventor single hem placement refused with an explicit unsupported-option diagnostic and record synthetic placement checks. See docs/inventor-hems.md.
 - Refuse Inventor single hems by name until their placement is verified: they matched Inventor's volume but not where the hem sits.
 - Write Inventor's `kBendPositionOutsideBaseFace` flanges as SolidCraft `inside` with the height and height datum unchanged, which puts the flange where Inventor built it instead of one thickness outside; every other bend position, and angles above 90 degrees, are not supported yet. See docs/inventor-bend-positions.md.

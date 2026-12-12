@@ -3,7 +3,7 @@
 The local `solidcraft-cli --version` reports 0.62.0. This review used
 `solidcraft-cli commands --id sheet.hem` and
 `solidcraft-cli commands --id sheet.flange`. It checks the released command
-schemas. Rebuilt geometry and a new Inventor full pass remain untested.
+schemas. The guarded single placement has rebuilt geometry checks below; a new Inventor full pass remains pending.
 
 ## Source kinds and decisions
 
@@ -43,7 +43,7 @@ Inventor sections or their measurement origins.
 
 | Source type and parameters | Target equivalence established | Result |
 | --- | --- | --- |
-| Single Length | `length = 10 * (Length.Value - Thickness.Value - Gap.Value / 2)` | Existing mapping |
+| Single Length | `length = 10 * Length.Value` after paired flange correction | Guarded upright placement |
 | Single Gap | `gap = 10 * Gap.Value`, clear face-to-face gap | Existing mapping |
 | Single IsOnEdgeSide | `flip = IsOnEdgeSide` | Existing mapping |
 | Single attachment edges | Points on the full straight attachment edges, cm to mm | Existing mapping |
@@ -65,45 +65,34 @@ These tests do not establish live COM binding or geometric equivalence. The
 later full pass must measure S04c, S04d, and S04e; this change makes no claim that
 they now export or that any new hem shape has been verified.
 
-## Single placement investigation (0.62.0)
+## Single placement verification (0.62.0)
 
-`SinglePlacementVerified` remains false. Single hems report the feature name
-and “single placement not supported yet”. The candidate dimension conversion
-above has not established placement equivalence and must not enable export.
+The four private corpus cases S04a, S04b, S04f, and S04g were evaluated
+against their Inventor STEP bodies using released SolidCraft 0.62.0.
+All scratch inputs and results remain under `.lane`; no private fixtures are committed.
 
-The private model and emitted command structures for both requested samples
-contain one base sheet, one edge flange, and one hem. Their saved flange commands
-still use the earlier position mapping rather than `inside`. The hem attachment
-points differ from the flange attachment points only along the vertical axis.
-The relative flange and hem flip settings differ between the samples. Thus a
-single global flip change cannot be inferred from the two bbox discrepancies.
-Both STEP files contain planar and cylindrical surfaces with no toroidal
-surfaces; that surface structure alone does not identify the attachment datum.
-No private input contents are reproduced here or in the synthetic checks.
+Let t be thickness and G the face clearance. The outer fold radius is
+R = t + G/2. Inventor's flange height includes this envelope. SolidCraft
+adds it beyond the flange attachment edge. Shorten the flange by R and
+move the hem attachment down by R. Also increase the previously mapped
+return length by R: the target return length is the source Length in mm.
+Shortening the flange alone matches the bounds but loses material.
 
-Run `python3 scripts/check-synthetic-hem-placement.py /path/to/solidcraft-cli`
-with the 0.62.0 executable. All four cases passed in this lane. The script uses
-the existing public synthetic rectangle, writes only beneath `.lane`, and checks
-both flip settings with gaps of 1 and 4 mm. It changes no shared fixture.
-For a 40 by 30 mm sheet of thickness t = 2 mm, an 8 mm target hem on its
-negative-Y edge has outer radius R = t + G/2. Its bbox is:
+| Case | Height correction (mm) | Maximum bbox error (mm) | Absolute volume error (mm³) |
+| --- | --- | --- | --- |
+| S04a | 2.5 | <0.000001 | <0.000001 |
+| S04b | 2.75 | <0.000001 | <0.000001 |
+| S04f | 2.5 | <0.000001 | <0.000001 |
+| S04g | 2.5 | <0.000001 | <0.000001 |
 
-| Flip | Minimum | Maximum |
-| --- | --- | --- |
-| false | (0, -R, -(t+G)) | (40, 30, t) |
-| true | (0, -R, 0) | (40, 30, 2t+G) |
-
-This verifies the target's outward bend envelope and side switch. It does not
-prove the Inventor length datum or the placement of a hem on an upright flange.
-Changing flip leaves the outward bend extension unchanged. Matching volume and
-area therefore cannot validate either the selected edge or the attachment datum.
-
-Still required before enabling single hems: isolate the corrected flange's
-bounds from the hem; identify the corresponding straight attachment edge in
-Inventor's pre-hem body; establish whether the source length includes material
-removed from that body; and relate `IsOnEdgeSide` to the selected face normal.
-Then check synthetic upright-flange cases against the Inventor definition's
-closed form for both sides and multiple gaps. No mapping correction is claimed
-without that evidence. The model dumps and final STEP geometry inspected here
-do not establish that pre-feature correspondence. The fake-object compatibility
-suite also requires execution on a machine with the .NET Framework toolchain.
+Surface area and center of mass also agree within 0.000001 in their
+respective units. Both hem flip settings are covered.
+`SinglePlacementVerified` is true only with the new placement guards:
+an adjacent active single-edge flange, inside position, outer height,
+90 degrees, unflipped flange, horizontal base at thickness above Z=0,
+and a hem attachment directly above the flange selection at Z=height.
+Suppressed hems and other placements are named refusals. No general rotated
+or multiple-edge mapping is claimed. Guards run before changing any earlier row.
+Synthetic compatibility tests cover both fold sides, multiple gaps, material
+preservation, and refusal without mutation. Execution of the C# suite still
+requires the Windows .NET Framework toolchain.

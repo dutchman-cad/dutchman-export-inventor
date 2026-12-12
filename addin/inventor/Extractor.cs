@@ -1030,6 +1030,10 @@ namespace Dutchman.Export.Inv
                         return found;
                     });
                 parameters.Add("edges", points).Add("name", name);
+                HemCompatibility.CorrectUprightFlange(
+                    _timeline.Count == 0 ? null : _timeline[_timeline.Count - 1] as JObj,
+                    parameters, Units.CmToMm(ParameterValue(Property(
+                        (SheetMetalComponentDefinition)feature.Parent, "Thickness"))), suppressed);
                 return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_hem")
                     .Add("suppressed", suppressed).Add("parameters", parameters);
             }
