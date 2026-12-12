@@ -856,6 +856,7 @@ namespace Dutchman.Export.Inv
                     SurfaceBody body = stationary.SurfaceBody;
                     SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
                     int count = 0;
+                    bool complete = true;
                     foreach (Bend bend in sheet.Bends)
                     {
                         if (bend.FrontFaces.Count == 0)
@@ -865,11 +866,10 @@ namespace Dutchman.Export.Inv
                         bool found = false;
                         foreach (Bend picked in selected)
                             if (picked.Equals(bend)) { found = true; break; }
-                        if (!found)
-                            throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                        if (!found) complete = false;
                     }
-                    if (count == 0 || count != selected.Count)
-                        throw new UnsupportedException("unfold of selected bends: SolidCraft unfolds every bend only");
+                    try { SheetFoldCompatibility.RequireAllBends(count, selected.Count, complete, refold); }
+                    catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                     Point point = stationary.PointOnFace;
                     return new JObj().Add("id", _ctx.NextId()).Add("name", name)
                         .Add("kind", refold ? "sheet_refold" : "sheet_unfold").Add("suppressed", suppressed)

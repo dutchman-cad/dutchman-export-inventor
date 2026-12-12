@@ -6,6 +6,8 @@ All notable changes to this project are listed here.
 
 ### Formats
 
+- Validate complete bend selections for Inventor unfold and refold and name the missing selection capability in partial-selection refusals. Explain Tangent assembly contact refusals. See docs/sheet-unfold.md and docs/assembly-relation-capabilities.md.
+
 - Export standalone Inventor distance contour flanges with open sketch paths, direction, bend radius, and sheet relief rules. See docs/inventor-contour-flange.md.
 
 ### Command line and install

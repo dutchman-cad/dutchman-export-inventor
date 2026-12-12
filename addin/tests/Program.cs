@@ -1045,6 +1045,9 @@ namespace Dutchman.Export.Tests
                     CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
                 Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
                     relation + " with readable operands stays a named refusal");
+                if (relation == "Tangent")
+                    Check(refusals[0].Contains("surface contact") && refusals[0].Contains("inside/outside")
+                        && refusals[0].Contains("no tangent joint relation"), "tangent refusal identifies missing contact semantics");
                 if (relation == "Angle")
                     Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
                         "angle refusal identifies missing orientation semantics");
@@ -1098,6 +1101,19 @@ namespace Dutchman.Export.Tests
         public static int Main()
 
         {
+            foreach (bool foldBack in new[] { false, true })
+            {
+                string operation = foldBack ? "refold" : "unfold";
+                SheetFoldCompatibility.RequireAllBends(3, 3, true, foldBack);
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 2, false, foldBack); }).Contains("sheet." + operation),
+                    operation + " partial selection names unavailable command capability");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 3, false, foldBack); }).Contains("selected bends"),
+                    operation + " equal counts do not prove identical selections");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(3, 4, true, foldBack); }).Contains("selected bends"),
+                    operation + " extra selected bend refused");
+                Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(0, 0, true, foldBack); }).Contains("no identifiable bends"),
+                    operation + " empty selection refused");
+            }
             ExtrudeTaperTests();
             BooleanBodyScopeTests();
             ThreadChamferTests();

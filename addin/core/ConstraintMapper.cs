@@ -66,7 +66,7 @@ namespace Dutchman.Export
             {
                 case "Mate": case "Flush": case "Insert": return null;
                 case "Angle": return r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; SolidCraft 0.61 exposes only a tilt from mated origins, without a directed/undirected mode, or reference vector; suppress this constraint in an export copy with the desired stored placements";
-                case "Tangent": return r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
+                case "Tangent": return r.Name + ": Tangent assembly constraint requires surface contact with inside/outside tangency; SolidCraft 0.61 has no tangent joint relation and it is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                 default: return r.Name + ": " + r.Type + " assembly constraint is not supported";
             }
         }
@@ -127,7 +127,7 @@ namespace Dutchman.Export
                     refusal = r.Name + ": Angle constraint needs an angle relation that preserves its orientation and solution; SolidCraft 0.61 exposes only a tilt from mated origins, without a directed/undirected mode, or reference vector; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 case "Tangent":
-                    refusal = r.Name + ": Tangent constraint has no exact joint mapping and is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
+                    refusal = r.Name + ": Tangent assembly constraint requires surface contact with inside/outside tangency; SolidCraft 0.61 has no tangent joint relation and it is not replaced by a rigid joint; suppress this constraint in an export copy with the desired stored placements";
                     return null;
                 default:
                     refusal = r.Name + ": " + r.Type + " assembly constraint is not supported";
