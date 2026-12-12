@@ -914,6 +914,7 @@ namespace Dutchman.Export
         {
             switch (type)
             {
+                case "CutFeature": return "SheetCut_unmapped: CutFeature sheet-metal cut profile, extent, material side, and across-bend behavior have no verified exact replay mapping; an ordinary solid extrusion cut cannot preserve these semantics";
                 case "FaceFeature": return "sheet-metal face thickness, side, bend radius, and unfold rule are not translated";
                 case "FlangeFeature": return "flange edges, distance/extent type, height reference, angle, bend radius, bend position, side/direction, and relief are not translated exactly";
                 case "ContourFlangeFeature": return "contour flange profile, attachment edges, distance/extent type, side/direction, bend radius, relief, and unfold rule are not translated exactly";

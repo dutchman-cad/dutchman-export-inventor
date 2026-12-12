@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry. See docs/shared-union.md.
 - Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
 

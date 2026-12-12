@@ -1503,6 +1503,17 @@ namespace Dutchman.Export.Tests
             Check(cfr.Contains("unsupported (kOffsetWidthExtent)"), "contour flange names its unsupported width extent");
             Check(cfr.Contains("Edges.Count=2") && cfr.Contains("ExtentDirection=unreadable"), "contour flange reports typed reads and unreadable members");
             Check(ModelBuilder.ContourFlangeRefusal(delegate(string field) { return "kEdgeWidthExtent"; }).Contains("width extent edge-width"), "edge-width extent is named, still refused");
+            // Synthetic sheet cut: preserve the feature identity and name every missing semantic.
+            string sheetCutReason = ModelBuilder.UnsupportedReason("CutFeature");
+            JObj sheetCutFake = ModelBuilder.Unsupported("cut1", "Synthetic sheet cut", false,
+                "CutFeature", sheetCutReason);
+            Check((string)sheetCutFake.Get("kind") == "unsupported"
+                && (string)sheetCutFake.Get("source_type") == "CutFeature"
+                && (string)sheetCutFake.Get("name") == "Synthetic sheet cut", "sheet cut refusal retains identity");
+            foreach (string missingCutSemantic in new[] { "SheetCut_unmapped", "profile", "extent",
+                "material side", "across-bend", "ordinary solid extrusion cut" })
+                Check(((string)sheetCutFake.Get("reason")).Contains(missingCutSemantic),
+                    "sheet cut refusal names " + missingCutSemantic);
             string contour = ModelBuilder.UnsupportedReason("ContourFlangeFeature");
             foreach (string option in new[] { "profile", "attachment edges", "distance/extent type",
                 "side/direction", "bend radius", "relief", "unfold rule" })
