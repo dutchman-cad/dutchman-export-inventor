@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
+- Select interior points for Inventor profiles bounded by ellipses, elliptical arcs and splines, using chords with a proven deviation bound. See docs/inventor-sketch-nurbs.md.
 - Correct Inventor 2016 curve bindings and retain exact NURBS profile loops. See docs/inventor-sketch-nurbs.md.
 - Export exact Inventor sketch NURBS where geometry is available, with named refusals for unsupported forms. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.

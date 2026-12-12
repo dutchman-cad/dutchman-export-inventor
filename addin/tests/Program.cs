@@ -415,6 +415,84 @@ namespace Dutchman.Export.Tests
             Check(r > 1+1e-6 && r < 4-1e-6, "annulus avoids hole and boundaries");
         }
 
+        private static bool InsidePolygon(IList<double[]> edges, double x, double y)
+        {
+            bool inside = false;
+            foreach (double[] e in edges)
+                if ((e[1]>y) != (e[3]>y) && x < e[0]+(y-e[1])*(e[2]-e[0])/(e[3]-e[1])) inside = !inside;
+            return inside;
+        }
+
+        private static void NurbsInteriorTests()
+        {
+            // Closed spline in the shape of X09a: clamped, degree 4, 20 poles around a loop.
+            double[] poles = new double[40];
+            for (int i = 0; i < 19; i++)
+            {
+                double a = 2*Math.PI*i/19;
+                poles[2*i] = 3*Math.Cos(a); poles[2*i+1] = 2*Math.Sin(a);
+            }
+            poles[38] = poles[0]; poles[39] = poles[1];
+            double[] knots = new double[25];
+            for (int i = 5; i < 20; i++) knots[i] = (i-4)/16.0;
+            for (int i = 20; i < 25; i++) knots[i] = 1;
+            NurbsData spline = SketchCurveCompatibility.Data(4, poles, knots, new double[0], false);
+            var region = new Region(); var loop = new Loop(true); region.Loops.Add(loop);
+            ModelBuilder.AddNurbsBoundary(loop, spline, 0);
+            Check(loop.Boundary.Count > 16 && loop.BoundaryError > 0 && loop.BoundaryError <= 6e-6*1.0001,
+                "spline boundary has chords and a bound within tolerance");
+            // Chords start and end on the curve's end poles.
+            Near(loop.Boundary[0][0], poles[0], "spline chord starts at first pole");
+            Near(loop.Boundary[loop.Boundary.Count-1][2], poles[38], "spline chord ends at last pole");
+            double[] p = ModelBuilder.InteriorPoint(region);
+            Check(InsidePolygon(loop.Boundary, p[0], p[1]), "spline interior point inside");
+            double nearest = double.MaxValue;
+            foreach (double[] e in loop.Boundary)
+            {
+                double vx=e[2]-e[0], vy=e[3]-e[1], d=vx*vx+vy*vy;
+                double t=d==0 ? 0 : Math.Max(0, Math.Min(1, ((p[0]-e[0])*vx+(p[1]-e[1])*vy)/d));
+                double ax=p[0]-e[0]-t*vx, ay=p[1]-e[1]-t*vy;
+                nearest = Math.Min(nearest, Math.Sqrt(ax*ax+ay*ay));
+            }
+            Check(nearest > 4*loop.BoundaryError, "spline interior point clears four times the bound");
+
+            // Thin crescent: two cubic Bezier curves sharing end points, 0.02 apart at the middle.
+            double[] upper = { -5,0, -2,0.9, 2,0.9, 5,0 }, lower = { -5,0, -2,0.88, 2,0.88, 5,0 };
+            double[] bez = { 0,0,0,0,1,1,1,1 };
+            var crescent = new Region(); var cl = new Loop(true); crescent.Loops.Add(cl);
+            ModelBuilder.AddNurbsBoundary(cl, SketchCurveCompatibility.Data(3, upper, bez, new double[0], false), 0);
+            ModelBuilder.AddNurbsBoundary(cl, SketchCurveCompatibility.Data(3, lower, bez, new double[0], false), 0);
+            p = ModelBuilder.InteriorPoint(crescent);
+            Check(InsidePolygon(cl.Boundary, p[0], p[1]) && p[1] > 0 && p[1] < 0.9, "crescent interior point inside");
+
+            // Ellipse as rational NURBS (positive weights, homogeneous subdivision).
+            NurbsData ellipse = SketchCurveCompatibility.EllipseData(1, -1, 3, 4, 5, 2, 0, 2*Math.PI);
+            var disk = new Region(); var el = new Loop(true); disk.Loops.Add(el);
+            ModelBuilder.AddNurbsBoundary(el, ellipse, 0);
+            p = ModelBuilder.InteriorPoint(disk);
+            double ux = (p[0]-1)*0.6+(p[1]+1)*0.8, uy = -(p[0]-1)*0.8+(p[1]+1)*0.6; // axis frame
+            Check(ux*ux/25+uy*uy/4 < 1-1e-6, "ellipse interior point inside the exact ellipse");
+            // Every chord end lies on the exact ellipse.
+            bool onCurve = true;
+            foreach (double[] e in el.Boundary)
+            {
+                double qx = (e[0]-1)*0.6+(e[1]+1)*0.8, qy = -(e[0]-1)*0.8+(e[1]+1)*0.6;
+                if (Math.Abs(qx*qx/25+qy*qy/4-1) > 1e-9) onCurve = false;
+            }
+            Check(onCurve, "ellipse chord ends lie on the ellipse");
+
+            // Segment cap: an absurd tolerance demand refuses by name.
+            var capLoop = new Loop(true);
+            Check(Refusal(delegate { ModelBuilder.AddNurbsBoundary(capLoop, spline, 1e-300); })
+                .Contains("nurbs_boundary_segment_cap"), "segment cap names its refusal");
+            // Interior knot above the degree is refused by name.
+            double[] k2 = { 0,0,0,0.5,0.5,0.5,1,1,1 };
+            double[] c2 = { 0,0, 1,1, 2,0, 3,1, 4,0, 5,1 };
+            Check(Refusal(delegate { ModelBuilder.AddNurbsBoundary(new Loop(true),
+                SketchCurveCompatibility.Data(2, c2, k2, new double[0], false), 0); }).Contains("nurbs_boundary_knots"),
+                "over-multiple interior knot named");
+        }
+
         public sealed class OldChamfer { public double Distance { get { return 0.2; } } }
         public sealed class NewChamfer { public string ChamferType { get { return "new-kind"; } } }
         public sealed class Inventor2016Chamfer
@@ -1196,6 +1274,7 @@ namespace Dutchman.Export.Tests
             ShellThickenSplitTests();
             SurfaceThickenTests();
             CurvedRegionTests();
+            NurbsInteriorTests();
             ConnectivityTests();
             Check(!W(ModelBuilder.Body("Body", 1, 2, null)).Contains("center_of_mass"), "unavailable per-body center omitted");
             EdgeReaderTests();

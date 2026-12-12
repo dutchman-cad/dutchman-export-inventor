@@ -427,6 +427,7 @@ namespace Dutchman.Export.Inv
                             loop.Curves.Add(sketch.AddProfileSpline(
                                 SketchCurveCompatibility.ReadProfile(curve, curveCode, false),
                                 SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity)));
+                            ModelBuilder.AddNurbsBoundary(loop, SketchCurveCompatibility.ReadProfileData(curve, curveCode), 0);
                             straight = false;
                         }
                         catch (Exception ex) { throw new UnsupportedException(planar.Name + ": " + curveType + ": " + ex.Message); }
@@ -531,12 +532,6 @@ namespace Dutchman.Export.Inv
                 try { return ModelBuilder.SelectLineRegions(regions, lines, boundary, needsPoints); }
                 catch (Exception ex) { throw new UnsupportedException(planar.Name + ": exact profile regions: " + ex.Message); }
             }
-            bool hasNurbs = false;
-            foreach (Region r in regions)
-                foreach (Loop l in r.Loops)
-                    foreach (string c in l.Curves) if (c.StartsWith("s")) hasNurbs = true;
-            if (hasNurbs && (needsPoints || _profileOnly))
-                throw new UnsupportedException("NURBS profile requires exact loop selection; interior point selection unavailable");
             if (needsPoints || _profileOnly)
                 foreach (Region region in regions) region.Point = ModelBuilder.InteriorPoint(region);
             foreach (Region region in regions) region.SourceRegionCount = regions.Count;
