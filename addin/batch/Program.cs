@@ -64,7 +64,7 @@ namespace Dutchman.Export.Inv
                 DocumentTypeEnum type = doc.DocumentType;
                 if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject && type != DocumentTypeEnum.kDrawingDocumentObject)
                 {
-                    Console.Error.WriteLine("error: not a part, assembly or drawing document");
+                    Console.Error.WriteLine("error: not a part, assembly, or drawing document");
                     return 4;
                 }
                 string script = outBase + ExportService.ScriptSuffix;

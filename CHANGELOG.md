@@ -5,7 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Formats
-- Read Inventor IDW sheets and base views into the shared drawing contract with named refusals for dependent views, dimensions and unresolved model references. See docs/drawings.md.
+- Read Inventor IDW sheets and base views into the shared drawing contract with named refusals for dependent views, dimensions, and unresolved model references. See docs/drawings.md.
 - Export Inventor sketch ellipses, elliptical arcs, and splines as exact curves, including profiles they bound; unsupported forms get a named refusal. See docs/inventor-sketch-nurbs.md.
 - Name the missing sheet-metal cut semantics in Inventor refusals. See docs/inventor-sheet-cut.md.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
