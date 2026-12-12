@@ -29,3 +29,15 @@ Inventor unequal loft section edges
 - Validation: Oxford comma check reports 0 missing commas; git diff --check passes.
 - C# fake-input tests await Windows CI; no dotnet, mono, or mcs is installed here.
 - SolidCraft 0.62 schema inspection and native P11a/P11b shape verification remain unavailable in this lane.
+
+Inventor rational NURBS
+
+Changed shared addin/core/SketchCurveCompatibility.cs and addin/tests/Program.cs;
+mirror these reader validations and fake-object tests to the other exporter.
+No changes to crates/solidcraft-emit, model-schema, tests/golden, or tests/models.
+The schema supports positive weights for degrees 1-9 and the emitter copies
+spline fields unchanged. Removed only the unsupported degree-two restriction.
+Fake tests cover rational quadratic circles, cubics, degree nine, invalid degree,
+periodic and unclamped curves, nonpositive weights, and inconsistent rational flags.
+Windows add-in tests and Inventor 2016 X09a/replay verification remain for CI
+and the runtime host; this machine has no .NET or Mono runner.

@@ -28,32 +28,41 @@ namespace Dutchman.Export
         // Validates and returns the data unchanged.
         public static NurbsData Data(int degree, double[] poles, double[] knots, double[] weights, bool periodic)
         {
-            if (periodic) throw new InvalidOperationException("periodic NURBS");
-            if (degree < 1 || degree > 9 || (weights.Length > 0 && degree != 2))
-                throw new InvalidOperationException("unsupported rational-degree NURBS");
-            int n = poles.Length / 2;
-            if (poles.Length != 2*n || n <= degree || knots.Length != n+degree+1 ||
-                (weights.Length != 0 && weights.Length != n))
-                throw new InvalidOperationException("invalid NURBS array lengths");
-            for (int i = 0; i < knots.Length; i++)
+            try
             {
-                Finite(knots[i]);
-                if (i > 0 && knots[i] < knots[i-1]) throw new InvalidOperationException("unordered NURBS knots");
-            }
-            if (!(knots[degree] < knots[n])) throw new InvalidOperationException("empty NURBS domain");
-            for (int i = 0; i <= degree; i++)
-                if (knots[i] != knots[0] || knots[knots.Length-1-i] != knots[knots.Length-1])
-                    throw new InvalidOperationException("unclamped NURBS");
-            for (int i = 0; i < n; i++)
-            {
-                Finite(poles[2*i]); Finite(poles[2*i+1]);
-                if (weights.Length > 0)
+                if (periodic) throw new InvalidOperationException("periodic NURBS");
+                if (degree < 1 || degree > 9)
+                    throw new InvalidOperationException("NURBS degree outside schema range 1-9");
+                int n = poles.Length / 2;
+                if (poles.Length != 2*n || n <= degree || knots.Length != n+degree+1 ||
+                    (weights.Length != 0 && weights.Length != n))
+                    throw new InvalidOperationException("invalid NURBS array lengths");
+                for (int i = 0; i < knots.Length; i++)
                 {
-                    Finite(weights[i]);
-                    if (!(weights[i] > 0)) throw new InvalidOperationException("nonpositive NURBS weight");
+                    Finite(knots[i]);
+                    if (i > 0 && knots[i] < knots[i-1]) throw new InvalidOperationException("unordered NURBS knots");
                 }
+                if (!(knots[degree] < knots[n])) throw new InvalidOperationException("empty NURBS domain");
+                for (int i = 0; i <= degree; i++)
+                    if (knots[i] != knots[0] || knots[knots.Length-1-i] != knots[knots.Length-1])
+                        throw new InvalidOperationException("unclamped NURBS");
+                for (int i = 0; i < n; i++)
+                {
+                    Finite(poles[2*i]); Finite(poles[2*i+1]);
+                    if (weights.Length > 0)
+                    {
+                        Finite(weights[i]);
+                        if (!(weights[i] > 0)) throw new InvalidOperationException("nonpositive NURBS weight");
+                    }
+                }
+                return new NurbsData { Degree = degree, Poles = poles, Knots = knots, Weights = weights };
             }
-            return new NurbsData { Degree = degree, Poles = poles, Knots = knots, Weights = weights };
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException("NURBS not supported yet: degree " + degree +
+                    ", weights " + (weights.Length == 0 ? "absent" : "present (" + weights.Length + ")") +
+                    ": " + ex.Message);
+            }
         }
 
         public static JObj ToJson(NurbsData d)
@@ -109,6 +118,11 @@ namespace Dutchman.Export
             if (((double[])data[0]).Length != 2*Convert.ToInt32(info[1]) ||
                 ((double[])data[1]).Length != Convert.ToInt32(info[2]))
                 throw new InvalidOperationException("BSplineCurve2d info/data counts differ");
+            bool rational = Convert.ToBoolean(info[3]);
+            if (rational != (((double[])data[2]).Length > 0))
+                throw new InvalidOperationException("NURBS not supported yet: degree " + (Convert.ToInt32(info[0])-1) +
+                    ", weights " + (((double[])data[2]).Length == 0 ? "absent" : "present") +
+                    ": BSplineCurve2d rational flag and weights disagree");
             return Data(Convert.ToInt32(info[0])-1, (double[])data[0], (double[])data[1],
                 Convert.ToBoolean(info[3]) ? (double[])data[2] : new double[0], Convert.ToBoolean(info[4]));
         }
