@@ -97,7 +97,10 @@ jobs:
           done
 
   addin-logic:
-    name: Add-in logic (windows-latest)
+    strategy:
+      matrix:
+        framework: [net48, net8.0-windows]
+    name: Add-in logic (${{ matrix.framework }})
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -107,7 +110,7 @@ jobs:
       - name: Build the logic project (no Inventor needed)
         run: dotnet build addin/core/DutchmanExport.Core.csproj -c Release
       - name: Unit tests
-        run: dotnet run --project addin/tests/DutchmanExport.Tests.csproj -c Release
+        run: dotnet run --project addin/tests/DutchmanExport.Tests.csproj -c Release -f ${{ matrix.framework }}
 
   shared-parts:
     name: Shared schema and emit match the Fusion exporter

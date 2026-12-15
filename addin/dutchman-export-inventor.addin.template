@@ -5,7 +5,9 @@
   <DisplayName>Dutchman Export to SolidCraft</DisplayName>
   <Description>Exports a part's feature history to SolidCraft.</Description>
   <Assembly>@ASSEMBLY@</Assembly>
-  <LoadOnStartUp>1</LoadOnStartUp>
+  <OSType>Win64</OSType>
+  <LoadAutomatically>1</LoadAutomatically>
+  <LoadBehavior>0</LoadBehavior>
   <UserUnloadable>1</UserUnloadable>
   <Hidden>0</Hidden>
   <SupportedSoftwareVersionGreaterThan>19..</SupportedSoftwareVersionGreaterThan>

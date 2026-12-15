@@ -7,7 +7,8 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/install.ps1'
-      - 'addin/build.ps1'
+      - 'addin/**'
+      - 'docs/inventor-2026.md'
   workflow_dispatch:
     inputs:
       tag:
@@ -46,6 +47,8 @@ jobs:
           Copy-Item scripts/install.ps1 package/scripts
           Copy-Item scripts/install.ps1 package/install.ps1
           Copy-Item README.md, LICENSE, CHANGELOG.md package
+          New-Item -ItemType Directory package/docs | Out-Null
+          Copy-Item docs/install.md, docs/inventor-2026.md package/docs
           Copy-Item target/release/*.exe package
           # Stage only source files: never distribute Autodesk assemblies or build output.
           $forbidden = Get-ChildItem package/addin -Recurse -File | Where-Object { $_.Extension -notin '.cs', '.csproj', '.template' }

@@ -68,8 +68,8 @@ namespace Dutchman.Export.Inv
         private void AddButton()
         {
             ControlDefinitions defs = _app.CommandManager.ControlDefinitions;
-            stdole.IPictureDisp small = Icons.ToPicture(Icons.Draw(16));
-            stdole.IPictureDisp large = Icons.ToPicture(Icons.Draw(32));
+            object small = Icons.ToPicture(Icons.Draw(16));
+            object large = Icons.ToPicture(Icons.Draw(32));
             try { _button = (ButtonDefinition)defs[ButtonName]; }
             catch (Exception) { _button = null; }
             if (_button == null)

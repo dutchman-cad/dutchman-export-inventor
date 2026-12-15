@@ -4,6 +4,9 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Installation
+- Add shared-source .NET 8 Windows targets and version-selected installation for Inventor 2025 and 2026, both untested. Inventor 2016 remains the tested version. Add Windows CI coverage for the pure logic on .NET 8.
+
 ### Formats
 - Correct the height and return length of verified Inventor single hems on upright flanges; refuse other attachment configurations. See docs/inventor-hems.md.
 - Keep Inventor single hem placement refused with an explicit unsupported-option diagnostic and record synthetic placement checks. See docs/inventor-hems.md.

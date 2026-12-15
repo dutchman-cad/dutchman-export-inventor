@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net48</TargetFramework>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <LangVersion>5</LangVersion>
     <RootNamespace>Dutchman.Export.Tests</RootNamespace>
     <AssemblyName>DutchmanExport.Tests</AssemblyName>
@@ -12,6 +13,6 @@
     <Compile Include="..\inventor\StoredBodyTransfer.cs" Link="StoredBodyTransfer.cs" />
     <Reference Include="Microsoft.CSharp" />
     <ProjectReference Include="..\core\DutchmanExport.Core.csproj" />
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Condition="'$(TargetFramework)' != 'net8.0-windows'" Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>
