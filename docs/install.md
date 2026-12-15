@@ -10,8 +10,8 @@ The legacy path retains `Bin\Public Assemblies`, then the GAC fallback, and the 
 No interop assembly is downloaded or included in releases.
 
 For 2025 and later, the .NET 8 SDK must already be installed:
-https://dotnet.microsoft.com/download/dotnet/8.0 . If it is missing, installation stops
-before creating the staging or destination folder. The SDK builds the Windows x64
+https://dotnet.microsoft.com/download/dotnet/8.0 . The installer changes nothing
+if the SDK is missing. The SDK builds the Windows x64
 add-in and batch application from the same C# 5 sources. Keep the runtime configuration, dependencies, and managed DLL together.
 The X manifest is embedded in the modern add-in through ApplicationManifest.
 The `.addin` Assembly points to the managed DLL; no registry registration is performed.

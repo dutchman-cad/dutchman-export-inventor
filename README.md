@@ -8,7 +8,7 @@ The add-in reads the part's history (sketches, extrudes, revolves, fillets, hole
 writes it as a small neutral JSON model, and the module program turns the model into a SolidCraft
 script (`{"commands":[...]}`). The result is a parametric rebuild in SolidCraft, not a mesh.
 
-Tested: **Inventor 2016** (API version 20), Windows. Inventor **2025 and 2026 are untested**.
+Tested on Windows with **Inventor 2016** (API version 20). Inventor 2025 is **untested**, and so is Inventor 2026.
 The same C# 5 sources target .NET Framework 4.5 and .NET 8 for Windows. See
 [porting evidence and the verification checklist](docs/inventor-2026.md).
 

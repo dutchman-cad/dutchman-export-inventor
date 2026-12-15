@@ -16,7 +16,7 @@ establish the 2025 migration; they do not establish a separate 2026 API audit.
 | .addin manifest | documented — A: “The file that Inventor looks for has a .addin extension.” | Retain ClassId and ClientId, use Win64, LoadAutomatically, and LoadBehavior. Assembly names the managed DLL for both targets; modern load elements have a separate template. |
 | Manifest folders | documented — A: “Per User, Version Dependent” and “%APPDATA%\Autodesk\Inventor 20xx\Addins\” | Install in a subfolder of that version-specific directory. Other documented roots are all-user independent Inventor Addins, all-user dependent Bin\Addins (since 2024), and per-user independent ApplicationPlugins. |
 | Supported-version keys | documented — A: “These values are ignored if the manifest file is located in a version-specific folder.” | GreaterThan remains 19..; the selected year folder isolates each build. EqualTo, GreaterThan, LessThan, and NotEqualTo are documented keys; this is not a compatibility claim. |
-| Interop reference | documented — P: “Re-reference Autodesk.Inventor.interop.dll” and “Embed Interop Types” to False, “Copy Local” to True | User-supplied InventorInterop path, no shipping interop or stub. Copy Local is true only for the modern target; legacy retains false. |
+| Interop reference | documented — P: “Re-reference Autodesk.Inventor.interop.dll” and “Embed Interop Types” to False, “Copy Local” to True | The user supplies the InventorInterop path. Releases include neither the interop nor the stub. Copy Local is true only for the modern target; legacy retains false. |
 | Batch Marshal.GetActiveObject | not confirmed — pages do not discuss this member | Framework retains Marshal.GetActiveObject; modern uses ole32 CLSIDFromProgID and oleaut32 GetActiveObject with HRESULT exception conversion and IUnknown marshaling. Verify running-object-table attachment and failure when absent. |
 | WinForms, AxHost, and stdole icons | not confirmed — no icon migration guidance in these pages | Modern UseWindowsForms and a stdole package reference; legacy retains the original stdole lookup, reference, and picture conversion. Verify both ribbon icon sizes and click events. Legacy compiler behavior otherwise retained. |
 | Installer compiler | documented — P: “Install .Net 8.0 SDK” | Modern requires an 8.x SDK before staging. Legacy uses Framework csc with /langversion:5. |
@@ -104,8 +104,8 @@ String tokens (including reflective probes): `N`.
 ## Test-only compile contract
 
 The Windows `addin-stub-compile` job builds the hand-made
-[`interop-stub`](../addin/tests/interop-stub/README.md), then the complete modern
-add-in and batch projects with `InventorInterop` set to that stub. The stub README
+[`interop-stub`](../addin/tests/interop-stub/README.md), then both modern projects.
+`InventorInterop` points at that stub. The stub README
 lists every member whose shape is left dynamic. Interfaces, enumeration, dynamic
 indexers, and placeholder enum values allow only a source compile check. They do
 not prove real interop signatures, COM marshaling, reflection, or runtime behavior.
@@ -113,8 +113,7 @@ No 2026 member is marked compatible on the strength of a stub compile.
 The normal core test project excludes the stub sources; release packaging copies
 only core, inventor, and batch directories. The stub never enters the release.
 
-The legacy template and build script are restored byte for byte from the baseline.
-Legacy installer discovery uses Bin\Public Assemblies followed by the GAC fallback,
-with the original stdole GAC lookup and compiler reference. Only modern discovery
+The Inventor 2016 template and build script are unchanged. For 2016, the installer looks in
+Bin\Public Assemblies first. If the interop isn't there, it looks in the GAC. It finds stdole in the GAC as before. Only modern discovery
 uses Bin\Autodesk.Inventor.Interop.dll. Only a selected version other than 2016
 produces an untested-version warning, naming that version.
