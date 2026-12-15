@@ -9,3 +9,10 @@ required measurements.
 Nonmeeting edges retain the clearance proof. Partial widths, curved edges, and
 multi-edge angles other than 90 degrees retain their named refusals. Attachment
 edges are read with the end of part rolled back before the feature.
+
+## One rule per sheet
+
+SolidCraft applies the rule of the sheet an edge flange stands on, and 0.65 refuses a `rule` on the
+flange itself. We write none. We check the flange's thickness, miter gap, and bend relief sizes against
+the sheet's rule, fill in the sizes that rule leaves out, and refuse a flange that contradicts it. A
+different K-factor goes on the flange.
