@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    The Inventor-facing add-in. It requires the user-supplied Inventor interop; GitHub CI does not build it. On such a machine you can use build.ps1 (no SDK needed) or this file.
+    The Inventor-facing add-in. It requires the user-supplied Inventor interop; GitHub CI builds it against a test-only stub. On such a machine you can use build.ps1 (no SDK needed) or this file.
     The pure logic in ..\core is compiled into the same DLL, so Inventor loads one file.
   -->
   <PropertyGroup>
@@ -14,8 +14,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
     <UseWindowsForms>true</UseWindowsForms>
-    <EnableComHosting>true</EnableComHosting>
-    <EnableRegFreeCom>true</EnableRegFreeCom>
+    <ApplicationManifest>DutchmanExport.X.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
   </PropertyGroup>
@@ -28,9 +27,14 @@
     <Reference Include="Autodesk.Inventor.Interop">
       <HintPath>$(InventorInterop)</HintPath>
       <EmbedInteropTypes>false</EmbedInteropTypes>
-      <Private>true</Private>
+      <Private Condition="'$(TargetFramework)' == 'net8.0-windows'">true</Private>
+      <Private Condition="'$(TargetFramework)' != 'net8.0-windows'">false</Private>
     </Reference>
 
+    <Reference Condition="'$(TargetFramework)' == 'net45'" Include="stdole">
+      <HintPath Condition="'$(StdolePath)' != ''">$(StdolePath)</HintPath>
+    </Reference>
+    <PackageReference Condition="'$(TargetFramework)' == 'net8.0-windows'" Include="stdole" Version="7.0.3300" />
     <Reference Include="Microsoft.CSharp" />
     <Reference Condition="'$(TargetFramework)' == 'net45'" Include="System.Windows.Forms" />
     <Reference Condition="'$(TargetFramework)' == 'net45'" Include="System.Drawing" />

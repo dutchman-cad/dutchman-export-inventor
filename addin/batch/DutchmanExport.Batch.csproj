@@ -12,7 +12,8 @@
     <Reference Include="Autodesk.Inventor.Interop">
       <HintPath>$(InventorInterop)</HintPath>
       <EmbedInteropTypes>false</EmbedInteropTypes>
-      <Private>false</Private>
+      <Private Condition="'$(TargetFramework)' == 'net8.0-windows'">true</Private>
+      <Private Condition="'$(TargetFramework)' != 'net8.0-windows'">false</Private>
     </Reference>
     <PackageReference Condition="'$(TargetFramework)' != 'net8.0-windows'" Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

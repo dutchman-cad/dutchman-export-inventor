@@ -12,13 +12,13 @@ establish the 2025 migration; they do not establish a separate 2026 API audit.
 |---|---|---|
 | Add-in target and .NET version | documented — P: “Inventor 2025 has migrated from .Net Framework to .Net 8” | Keep net45 and add net8.0-windows; confirm 2026 loading. |
 | Project file | documented — P: “Edit the InventorAddinSample.vbproj using a text editor” and “ApplicationManifest” | SDK-style multitarget projects share C# 5 sources. EnableWindowsTargeting is a build choice, not specified in these pages. |
-| COM hosting, registration, and manifest keys | not confirmed — neither page specifies EnableComHosting or a .comhost.dll | Modern target uses EnableComHosting and EnableRegFreeCom, generating the native host and X.manifest with the class GUID. Installer points Assembly to that host and keeps its runtimeconfig and managed DLL. Validate registry-free activation in Inventor; no regsvr32 step is prescribed. P's ApplicationManifest example does not document this native-host recipe. |
-| .addin manifest | documented — A: “The file that Inventor looks for has a .addin extension.” | Retain ClassId and ClientId, use Win64, LoadAutomatically, and LoadBehavior. Assembly names the managed DLL for legacy or COM host for modern. |
+| COM hosting, registration, and manifest keys | documented — P: “Add below <PropertyGroup> tag to <Project> for embedding manifest file to the result binary” and “<ApplicationManifest>$projectname$.X.manifest</ApplicationManifest>”; deployment names “InventorAddinSample.dll” | Modern target embeds DutchmanExport.X.manifest and the .addin names the managed DLL. Its clrClass uses the class GUID and modern ProgId attribute from StandardAddInServer.cs. No native COM host or registration step. Actual loading still needs a 2026 smoke test. |
+| .addin manifest | documented — A: “The file that Inventor looks for has a .addin extension.” | Retain ClassId and ClientId, use Win64, LoadAutomatically, and LoadBehavior. Assembly names the managed DLL for both targets; modern load elements have a separate template. |
 | Manifest folders | documented — A: “Per User, Version Dependent” and “%APPDATA%\Autodesk\Inventor 20xx\Addins\” | Install in a subfolder of that version-specific directory. Other documented roots are all-user independent Inventor Addins, all-user dependent Bin\Addins (since 2024), and per-user independent ApplicationPlugins. |
 | Supported-version keys | documented — A: “These values are ignored if the manifest file is located in a version-specific folder.” | GreaterThan remains 19..; the selected year folder isolates each build. EqualTo, GreaterThan, LessThan, and NotEqualTo are documented keys; this is not a compatibility claim. |
-| Interop reference | documented — P: “Re-reference Autodesk.Inventor.interop.dll” and “Embed Interop Types” to False, “Copy Local” to True | User-supplied InventorInterop path, no shipping interop or stub. Modern SDK build copies the locally supplied reference. |
+| Interop reference | documented — P: “Re-reference Autodesk.Inventor.interop.dll” and “Embed Interop Types” to False, “Copy Local” to True | User-supplied InventorInterop path, no shipping interop or stub. Copy Local is true only for the modern target; legacy retains false. |
 | Batch Marshal.GetActiveObject | not confirmed — pages do not discuss this member | Framework retains Marshal.GetActiveObject; modern uses ole32 CLSIDFromProgID and oleaut32 GetActiveObject with HRESULT exception conversion and IUnknown marshaling. Verify running-object-table attachment and failure when absent. |
-| WinForms, AxHost, and stdole icons | not confirmed — no icon migration guidance in these pages | Modern UseWindowsForms; AxHost returns the picture as object without a compile-time stdole dependency. Verify both ribbon icon sizes and click events. Legacy compiler behavior otherwise retained. |
+| WinForms, AxHost, and stdole icons | not confirmed — no icon migration guidance in these pages | Modern UseWindowsForms and a stdole package reference; legacy retains the original stdole lookup, reference, and picture conversion. Verify both ribbon icon sizes and click events. Legacy compiler behavior otherwise retained. |
 | Installer compiler | documented — P: “Install .Net 8.0 SDK” | Modern requires an 8.x SDK before staging. Legacy uses Framework csc with /langversion:5. |
 | Inventor API differences | not confirmed — A says “significant effort is made to allow the API to be upward compatible” | This is not evidence that any member below is unchanged. Check typed signatures against the actual 2026 interop and dynamic calls at runtime. |
 
@@ -94,9 +94,27 @@ String tokens (including reflective probes): `N`.
 
 ## Windows 2026 acceptance checks
 
-- Build both Inventor-facing projects with the actual 2026 interop; record compiler errors and warnings. CI only compiles core and its tests on Framework and .NET 8, not the Inventor API.
-- Check the generated COM class map and X.manifest against the add-in ClassId. Confirm clean per-user discovery, loading, unloading, and restarting without COM registry entries.
+- Build both Inventor-facing projects with the actual 2026 interop; record compiler errors and warnings. CI compiles core and its tests on Framework and .NET 8 and compiles the add-in and batch against a test-only stub, not the actual Inventor API.
+- Check the embedded X.manifest against the add-in ClassId. Confirm clean per-user discovery, loading, unloading, and restarting without COM registry entries.
 - Check ribbon icons, click handling, dialogs, logs, and export of parts and assemblies; compare mass properties and refusal diagnostics with known fixtures.
 - Run the batch executable with Inventor absent and running; check existing-document ownership, hidden opens, reference reporting, export, and close behavior.
 - Verify every typed and dynamic member above, including collection indexers, enums, optional arguments, geometry units, and reflective fallback paths. Record 2026 evidence rather than assuming unchanged signatures or semantics.
 - Exercise missing SDK and missing interop failures, side-by-side 2016/2026 installation, upgrade, and uninstall. Confirm 2016 behavior with its own interop and compiler.
+
+## Test-only compile contract
+
+The Windows `addin-stub-compile` job builds the hand-made
+[`interop-stub`](../addin/tests/interop-stub/README.md), then the complete modern
+add-in and batch projects with `InventorInterop` set to that stub. The stub README
+lists every member whose shape is left dynamic. Interfaces, enumeration, dynamic
+indexers, and placeholder enum values allow only a source compile check. They do
+not prove real interop signatures, COM marshaling, reflection, or runtime behavior.
+No 2026 member is marked compatible on the strength of a stub compile.
+The normal core test project excludes the stub sources; release packaging copies
+only core, inventor, and batch directories. The stub never enters the release.
+
+The legacy template and build script are restored byte for byte from the baseline.
+Legacy installer discovery uses Bin\Public Assemblies followed by the GAC fallback,
+with the original stdole GAC lookup and compiler reference. Only modern discovery
+uses Bin\Autodesk.Inventor.Interop.dll. Only a selected version other than 2016
+produces an untested-version warning, naming that version.

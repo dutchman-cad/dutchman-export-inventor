@@ -148,4 +148,4 @@ For an untested modern build on Windows with the .NET 8 SDK:
 dotnet build addin/batch/DutchmanExport.Batch.csproj -f net8.0-windows -r win-x64 -p:InventorInterop="C:\Program Files\Autodesk\Inventor 2026\Bin\Autodesk.Inventor.Interop.dll"
 ```
 
-Use `install.ps1` to stage the COM host and generate the version-specific `.addin` file.
+Use `install.ps1` to stage the managed build and generate the version-specific `.addin` file.

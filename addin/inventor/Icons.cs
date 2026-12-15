@@ -9,9 +9,9 @@ namespace Dutchman.Export.Inv
     {
         private Icons() : base("") { }
 
-        public static object ToPicture(Image image)
+        public static stdole.IPictureDisp ToPicture(Image image)
         {
-            return GetIPictureDispFromPicture(image);
+            return (stdole.IPictureDisp)GetIPictureDispFromPicture(image);
         }
 
         public static Image Draw(int size)

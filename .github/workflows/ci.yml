@@ -112,6 +112,23 @@ jobs:
       - name: Unit tests
         run: dotnet run --project addin/tests/DutchmanExport.Tests.csproj -c Release -f ${{ matrix.framework }}
 
+  addin-stub-compile:
+    name: Modern add-in and batch compile (test-only interop stub)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build the hand-made stub (never packaged)
+        run: dotnet build addin/tests/interop-stub/InteropStub.csproj -c Release
+      - name: Compile Inventor-facing sources and batch tool
+        shell: pwsh
+        run: |
+          $interop = Join-Path $PWD 'addin/tests/interop-stub/bin/Release/net8.0-windows/Autodesk.Inventor.Interop.dll'
+          dotnet build addin/batch/DutchmanExport.Batch.csproj -c Release -f net8.0-windows -r win-x64 "-p:InventorInterop=$interop"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   shared-parts:
     name: Shared schema and emit match the Fusion exporter
     runs-on: ubuntu-latest
