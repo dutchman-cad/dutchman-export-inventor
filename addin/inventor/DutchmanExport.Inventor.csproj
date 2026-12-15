@@ -35,7 +35,7 @@
       <HintPath Condition="'$(StdolePath)' != ''">$(StdolePath)</HintPath>
     </Reference>
     <PackageReference Condition="'$(TargetFramework)' == 'net8.0-windows'" Include="stdole" Version="7.0.3300" />
-    <Reference Include="Microsoft.CSharp" />
+    <Reference Condition="'$(TargetFramework)' == 'net45'" Include="Microsoft.CSharp" />
     <Reference Condition="'$(TargetFramework)' == 'net45'" Include="System.Windows.Forms" />
     <Reference Condition="'$(TargetFramework)' == 'net45'" Include="System.Drawing" />
     <PackageReference Condition="'$(TargetFramework)' != 'net8.0-windows'" Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

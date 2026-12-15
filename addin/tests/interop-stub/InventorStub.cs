@@ -5,6 +5,9 @@ namespace Inventor {
 public interface StubCollection : IEnumerable { dynamic this[object index] { get; } }
 public delegate void ButtonDefinitionSink_OnExecuteEventHandler(NameValueMap context);
 public interface ApplicationAddInServer { void Activate(ApplicationAddInSite site, bool firstTime); void Deactivate(); void ExecuteCommand(int id); object Automation { get; } }
+public enum AssemblyJointTypeEnum { kStubJointType }
+public enum IntentTypeEnum { kStubIntentType }
+public enum PointIntentEnum { kStubPointIntent }
 public enum BOMStructureEnum { kReferenceBOMStructure }
 public enum ButtonDisplayEnum { kAlwaysDisplayText }
 public enum CommandTypesEnum { kNonShapeEditCmdType }
@@ -41,6 +44,7 @@ DocumentTypeEnum DocumentType { get; set; }
 string FullFileName { get; set; }
 }
 public interface PartDocument : Document {
+string FullDocumentName { get; set; }
 dynamic ComponentDefinition { get; set; }
 }
 public interface AssemblyDocument : Document {
@@ -104,7 +108,7 @@ public interface HoleFeature : PartFeature {
 dynamic Sketch { get; set; }
 dynamic HoleCenterPoints { get; set; }
 dynamic PlacementType { get; set; }
-dynamic HoleType { get; set; }
+HoleTypeEnum HoleType { get; set; }
 dynamic ExtentType { get; set; }
 dynamic Extent { get; set; }
 dynamic HoleDiameter { get; set; }
@@ -118,7 +122,7 @@ public interface ContourFlangeFeature : PartFeature {
 dynamic Definition { get; set; }
 }
 public interface CornerRoundFeature : PartFeature {
-dynamic Definition { get; set; }
+CornerRoundDefinition Definition { get; set; }
 }
 public interface HemFeature : PartFeature {
 dynamic Definition { get; set; }
@@ -128,6 +132,8 @@ dynamic Faces { get; set; }
 dynamic FaceSplitSplitAll { get; set; }
 }
 public interface RectangularPatternFeature : PartFeature {
+dynamic XCount { get; set; }
+dynamic YCount { get; set; }
 dynamic Definition { get; set; }
 }
 public interface UnfoldFeature : PartFeature {
@@ -160,7 +166,7 @@ dynamic UnfoldMethod { get; set; }
 dynamic Edges { get; set; }
 }
 public interface CornerRoundDefinition : StubCollection {
-dynamic EdgeSetCount { get; set; }
+int EdgeSetCount { get; set; }
 dynamic EdgeSetItem { get; set; }
 }
 public interface CornerRoundEdgeSet : StubCollection {
@@ -209,6 +215,16 @@ public interface TwoDistancesChamferDef : StubCollection {
 dynamic DistanceOne { get; set; }
 dynamic DistanceTwo { get; set; }
 dynamic Face { get; set; }
+}
+public interface GeometricConstraint : StubCollection {
+ObjectTypeEnum Type { get; set; }
+}
+public interface DimensionConstraint : StubCollection {
+ObjectTypeEnum Type { get; set; }
+dynamic Parameter { get; set; }
+}
+public interface Bend : StubCollection {
+dynamic FrontFaces { get; set; }
 }
 public interface PlanarSketch : StubCollection {
 string Name { get; set; }
