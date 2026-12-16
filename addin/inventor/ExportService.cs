@@ -50,45 +50,78 @@ namespace Dutchman.Export.Inv
             return FindOnPath(ProgramName + ".exe");
         }
 
-        public static string FindSolidCraftCli()
+        /// <summary>The SolidCraft an export uses: where it is, its version, and why it can't be used, if it can't.</summary>
+        public sealed class SolidCraftCli
         {
-            string env = Environment.GetEnvironmentVariable("SOLIDCRAFT_CLI");
-            if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
-            string found = FindOnPath("solidcraft-cli.exe");
-            return found ?? FindOnPath("solidcraft-cli") ?? DesignFiles.InstalledCli(new string[] {
-                Environment.GetEnvironmentVariable("ProgramFiles"),
-                Environment.GetEnvironmentVariable("ProgramW6432"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") });
+            public string Path;
+            public System.Version Version;
+            public string Problem;
+            public string Name { get { return Version == null ? "SolidCraft" : "SolidCraft " + Version; } }
         }
 
-        /// <summary>Why this SolidCraft does not start, or null when it does.</summary>
-        private static string StartProblem(string cli)
+        /// <summary>SOLIDCRAFT_CLI when it is set, otherwise the newest of the one on PATH and the installed ones. Null when there is none.</summary>
+        public static SolidCraftCli FindSolidCraft()
         {
+            List<string> paths = new List<string>();
+            string env = Environment.GetEnvironmentVariable("SOLIDCRAFT_CLI");
+            if (!string.IsNullOrEmpty(env) && File.Exists(env)) paths.Add(env);
+            else
+            {
+                string onPath = FindOnPath("solidcraft-cli.exe") ?? FindOnPath("solidcraft-cli");
+                if (onPath != null) paths.Add(onPath);
+                foreach (string p in DesignFiles.InstalledClis(new string[] {
+                    Environment.GetEnvironmentVariable("ProgramFiles"),
+                    Environment.GetEnvironmentVariable("ProgramW6432"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") }))
+                    if (!paths.Contains(p)) paths.Add(p);
+            }
+            if (paths.Count == 0) return null;
+            List<SolidCraftCli> found = new List<SolidCraftCli>();
+            List<System.Version> versions = new List<System.Version>();
+            foreach (string p in paths)
+            {
+                SolidCraftCli cli = Ask(p);
+                found.Add(cli);
+                versions.Add(cli.Version);
+            }
+            int newest = DesignFiles.Newest(versions);
+            if (newest >= 0) return found[newest];
+            foreach (SolidCraftCli cli in found) if (cli.Problem == null) return cli;
+            return found[0];
+        }
+
+        private static SolidCraftCli Ask(string path)
+        {
+            SolidCraftCli cli = new SolidCraftCli();
+            cli.Path = path;
             try
             {
-                string err;
-                return DesignFiles.StartProblem(Run(cli, new string[] { "--version" }, out err, 30000));
+                string err, printed;
+                cli.Problem = DesignFiles.StartProblem(Run(path, new string[] { "--version" }, out printed, out err, 30000));
+                if (cli.Problem != null) return cli;
+                cli.Version = DesignFiles.ParseVersion(printed);
+                cli.Problem = DesignFiles.VersionProblem(cli.Version);
             }
-            catch (System.ComponentModel.Win32Exception ex) { return "SolidCraft did not start: " + ex.Message; }
+            catch (System.ComponentModel.Win32Exception ex) { cli.Problem = "SolidCraft did not start: " + ex.Message; }
+            return cli;
         }
 
         /// <summary>Build the script in SolidCraft and save the design beside it. Returns the sentence to show first.</summary>
         public static string SaveDesign(string scriptPath)
         {
-            string cli = FindSolidCraftCli();
+            SolidCraftCli cli = FindSolidCraft();
             if (cli == null)
                 return "SolidCraft was not found, so there is no .sc design yet. Install SolidCraft and export again, "
                     + "or set SOLIDCRAFT_CLI to the full path of solidcraft-cli.exe.";
-            string problem = StartProblem(cli);
-            if (problem != null) return problem + " The script is saved; there is no .sc design yet.";
+            if (cli.Problem != null) return cli.Problem + " The script is saved; there is no .sc design yet.";
             string model = ModelPathFor(scriptPath);
             string design = DesignFiles.FreeDesignPath(model.Substring(0, model.Length - ".model.json".Length));
             string err;
-            int code = Run(cli, new string[] { "run", scriptPath, "--save", design, "--quiet" }, out err, 600000);
-            if (code == 0 && File.Exists(design)) return "Open this design in SolidCraft: " + design;
+            int code = Run(cli.Path, new string[] { "run", scriptPath, "--save", design, "--quiet" }, out err, 600000);
+            if (code == 0 && File.Exists(design)) return "Open this design in SolidCraft: " + design + "\n" + cli.Name + " built it.";
             string[] why = err.Trim().Split('\n');
             string last = why[why.Length - 1].Trim();
-            return "SolidCraft could not build the design: " + (last.Length > 0 ? last : "it gave no reason");
+            return cli.Name + " could not build the design: " + (last.Length > 0 ? last : "it gave no reason");
         }
 
         private static string FindOnPath(string file)
@@ -144,20 +177,19 @@ namespace Dutchman.Export.Inv
             {
                 if (line.Trim().Length > 0) r.Messages.Add(line.Trim());
             }
-            string cli = FindSolidCraftCli();
+            SolidCraftCli cli = FindSolidCraft();
             if (cli == null)
             {
                 r.Messages.Add("solidcraft-cli was not found, so the script was not checked.");
                 return r;
             }
-            string problem = StartProblem(cli);
-            if (problem != null)
+            if (cli.Problem != null)
             {
-                r.Messages.Add("The script was not checked, because SolidCraft did not start.");
+                r.Messages.Add("The script was not checked: " + cli.Problem);
                 return r;
             }
             string verr;
-            int vcode = Run(program, new string[] { "validate", r.ModelPath, r.ScriptPath, "--solidcraft-cli", cli }, out verr, 600000);
+            int vcode = Run(program, new string[] { "validate", r.ModelPath, r.ScriptPath, "--solidcraft-cli", cli.Path }, out verr, 600000);
             r.Validated = vcode == 0;
             if (vcode != 0) r.Messages.Add("The script built in SolidCraft does not match the Inventor body; see validate output.");
             return r;
@@ -170,6 +202,13 @@ namespace Dutchman.Export.Inv
 
         public static int Run(string exe, string[] args, out string stderr, int timeoutMs)
         {
+            string stdout;
+            return Run(exe, args, out stdout, out stderr, timeoutMs);
+        }
+
+        public static int Run(string exe, string[] args, out string stdout, out string stderr, int timeoutMs)
+        {
+            stdout = "";
             List<string> q = new List<string>();
             foreach (string a in args) q.Add(Quote(a));
             ProcessStartInfo psi = new ProcessStartInfo(exe, string.Join(" ", q.ToArray()));
@@ -180,8 +219,9 @@ namespace Dutchman.Export.Inv
             using (Process p = Process.Start(psi))
             {
                 StringBuilder e = new StringBuilder();
+                StringBuilder o = new StringBuilder();
                 p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs d) { if (d.Data != null) e.AppendLine(d.Data); };
-                p.OutputDataReceived += delegate(object s, DataReceivedEventArgs d) { };
+                p.OutputDataReceived += delegate(object s, DataReceivedEventArgs d) { if (d.Data != null) o.AppendLine(d.Data); };
                 p.BeginErrorReadLine();
                 p.BeginOutputReadLine();
                 if (!p.WaitForExit(timeoutMs))
@@ -191,6 +231,7 @@ namespace Dutchman.Export.Inv
                     return 124;
                 }
                 p.WaitForExit();
+                stdout = o.ToString();
                 stderr = e.ToString();
                 return p.ExitCode;
             }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace Dutchman.Export
 {
@@ -44,16 +45,50 @@ namespace Dutchman.Export
             return "SolidCraft did not start (exit code " + code + "). Open SolidCraft once to see why, then export again.";
         }
 
+        /// <summary>The oldest SolidCraft that builds everything this exporter writes.</summary>
+        public static readonly Version OldestSolidCraft = new Version(0, 61, 0);
+
+        /// <summary>The version in "solidcraft-cli 0.66.0", or null.</summary>
+        public static Version ParseVersion(string printed)
+        {
+            Match m = Regex.Match(printed ?? "", @"(\d{1,6})\.(\d{1,6})\.(\d{1,6})");
+            return m.Success ? new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : null;
+        }
+
+        /// <summary>The place of the newest version in the list, the first one on a tie; -1 when no version is known.</summary>
+        public static int Newest(IList<Version> versions)
+        {
+            int best = -1;
+            for (int i = 0; i < versions.Count; i++)
+                if (versions[i] != null && (best < 0 || versions[i] > versions[best])) best = i;
+            return best;
+        }
+
+        /// <summary>What to tell the user when this SolidCraft is too old, or null when it is new enough.</summary>
+        public static string VersionProblem(Version version)
+        {
+            if (version == null || version >= OldestSolidCraft) return null;
+            return "SolidCraft " + version + " is too old for this exporter. Install SolidCraft " + OldestSolidCraft.ToString(2) + " or newer and export again.";
+        }
+
         /// <summary>The first installed solidcraft-cli.exe under the given base folders, or null.</summary>
         public static string InstalledCli(IEnumerable<string> bases)
         {
+            List<string> all = InstalledClis(bases);
+            return all.Count > 0 ? all[0] : null;
+        }
+
+        /// <summary>Every installed solidcraft-cli.exe under the given base folders.</summary>
+        public static List<string> InstalledClis(IEnumerable<string> bases)
+        {
+            List<string> found = new List<string>();
             foreach (string b in bases)
             {
                 if (string.IsNullOrEmpty(b)) continue;
                 string p = Path.Combine(Path.Combine(b, "SolidCraft"), "solidcraft-cli.exe");
-                if (File.Exists(p)) return p;
+                if (File.Exists(p) && !found.Contains(p)) found.Add(p);
             }
-            return null;
+            return found;
         }
     }
 }
