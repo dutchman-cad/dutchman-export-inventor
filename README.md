@@ -132,8 +132,8 @@ angles convert from radians to degrees. Disabled endpoints produce an unbounded 
 and one-sided limits are refused by joint name. Angle constraints remain refused
 because the target tilt relation cannot preserve Inventor's angle solution and
 reference-vector semantics. Tangent constraints have no exact target relation.
-Hidden occurrences retain their stored placement and geometry, with a named
-visibility-loss warning because the target has no occurrence visibility command.
+Hidden occurrences retain their stored placement and geometry and are hidden in the
+script; the few that can't be are named. See [visibility](docs/visibility.md).
 See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License
