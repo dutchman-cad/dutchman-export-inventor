@@ -16,7 +16,7 @@ unsupported entry and ignore these observations. Shared schema and emitter files
 are unchanged. Source values never turn a refused feature into a supported one.
 
 A refused loft or contour flange also puts the sketches it uses in the timeline,
-just before its own entry, so the sketch and curve IDs resolve. The emitter builds
+just before its own entry. That way, every sketch or curve ID in the values resolves. The emitter builds
 those sketches like any other.
 
 Reading these values never moves the end of part. A refused edge flange lists its
