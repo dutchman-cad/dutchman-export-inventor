@@ -8,15 +8,16 @@ The add-in reads the part's history (sketches, extrudes, revolves, fillets, hole
 writes it as a small neutral JSON model, and the module program turns the model into a SolidCraft
 script (`{"commands":[...]}`). The result is a parametric rebuild in SolidCraft, not a mesh.
 
-Target: **Inventor 2016** (API version 20), Windows. The add-in is C# for .NET Framework 4.5 using the
-typed interop that ships with Inventor.
+Tested on Windows with **Inventor 2016** (API version 20). Inventor 2025 is **untested**, and so is Inventor 2026.
+The same C# 5 sources target .NET Framework 4.5 and .NET 8 for Windows. See
+[porting evidence and the verification checklist](docs/inventor-2026.md).
 
 ## Parts
 
 | Path | What it is |
 |---|---|
 | `addin/core/` | Pure logic: units (cm to mm, radians to degrees), JSON, the model builders. Compiles without Inventor. |
-| `addin/inventor/` | The add-in itself: ribbon button, reading the part through Inventor's API. Builds only where Inventor 2016 is installed. |
+| `addin/inventor/` | The add-in itself: ribbon button, reading the part through Inventor's API. Requires the selected installation’s own interop. |
 | `addin/batch/` | `dutchman-export-inventor-batch.exe`: attaches to a running Inventor, opens one part, exports, closes only that part. |
 | `addin/tests/` | Unit tests for `addin/core` (a small runner, no test framework). |
 | `model-schema/model.schema.json` | The neutral model (`dutchman-export.model/1`), shared with the Fusion exporter. |
@@ -26,7 +27,9 @@ typed interop that ships with Inventor.
 
 ## Install
 
-Requires **Inventor 2016 or newer** on Windows and Windows PowerShell 4.0 or newer. No SDK or extra package installation is needed.
+Requires Windows PowerShell 4.0 or newer and an installed Inventor. **2016 is tested; 2025 and 2026 are untested.**
+For 2025 and later, install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+The legacy build uses the Windows .NET Framework compiler. Other releases have not been verified.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
 Open PowerShell in the extracted folder and run:
@@ -93,7 +96,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Needs Inventor 2016 or newer; the installer compiles the add-in against the Inventor on your machine.
+- Inventor 2016 is tested; 2025 and 2026 are untested. The installer compiles against the selected installation.
 - The add-in is unsigned (see Install).
 
 ## Build and test
@@ -102,7 +105,7 @@ Pure logic (any machine with the .NET SDK, and in CI on `windows-latest`):
 
 ```
 dotnet build addin/core/DutchmanExport.Core.csproj
-dotnet run --project addin/tests/DutchmanExport.Tests.csproj
+dotnet run --project addin/tests/DutchmanExport.Tests.csproj -f net8.0-windows
 ```
 
 The add-in (only where Inventor 2016 is installed; needs only the .NET Framework 4 compiler):
@@ -138,3 +141,11 @@ See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 Apache-2.0. See `LICENSE`.
 
 Inventor hem coverage and dimension conversion: [single hems](docs/inventor-hem.md). Double, teardrop, rolled, and partial-width hems are refused.
+
+For an untested modern build on Windows with the .NET 8 SDK:
+
+```powershell
+dotnet build addin/batch/DutchmanExport.Batch.csproj -f net8.0-windows -r win-x64 -p:InventorInterop="C:\Program Files\Autodesk\Inventor 2026\Bin\Autodesk.Inventor.Interop.dll"
+```
+
+Use `install.ps1` to stage the managed build and generate the version-specific `.addin` file.
