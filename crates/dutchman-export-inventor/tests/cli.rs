@@ -164,7 +164,11 @@ fn unsupported_source_values_do_not_change_emission() {
     let values = serde_json::json!({
         "replayable": false, "height_mm": 12, "unread": ["angle_deg: unavailable"]
     });
-    model["timeline"].as_array_mut().unwrap().last_mut().unwrap()["source_values"] = values;
+    model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["source_values"] = values;
     let observed = solidcraft_emit::emit(&model).expect("observed");
     assert_eq!(plain.script, observed.script);
     assert_eq!(plain.warnings, observed.warnings);
