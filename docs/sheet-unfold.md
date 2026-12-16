@@ -36,3 +36,5 @@ partial, unreadable, empty, duplicate, null, or changing selections remain named
 an empty enumerator, rollback invalidation, and each selection-read refusal.
 Windows Inventor 2016 S11a, S11b, and S12a replay remains required to confirm the
 COM behavior and resulting geometry.
+
+Refused refolds retain selected bend names and the stationary face point as source values where readable. See [source values](source-values.md).

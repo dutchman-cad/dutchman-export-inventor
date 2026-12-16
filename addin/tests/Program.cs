@@ -1277,6 +1277,36 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
+            foreach (bool refoldSource in new[] { false, true })
+            {
+                string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
+                    : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+                Func<string, object> fake = delegate(string key) {
+                    if (key == "bends") { JArr bends = new JArr(); bends.Add(new JObj().Add("name", "bend1")); return bends; }
+                    if (key == "stationary_face") return Units.Point3Mm(1, 2, 3);
+                    if (key == "distance_mm") return 12.0;
+                    if (key == "across_bends") return false;
+                    return key == "profile_sketch" ? "s1" : "synthetic";
+                };
+                JObj complete = ModelBuilder.SheetSourceValues(refoldSource, fake);
+                foreach (string key in keys) Check(complete.Has(key), "sheet source retains " + key);
+                Check(((JArr)complete.Get("unread")).Count == 0, "sheet source complete");
+                if (!refoldSource) Check((bool)complete.Get("across_bends") == false, "false is known, not unknown");
+                foreach (string failed in keys)
+                {
+                    JObj partial = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) {
+                        if (key == failed) throw new InvalidOperationException("fake API failure");
+                        return fake(key);
+                    });
+                    Check(!partial.Has(failed), "throwing sheet property absent: " + failed);
+                    Check(((JArr)partial.Get("unread")).Count == 1, "one independent sheet failure");
+                    foreach (string key in keys)
+                        if (key != failed) Check(partial.Has(key), "other sheet reads survive " + failed);
+                }
+                JObj unavailable = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) { throw new InvalidOperationException("unavailable"); });
+                Check(((JArr)unavailable.Get("unread")).Count == keys.Length, "all throwing sheet reads survive");
+                Check(!(bool)unavailable.Get("replayable"), "sheet observations never authorize replay");
+            }
             SourceValues observed = new SourceValues();
             observed.Read("height_mm", delegate { return 12.0; });
             observed.Read("angle_deg", delegate { throw new InvalidOperationException("unavailable"); });
