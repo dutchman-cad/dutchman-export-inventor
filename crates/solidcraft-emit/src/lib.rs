@@ -1586,7 +1586,7 @@ fn shown_documents(leaves: &[Value], documents: &Value) -> HashSet<String> {
         .collect()
 }
 
-fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
+fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     if !refusals.is_empty() {
         return Err(format!(
@@ -1602,6 +1602,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         features: Vec<String>,
     }
     struct Builder<'a> {
+        visibility_paths: bool,
         documents: &'a Value,
         definitions: HashMap<String, String>,
         /// Per document: the definition's id and the part's body names, for
@@ -1813,7 +1814,12 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                     "occurrence.ground",
                     json!({"occurrence":occurrence,"grounded":grounded}),
                 ));
-                if let Some(doc) = item["document"].as_str() {
+                if self.visibility_paths && !visible {
+                    self.hides.push(cmd(
+                        "browser.visibility",
+                        json!({"paths": [[id]], "visible": false}),
+                    ));
+                } else if let Some(doc) = item["document"].as_str() {
                     self.hide(name, doc, &occurrence, visible);
                 }
             }
@@ -1823,6 +1829,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     let identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
     let leaves = flatten_placements(arr_of(assembly, "occurrences"), &identity, "", 0, true)?;
     let mut builder = Builder {
+        visibility_paths,
         documents: &assembly["documents"],
         definitions: HashMap::new(),
         parts: HashMap::new(),
@@ -1839,7 +1846,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         occurrences: HashMap::new(),
     };
     builder.walk(&leaves, "root", 0)?;
-    builder.commands.append(&mut builder.hides);
+
     for doc in &builder.hidden_parts {
         if let Some(part) = builder.parts.get(doc) {
             builder.commands.push(cmd(
@@ -1965,6 +1972,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
             params,
         ));
     }
+    builder.commands.append(&mut builder.hides);
     Ok(Emitted {
         script: json!({"commands":builder.commands}),
         warnings: builder.warnings,
@@ -1977,6 +1985,15 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
 }
 
 pub fn emit(model: &Value) -> Result<Emitted, String> {
+    emit_with_visibility_paths(model, false)
+}
+
+/// Emit for a target whose browser.visibility schema accepts occurrence paths.
+/// Pass false for older targets, or when their schema is unavailable.
+pub fn emit_with_visibility_paths(
+    model: &Value,
+    visibility_paths: bool,
+) -> Result<Emitted, String> {
     if let Some(error) = str_of(model, "error") {
         return Err(error.to_string());
     }
@@ -2042,7 +2059,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 return Err(format!("assembly volume mismatch: exported {actual:.6} mm3, Inventor {expected:.6} mm3 (relative tolerance 0.0001)"));
             }
         }
-        let mut emitted = emit_assembly(assembly)?;
+        let mut emitted = emit_assembly(assembly, visibility_paths)?;
         emitted.warnings.extend(
             arr_of(model, "warnings")
                 .iter()

@@ -4,6 +4,19 @@ Hidden solid bodies and unsuppressed hidden occurrences remain present in the
 export, including children of hidden subassemblies. They contribute to volume
 checks just like visible solids. Suppressed occurrences remain excluded.
 
+The exporter checks the selected SolidCraft executable's `browser.visibility`
+input schema. When it accepts `paths`, hidden occurrences are hidden as browser
+placements after the complete build, including joints. A shown part's individually
+hidden bodies still use body-level visibility. Nested assemblies are flattened:
+each exported leaf below a hidden parent is hidden once at its root occurrence
+path. Geometry and stored placements are retained.
+
+The `emit` command accepts `--solidcraft-cli PATH` to select the target. Without this option it
+uses `SOLIDCRAFT_CLI` when set. Otherwise it searches PATH. The Inventor add-in passes its selected executable.
+When the schema is unavailable or lacks `paths`, the exporter retains the older
+body-level behavior described below. Library callers can select path support with
+`emit_with_visibility_paths`; `emit` retains compatibility with older targets.
+
 The script writes hidden bodies and occurrences like visible ones, so geometry,
 placement, and mass are identical, and then hides them with SolidCraft's
 `browser.visibility` command (SolidCraft 0.61 or newer). A hidden body is hidden

@@ -45,6 +45,9 @@ enum Cmd {
         model: PathBuf,
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
+        /// SolidCraft executable whose command schema determines visibility support.
+        #[arg(long)]
+        solidcraft_cli: Option<PathBuf>,
     },
     /// Build a script in SolidCraft and compare each body with the model.
     Validate {
@@ -77,9 +80,19 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
 }
 
-fn run_emit(model: &Path, output: &Path) -> Result<(), String> {
+fn run_emit(model: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
     let model = read_json(model)?;
-    let emitted = solidcraft_emit::emit(&model)?;
+    let cli = cli
+        .or_else(|| std::env::var_os("SOLIDCRAFT_CLI").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("solidcraft-cli"));
+    let paths = Command::new(cli)
+        .args(["commands", "--id", "browser.visibility"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok())
+        .is_some_and(|schema| schema["input"]["properties"].get("paths").is_some());
+    let emitted = solidcraft_emit::emit_with_visibility_paths(&model, paths)?;
     for note in &emitted.infos {
         eprintln!("warning: {note}");
     }
@@ -148,8 +161,12 @@ fn run() -> Result<ExitCode, String> {
             open_docs()?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Emit { model, output } => {
-            run_emit(&model, &output)?;
+        Cmd::Emit {
+            model,
+            output,
+            solidcraft_cli,
+        } => {
+            run_emit(&model, &output, solidcraft_cli)?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Validate {
