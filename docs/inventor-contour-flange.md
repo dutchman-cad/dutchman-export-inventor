@@ -11,8 +11,7 @@ and a linear K-factor rule. Every missing object becomes a named refusal.
 An absent edge collection after creation does not prove a standalone sheet:
 Inventor can consume attachment edges.
 
-The reader never moves the end of part. On Inventor 2016 the program crashed soon
-after a run that did, on three of four contour flange parts. A contour flange is
+The reader never moves the end of part. A contour flange is
 standalone only when no unsuppressed feature comes before it: then there is no
 earlier body and no edge to attach to. With an earlier feature and no listed
 edges it is refused by name, because Inventor can consume the attachment edges.

@@ -793,7 +793,7 @@ namespace Dutchman.Export.Inv
                         object edges = type == "FlangeFeature" ? (object)((FlangeFeature)feature).Definition.Edges : ((ContourFlangeFeature)feature).Definition.Edges;
                         JArr result = new JArr();
                         if (edges == null) throw new InvalidOperationException(type == "FlangeFeature" ? "Edges is null before the feature"
-                            : "Edges is null; not read before the feature, because moving the end of part can crash Inventor");
+                            : "Edges is null, and the end of part isn't moved to look before the feature");
                         for (int i = 1; i <= CountOf(edges); i++)
                         {
                             SourceValues edgeValues = new SourceValues();
@@ -835,7 +835,7 @@ namespace Dutchman.Export.Inv
         {
             ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
             if (d == null) throw new UnsupportedException("ContourFlange_definition: null");
-            // Never move the end of part here: Inventor 2016 crashed after rollbacks around contour flanges.
+            // The feature list answers this without moving the end of part.
             // With no active feature before it, there is no earlier body and no edge to attach to.
             string earlier = ActiveFeatureBefore(f);
             int attachmentCount = d.Edges == null ? 0 : d.Edges.Count;
