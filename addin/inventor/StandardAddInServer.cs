@@ -120,13 +120,12 @@ namespace Dutchman.Export.Inv
                 using (SaveFileDialog dlg = new SaveFileDialog())
                 {
                     dlg.Title = "Export to SolidCraft";
-                    dlg.Filter = "SolidCraft script (*.solidcraft.json)|*.solidcraft.json";
-                    dlg.FileName = baseName + ".solidcraft.json";
-                    // The dialog sees only ".json" as the extension and would append the filter's
-                    // ".solidcraft.json" again; keep the name the user chose and normalize it below.
-                    dlg.AddExtension = false;
+                    dlg.Filter = "SolidCraft design (*.sc)|*.sc";
+                    dlg.FileName = baseName + ".sc";
+                    // An existing file is never replaced: the export takes the next free name.
+                    dlg.OverwritePrompt = false;
                     if (dlg.ShowDialog() != DialogResult.OK) return;
-                    ExportResult r = ExportService.Export(_app, doc, ExportService.ScriptPathFor(dlg.FileName));
+                    ExportResult r = ExportService.Export(_app, doc, DesignFiles.FreeScriptPath(dlg.FileName));
                     string msg = r.Emitted ? ExportService.SaveDesign(r.ScriptPath) + "\n\n" : "";
                     msg += "Model: " + r.ModelPath + "\n";
                     if (r.Emitted) msg += "Script: " + r.ScriptPath + "\n";

@@ -2393,6 +2393,10 @@ namespace Dutchman.Export.Tests
                 Check(DesignFiles.FreeDesignPath(b) == b + ".sc", "first design name");
                 System.IO.File.WriteAllText(b + ".sc", "");
                 Check(DesignFiles.FreeDesignPath(b) == b + " (2).sc", "an existing design is never replaced");
+                Check(DesignFiles.FreeScriptPath(b + ".sc") == b + " (2).solidcraft.json", "the whole export takes the next free name");
+                Check(DesignFiles.FreeScriptPath(b + " v1.2.SC") == b + " v1.2.solidcraft.json", "only the .sc ending is replaced");
+                System.IO.File.WriteAllText(b + " (2).model.json", "");
+                Check(DesignFiles.FreeScriptPath(b) == b + " (3).solidcraft.json", "an existing model file is never replaced");
                 Check(DesignFiles.InstalledCli(new string[] { null, "", dir }) == null, "no installed SolidCraft");
                 string folder = System.IO.Path.Combine(dir, "SolidCraft");
                 System.IO.Directory.CreateDirectory(folder);
