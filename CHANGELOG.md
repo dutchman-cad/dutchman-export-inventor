@@ -34,6 +34,7 @@ All notable changes to this project are listed here.
 
 ### Command line and install
 
+- The installer stops on Inventor versions outside 2016 to 2024 and says why, and picks the newest supported version when several are installed.
 - The installer runs on Windows PowerShell 4.0 and installs nothing when a step fails. The export button writes the file name you chose.
 - Ship source releases with a Windows installer that compiles against the local Inventor interop, a batch exporter, and checksums.
 

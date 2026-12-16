@@ -7,7 +7,9 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/install.ps1'
-      - 'addin/build.ps1'
+      - 'addin/**'
+      - 'crates/**'
+      - 'release-notes/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -36,6 +38,14 @@ jobs:
         shell: powershell
         run: |
           & ./addin/build.ps1 -Test
+      - name: The installer refuses an unsupported Inventor version
+        shell: powershell
+        run: |
+          $fake = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'Inventor 2025')
+          $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -InventorPath $fake.FullName 6>&1 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) { throw "The installer accepted Inventor 2025: $said" }
+          if ($said -notmatch "Inventor 2025 isn't supported yet") { throw "Unexpected installer message: $said" }
+          $global:LASTEXITCODE = 0
       - name: Package sources and binaries
         shell: pwsh
         run: |
