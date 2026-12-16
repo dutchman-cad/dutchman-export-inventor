@@ -674,19 +674,12 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
-        // Save the actual history marker, rather than assuming it was at the bottom.
+        // Inventor 2016 cannot dispatch GetEndOfPartPosition, so the marker's old place can't be read.
+        // Like every other rollback in this file, the marker goes back to the bottom.
         private T WithSourceRollback<T>(PartFeature feature, Func<T> read)
         {
-            object beforeObject;
-            object afterObject;
-            _partDefinition.GetEndOfPartPosition(out beforeObject, out afterObject);
-            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); }, delegate {
-                PartFeature before = beforeObject as PartFeature;
-                PartFeature after = afterObject as PartFeature;
-                if (before != null) before.SetEndOfPart(false);
-                else if (after != null) after.SetEndOfPart(true);
-                else _partDefinition.SetEndOfPartToTopOrBottom(false);
-            }, read);
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, read);
         }
 
         private object SourceField(object source, string path)
@@ -698,8 +691,8 @@ namespace Dutchman.Export.Inv
 
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
-            JObj item = ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
-            if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature") return item;
+            if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature")
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
             SourceValues values = new SourceValues();
             object definition = null;
             values.Read("definition", delegate {
@@ -813,7 +806,8 @@ namespace Dutchman.Export.Inv
                     });
                 });
             }
-            return item.Add("source_values", values.Build());
+            // Reading the values can export a sketch they refer to, so this entry takes its id last.
+            return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
         }
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
@@ -874,9 +868,9 @@ namespace Dutchman.Export.Inv
             if (sb == null) throw new UnsupportedException("ContourFlange_path: empty path");
             SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
             object unfold = d.IsUnfoldMethodOverridden ? (object)d.UnfoldMethod : Property(sheet, "UnfoldMethod");
+            if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
-            if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             object bend = d.BendOptions;
             if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
             object style = sheet.ActiveSheetMetalStyle;

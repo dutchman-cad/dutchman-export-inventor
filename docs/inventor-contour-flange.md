@@ -14,9 +14,9 @@ Inventor can consume attachment edges.
 The reader rolls the end of part back to before the feature, reads its attachment
 edges again, and checks for an existing body. Only an empty or absent edge list
 with no earlier body establishes a standalone sheet. A prior body causes a named
-refusal, even when the edge list is empty. The history marker is restored in a
-finally block after successful or failed reads. Failure to read or restore history also
-refuses the feature.
+refusal, even when the edge list is empty. After a successful or failed read the
+end of part goes back to the bottom, as in every other reader here: Inventor 2016
+can't report where it was.
 
 Refused contour flanges keep width, direction, path references, attachment edges,
 and sheet settings where readable in `source_values`; see [source values](source-values.md).
@@ -26,16 +26,13 @@ confirmed diagnosis.
 
 Nothing has run on Inventor yet. The maintainer smoke run must cover a standalone
 contour flange and one following an existing sheet. Test a consumed edge
-collection and failed optional reads. Confirm the end of part stays where it was.
+collection and failed optional reads. Confirm the end of part is back at the bottom.
 
 ## Interop review
 
-The new typed member is `PartComponentDefinition.GetEndOfPartPosition`
-(with two object output arguments). Existing code notes that late dispatch of this
-method fails in 2016; this reader uses the typed call. New runtime probes include
+No new typed member is used. New runtime probes include
 `ContourFlangeDefinition.MiterGap`,
 `CornerOptions.CornerReliefShape`, `CornerOptions.CornerReliefSize`, and
 `BendOptions.BendReliefRemnant`. These are fail-soft probes, not claims of 2016
 availability. They require review on Inventor 2016. The remaining typed contour, flange, path, edge, and body members were
-already used in Extractor.cs. The history query must succeed before rollback;
-otherwise the feature is refused without moving the marker.
+already used in Extractor.cs.
