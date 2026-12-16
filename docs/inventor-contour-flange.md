@@ -1,18 +1,31 @@
 # Inventor contour flanges
 
-Standalone contour flanges with a planar open sketch path and a distance width
-extent export as `sheet.flange` with `type: contour`. Lines and arcs retain their
-sketch curve ids. Positive and negative directions follow the Inventor sketch
-normal; negative reverses extrusion. Symmetric distance is a total width in the
-neutral model and becomes half that distance on each side in SolidCraft.
+Standalone contours export as `sheet.flange` with `type: contour`.
+Positive and negative widths follow the sketch normal; negative reverses the
+extrusion. A symmetric neutral width is the total width. Replay uses half on
+each side. Thickness, radius, K-factor, and resolved bend reliefs go on the sheet
+rule. Material placement uses the default side1 setting.
 
-The sheet rule carries thickness, bend radius, linear K-factor, and resolved bend
-relief dimensions. The contour uses SolidCraft's default side1 material placement.
-Reliefs at the ends of an isolated, full-width contour do not interact with an
-existing panel. Auto-mitering, face extension, and corner settings have no
-attachment edges to act on in this case.
+The standalone reader accepts a planar line and arc path with a distance width
+and a linear K-factor rule. Every missing object becomes a named refusal.
+An absent edge collection after creation does not prove a standalone sheet:
+Inventor can consume attachment edges.
 
-Edge-attached contours (including auto-mitering across edges), contours joining
-an existing body, non-distance width extents, non-planar paths, and nonlinear
-unfold rules remain named refusals. No existing-body join is approximated by a
-new sheet body.
+The reader never moves the end of part. A contour flange is
+standalone only when no unsuppressed feature comes before it: then there is no
+earlier body and no edge to attach to. With an earlier feature and no listed
+edges it is refused by name, because Inventor can consume the attachment edges.
+
+Refused contour flanges keep width, direction, path references, attachment edges,
+and sheet settings where readable in `source_values`; see [source values](source-values.md).
+A null collection is reported as unread when gathering attachment observations.
+On Inventor 2016 a standalone contour flange has no edge collection at all.
+
+## Interop review
+
+No new typed member is used. New runtime probes include
+`ContourFlangeDefinition.MiterGap`,
+`CornerOptions.CornerReliefShape`, `CornerOptions.CornerReliefSize`, and
+`BendOptions.BendReliefRemnant`. A probe that fails is listed as unread. On Inventor
+2016 `BendReliefRemnant` isn't available; the others are. The remaining typed contour, flange, path, edge, and body members were
+already used in Extractor.cs.

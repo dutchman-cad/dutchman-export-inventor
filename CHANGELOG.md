@@ -8,6 +8,11 @@ All notable changes to this project are listed here.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
 - Use the newest SolidCraft found on the computer instead of the first one on `PATH`, and say which version built the design. A version older than 0.61 is refused with the version to install.
+- Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
+- Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
+- Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
+- Name an empty unfold or refold bend list once and refuse it.
+- List the sketches a refused loft or contour flange uses, so its values have something to refer to. SolidCraft then shows those sketches too.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 
