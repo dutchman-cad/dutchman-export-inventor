@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release cut from another branch needs a full run on it.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -143,7 +145,7 @@ jobs:
     name: Shared schema and emit match the Fusion exporter
     runs-on: ubuntu-latest
     # The neutral model schema and solidcraft-emit are shared with dutchman-export-fusion, not forked.
-    # This reports drift; it does not block a pull request.
+    # Drift does not block a pull request, but it stops a release.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
