@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -23,7 +24,7 @@ namespace Dutchman.Export.Inv
 
         private Inventor.Application _app;
         private ButtonDefinition _button;
-        private RibbonPanel _panel;
+        private readonly List<RibbonPanel> _panels = new List<RibbonPanel>();
         private ButtonDefinitionSink_OnExecuteEventHandler _onExecute;
 
         public void Activate(ApplicationAddInSite addInSiteObject, bool firstTime)
@@ -46,11 +47,14 @@ namespace Dutchman.Export.Inv
                 if (_button != null && _onExecute != null) _button.OnExecute -= _onExecute;
             }
             catch (Exception) { }
-            try { if (_panel != null) _panel.Delete(); } catch (Exception) { }
+            foreach (RibbonPanel panel in _panels)
+            {
+                try { panel.Delete(); } catch (Exception) { }
+            }
+            _panels.Clear();
             try { if (_button != null) _button.Delete(); } catch (Exception) { }
             _onExecute = null;
             _button = null;
-            _panel = null;
             _app = null;
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -75,19 +79,30 @@ namespace Dutchman.Export.Inv
             if (_button == null)
             {
                 _button = defs.AddButtonDefinition("Export to SolidCraft", ButtonName, CommandTypesEnum.kNonShapeEditCmdType, ClientId,
-                    "Export this part's feature history as a SolidCraft script.",
-                    "Writes the part's sketches and features as a neutral model, then as a SolidCraft command script.",
+                    "Export this part or assembly as a SolidCraft design.",
+                    "Writes the sketches, features, and placed parts as a command script, and saves them as a design when SolidCraft is installed.",
                     small, large, ButtonDisplayEnum.kAlwaysDisplayText);
             }
             _onExecute = new ButtonDefinitionSink_OnExecuteEventHandler(OnButton);
             _button.OnExecute += _onExecute;
 
-            Ribbon part = _app.UserInterfaceManager.Ribbons["Part"];
-            RibbonTab tab = part.RibbonTabs["id_TabTools"];
-            try { _panel = tab.RibbonPanels["dutchman.export.panel"]; }
-            catch (Exception) { _panel = null; }
-            if (_panel == null) _panel = tab.RibbonPanels.Add("Dutchman", "dutchman.export.panel", ClientId, "", false);
-            _panel.CommandControls.AddButton(_button, true, true, "", false);
+            // Inventor shows a different ribbon for each kind of document, so the button goes on both.
+            foreach (string ribbon in new[] { "Part", "Assembly" })
+            {
+                try { AddPanel(ribbon); }
+                catch (Exception ex) { Log("No button on the " + ribbon + " ribbon: " + ex); }
+            }
+        }
+
+        private void AddPanel(string ribbon)
+        {
+            RibbonTab tab = _app.UserInterfaceManager.Ribbons[ribbon].RibbonTabs["id_TabTools"];
+            RibbonPanel panel;
+            try { panel = tab.RibbonPanels["dutchman.export.panel"]; }
+            catch (Exception) { panel = null; }
+            if (panel == null) panel = tab.RibbonPanels.Add("Dutchman", "dutchman.export.panel", ClientId, "", false);
+            _panels.Add(panel);
+            panel.CommandControls.AddButton(_button, true, true, "", false);
         }
 
         private void OnButton(NameValueMap context)
