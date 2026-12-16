@@ -1124,7 +1124,8 @@ namespace Dutchman.Export.Inv
             // Read the feature while it is still in history. Rolling before it can
             // invalidate its Bends selection in Inventor 2016.
             Face stationary;
-            List<Bend> selected;
+            List<Bend> selected = null;
+            List<int> selectedIds = null;
             try
             {
                 if (refold)
@@ -1139,9 +1140,26 @@ namespace Dutchman.Export.Inv
                 {
                     UnfoldFeature unfold = (UnfoldFeature)feature;
                     stationary = unfold.StationaryFace;
-                    selected = SheetFoldCompatibility.ReadSelection<Bend>(
+                    bool laterRefold = false, after = false;
+                    foreach (PartFeature other in _partDefinition.Features)
+                    {
+                        if (other.Equals(feature)) after = true;
+                        else if (after && other is RefoldFeature && !other.Suppressed) laterRefold = true;
+                    }
+                    SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
+                    selectedIds = SheetFoldCompatibility.ReadUnfold<Bend>(
                         delegate { return unfold.Bends.Count; },
-                        delegate(int i) { return unfold.Bends[i]; }, false);
+                        delegate {
+                            List<Bend> bends = new List<Bend>();
+                            foreach (Bend bend in unfold.Bends) bends.Add(bend);
+                            return bends;
+                        },
+                        delegate {
+                            List<Bend> bends = new List<Bend>();
+                            foreach (Bend bend in sheet.Bends) bends.Add(bend);
+                            return bends;
+                        }, laterRefold, delegate { feature.SetEndOfPart(false); },
+                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); });
                 }
             }
             catch (Exception ex)
@@ -1156,18 +1174,21 @@ namespace Dutchman.Export.Inv
                     SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
                     int count = 0;
                     bool complete = true;
+                    int bendId = 0;
                     foreach (Bend bend in sheet.Bends)
                     {
+                        bendId++;
                         if (bend.FrontFaces.Count == 0)
                             throw new UnsupportedException("unfold/refold cannot identify a bend body");
                         if (!bend.FrontFaces[1].SurfaceBody.Equals(body)) continue;
                         count++;
-                        bool found = false;
-                        foreach (Bend picked in selected)
-                            if (picked.Equals(bend)) { found = true; break; }
+                        bool found = selectedIds != null && selectedIds.Contains(bendId);
+                        if (selected != null)
+                            foreach (Bend picked in selected)
+                                if (picked.Equals(bend)) { found = true; break; }
                         if (!found) complete = false;
                     }
-                    try { SheetFoldCompatibility.RequireAllBends(count, selected.Count, complete, refold); }
+                    try { SheetFoldCompatibility.RequireAllBends(count, selectedIds == null ? selected.Count : selectedIds.Count, complete, refold); }
                     catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                     Point point = stationary.PointOnFace;
                     return new JObj().Add("id", _ctx.NextId()).Add("name", name)
