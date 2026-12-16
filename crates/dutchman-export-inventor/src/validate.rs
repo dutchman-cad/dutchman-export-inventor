@@ -174,6 +174,48 @@ fn in_model_order(expected: &[Value], mut actual: Vec<Value>) -> Vec<Value> {
     order.into_iter().flatten().chain(actual).collect()
 }
 
+/// Whether the built assembly's center of mass is off from the one Inventor gives for the whole
+/// assembly: its part files hold no centers, so this is what notices a misplaced part. `None`
+/// when there is nothing to compare, or when the total volumes differ for another reason.
+fn assembly_center_error(model: &Value, actual: &[Value]) -> Option<f64> {
+    model.get("assembly")?;
+    let totals = list(model, "bodies");
+    let [total] = totals.as_slice() else {
+        return None;
+    };
+    let volume = total.get("volume_mm3")?.as_f64()?;
+    let center = vec3(total.get("center_of_mass_mm"))?;
+    let mut sum = 0.0;
+    let mut moment = [0.0; 3];
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for body in actual {
+        let v = body.get("volume_mm3")?.as_f64()?;
+        let c = vec3(body.get("center_of_mass"))?;
+        let min = vec3(body.pointer("/bbox/min"))?;
+        let max = vec3(body.pointer("/bbox/max"))?;
+        sum += v;
+        for k in 0..3 {
+            moment[k] += v * c[k];
+            low[k] = low[k].min(min[k]);
+            high[k] = high[k].max(max[k]);
+        }
+    }
+    if rel_error(sum, volume) > TOLERANCE {
+        return None;
+    }
+    let scale = (0..3)
+        .map(|k| (high[k] - low[k]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        .max(1e-9);
+    Some(
+        (0..3)
+            .map(|k| (moment[k] / sum - center[k]).abs() / scale)
+            .fold(0.0, f64::max),
+    )
+}
+
 /// Compare the model's bodies with the bodies in `solidcraft-cli eval` output.
 pub fn compare(model: &Value, eval: &Value) -> Report {
     let expected = expected_bodies(model);
@@ -243,6 +285,12 @@ pub fn compare(model: &Value, eval: &Value) -> Report {
         }
         entry["ok"] = json!(body_ok);
         bodies.push(entry);
+    }
+    if assembly_center_error(model, &actual).is_some_and(|error| error > TOLERANCE) {
+        problems.push(
+            "the assembly's center of mass differs from Inventor's, so a part is out of place"
+                .to_string(),
+        );
     }
     let ok = problems.is_empty() && bodies.iter().all(|b| b["ok"] == json!(true));
     Report {
@@ -359,6 +407,27 @@ mod tests {
         assert!(!report.ok);
         assert_eq!(report.json["bodies"][0]["ok"], json!(true));
         assert_eq!(report.json["bodies"][1]["ok"], json!(false));
+    }
+
+    #[test]
+    fn a_misplaced_part_shows_in_the_assembly_total() {
+        let mut model = assembly(json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]));
+        // Inventor gives a center for the whole assembly, and none for the parts.
+        if let Some(body) = model
+            .pointer_mut("/assembly/documents/c1/bodies/0")
+            .and_then(Value::as_object_mut)
+        {
+            body.remove("center_of_mass_mm");
+        }
+        model["bodies"] = json!([{"name": "Top.iam", "volume_mm3": 24000.0, "area_mm2": 7600.0,
+            "center_of_mass_mm": [70.0, 15.0, 5.0]}]);
+        let right = built(&[[120.0, 15.0, 5.0], [20.0, 15.0, 5.0]]);
+        assert!(compare(&model, &right).ok);
+        let moved = built(&[[120.0, 15.0, 35.0], [20.0, 15.0, 5.0]]);
+        assert!(!compare(&model, &moved).ok);
+        // A part left out changes the total for a known reason; its place is not judged.
+        model["bodies"][0]["volume_mm3"] = json!(30000.0);
+        assert!(compare(&model, &right).ok);
     }
 
     #[test]
