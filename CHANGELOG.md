@@ -17,6 +17,7 @@ All notable changes to this project are listed here.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 
 ### Formats
+- Record the center of mass for Inventor parts with one solid body. Parts with several bodies still leave it out, because Inventor only states it for the whole part.
 - Build sheet-metal edge flanges in SolidCraft 0.65, which refuses a rule on them. A flange's bend relief sizes and miter gap now go on its sheet's rule, where SolidCraft applies them; before, it ignored them. A flange whose sizes or thickness contradict its sheet is refused by name, and a different K-factor stays on the flange. See docs/inventor-flange-corners.md.
 - Use the Fusion exporter's neutral internal names `__base_<a>_<b>` and `__split_<a>_<b>`; scripts with the old names still work.
 - Correct the height and return length of verified Inventor single hems on upright flanges; refuse other attachment configurations. See docs/inventor-hems.md.
