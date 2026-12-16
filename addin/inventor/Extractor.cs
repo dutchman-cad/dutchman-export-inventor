@@ -86,6 +86,7 @@ namespace Dutchman.Export.Inv
                 PartFeature f = null;
                 string name = "feature" + i;
                 string typeName = "Unknown";
+                _flangeEdges = null; // never list an earlier flange's edges
                 bool suppressed = false;
                 try
                 {
@@ -658,7 +659,6 @@ namespace Dutchman.Export.Inv
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
         {
             if (contour) return ReadContourFlange(f, name, suppressed);
-            _flangeEdges = null;
             object definition = FlangeProperty(f, "Definition");
             string audit = ModelBuilder.FlangeAudit(contour,
                 delegate(string path) { return FlangePath(definition, path); });
