@@ -2537,13 +2537,36 @@ namespace Dutchman.Export.Inv
 
         private void ReadBodies(PartComponentDefinition def, JArr outList)
         {
+            int solids = 0;
+            foreach (SurfaceBody body in def.SurfaceBodies) if (body.IsSolid) solids++;
             foreach (SurfaceBody body in def.SurfaceBodies)
             {
                 if (!body.IsSolid) continue;
                 double area = 0;
                 foreach (Face face in body.Faces) area += face.Evaluator.Area;
-                // SurfaceBody has no per-body center-of-mass API. Never use the part center.
-                outList.Add(ModelBuilder.Body(body.Name, body.get_Volume(0.000001), area, null).Add("visible", body.Visible));
+                double volume = body.get_Volume(0.000001);
+                // SurfaceBody has no center-of-mass API. The part's center is the body's only when
+                // the part has one solid body, and its volume is that body's volume.
+                double[] center = solids == 1 ? SingleBodyCenter(def, volume) : null;
+                outList.Add(ModelBuilder.Body(body.Name, volume, area, center).Add("visible", body.Visible));
+            }
+        }
+
+        /// <summary>The part's center of mass in cm, or null when Inventor cannot state it for this one body.</summary>
+        private double[] SingleBodyCenter(PartComponentDefinition def, double volume)
+        {
+            try
+            {
+                MassProperties mass = def.MassProperties;
+                try { mass.Accuracy = MassPropertiesAccuracyEnum.k_VeryHigh; } catch (Exception) { }
+                if (Math.Abs(mass.Volume - volume) > 1e-4 * Math.Abs(volume)) return null; // overridden or not this body
+                Point c = mass.CenterOfMass;
+                return new double[] { c.X, c.Y, c.Z };
+            }
+            catch (Exception ex)
+            {
+                _ctx.Warn("center of mass could not be read: " + ex.Message);
+                return null;
             }
         }
 
