@@ -1358,6 +1358,7 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
+            DesignFileTests();
             FlangeRefusalTests();
             HemTests();
             HemRefusalTests();
@@ -2380,6 +2381,26 @@ namespace Dutchman.Export.Tests
             Check(rj.StartsWith("{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"inventor\""), "root: " + rj);
             Check(rj.Contains("\"volume_mm3\":12000") && rj.Contains("\"area_mm2\":3800") && rj.Contains("\"center_of_mass_mm\":[20,15,5]"), "body in mm: " + rj);
             Check(!rj.Contains("work_geometry"), "no work geometry when none");
+        }
+
+        private static void DesignFileTests()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dxi-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string b = System.IO.Path.Combine(dir, "part");
+                Check(DesignFiles.FreeDesignPath(b) == b + ".sc", "first design name");
+                System.IO.File.WriteAllText(b + ".sc", "");
+                Check(DesignFiles.FreeDesignPath(b) == b + " (2).sc", "an existing design is never replaced");
+                Check(DesignFiles.InstalledCli(new string[] { null, "", dir }) == null, "no installed SolidCraft");
+                string folder = System.IO.Path.Combine(dir, "SolidCraft");
+                System.IO.Directory.CreateDirectory(folder);
+                string cli = System.IO.Path.Combine(folder, "solidcraft-cli.exe");
+                System.IO.File.WriteAllText(cli, "");
+                Check(DesignFiles.InstalledCli(new string[] { null, dir }) == cli, "installed SolidCraft is found");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
         }
 
         private static void ParameterTests()

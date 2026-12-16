@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- **Export to SolidCraft** saves a `.sc` design beside the script when SolidCraft is installed, and never replaces an existing one. It also exports an open assembly; before, the button took only parts.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 
 ### Formats

@@ -44,15 +44,17 @@ A failed install says why and leaves nothing behind.
 
 ## Use
 
-1. Start Inventor and open a part (`.ipt`).
+1. Start Inventor and open a part (`.ipt`) or an assembly (`.iam`).
 2. On the **Tools** tab choose **Export to SolidCraft** (the Dutchman panel).
 3. Pick where to save. Next to the chosen file the add-in writes `<part>.model.json`, then runs
    `dutchman-export-inventor emit` to write `<part>.solidcraft.json`.
-4. If `solidcraft-cli` is found (`SOLIDCRAFT_CLI` or `PATH`), the add-in also runs `validate`: it builds the
-   script in SolidCraft and compares volume, area, and center of mass with Inventor's mass properties
+4. If SolidCraft is installed, the add-in builds the script in it and saves `<part>.sc` beside the script:
+   open that file in SolidCraft. An existing design is never replaced; the new one gets the next free name,
+   such as `<part> (2).sc`. The add-in also runs `validate`, which compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
-   `solidcraft-cli` is the command-line program that comes with SolidCraft; set `SOLIDCRAFT_CLI` to its full
-   path if it is not on `PATH`. Without it the script is written but not checked.
+   The add-in finds SolidCraft through `SOLIDCRAFT_CLI` (the full path of `solidcraft-cli.exe`), `PATH`, or where the
+   SolidCraft installer puts it. Without SolidCraft, build the script later with
+   `solidcraft-cli run part.solidcraft.json --save part.sc`.
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
 

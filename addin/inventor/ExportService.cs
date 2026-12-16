@@ -66,7 +66,27 @@ namespace Dutchman.Export.Inv
             string env = Environment.GetEnvironmentVariable("SOLIDCRAFT_CLI");
             if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
             string found = FindOnPath("solidcraft-cli.exe");
-            return found ?? FindOnPath("solidcraft-cli");
+            return found ?? FindOnPath("solidcraft-cli") ?? DesignFiles.InstalledCli(new string[] {
+                Environment.GetEnvironmentVariable("ProgramFiles"),
+                Environment.GetEnvironmentVariable("ProgramW6432"),
+                Environment.GetEnvironmentVariable("LOCALAPPDATA") });
+        }
+
+        /// <summary>Build the script in SolidCraft and save the design beside it. Returns the sentence to show first.</summary>
+        public static string SaveDesign(string scriptPath)
+        {
+            string cli = FindSolidCraftCli();
+            if (cli == null)
+                return "SolidCraft was not found, so there is no .sc design yet. Install SolidCraft and export again, "
+                    + "or set SOLIDCRAFT_CLI to the full path of solidcraft-cli.exe.";
+            string model = ModelPathFor(scriptPath);
+            string design = DesignFiles.FreeDesignPath(model.Substring(0, model.Length - ".model.json".Length));
+            string err;
+            int code = Run(cli, new string[] { "run", scriptPath, "--save", design, "--quiet" }, out err, 600000);
+            if (code == 0 && File.Exists(design)) return "Open this design in SolidCraft: " + design;
+            string[] why = err.Trim().Split('\n');
+            string last = why[why.Length - 1].Trim();
+            return "SolidCraft could not build the design: " + (last.Length > 0 ? last : "it gave no reason");
         }
 
         private static string FindOnPath(string file)
