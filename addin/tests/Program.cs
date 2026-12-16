@@ -1370,6 +1370,7 @@ namespace Dutchman.Export.Tests
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
+            HemSourceTests();
             HemTests();
             HemRefusalTests();
             LoftWallTests();
@@ -1486,6 +1487,63 @@ namespace Dutchman.Export.Tests
             Check(angle.Contains("\"angle_deg\":30") && angle.Contains("\"reference_flip\":true"), "angle reference and units");
             try { ModelBuilder.Chamfer("c", "C", false, "kTwoDistancesChamfer", 1, points); Check(false, "unequal chamfer refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTwoDistancesChamfer"), "definition named"); }
+        }
+
+        public sealed class SourceHem
+        {
+            public string Fail;
+            public object Kind;
+            private object Read(string key, object value)
+            {
+                if (Fail == key) throw new InvalidOperationException(key);
+                return value;
+            }
+            public object HemType { get { return Read("HemType", Kind); } }
+            public object IsOnEdgeSide { get { return Read("IsOnEdgeSide", true); } }
+            public object UseDefaultBendRadius { get { return Read("UseDefaultBendRadius", false); } }
+            public object BendRadius { get { return Read("BendRadius", new SourceHemValue { Fail = Fail }); } }
+            public object HemTypeDefinition { get { return Read("HemTypeDefinition", this); } }
+            public object Radius { get { return Read("Radius", new SourceHemValue { Fail = Fail }); } }
+            public object Angle { get { return Read("Angle", new SourceHemValue { Fail = Fail }); } }
+        }
+        public sealed class SourceHemValue
+        {
+            public string Fail;
+            public double Value
+            {
+                get { if (Fail == "Value") throw new InvalidOperationException("Value"); return 0.25; }
+            }
+        }
+        private static void HemSourceTests()
+        {
+            string[] names = { "single", "teardrop", "rolled", "double" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                JObj p = new JObj();
+                HemCompatibility.AddSourceParameters(p, new SourceHem { Kind = 75265 + i });
+                Check(object.Equals(p.Get("hem_type"), names[i]), "source hem type " + names[i]);
+                Check(object.Equals(p.Get("bend_radius"), 2.5), "hem radius in mm");
+                Check(object.Equals(p.Get("edge_side"), "edge"), "hem edge side");
+                Check(object.Equals(p.Get("use_sheet_bend_radius"), false), "hem rule override");
+                Check((p.Get("radius") != null) == (i == 1 || i == 2), "shape radius only for curved hems");
+                if (i == 1 || i == 2)
+                    Check(object.Equals(p.Get("angle"), Units.RadToDeg(0.25)), "hem angle in degrees");
+            }
+            string[] members = { "HemType", "IsOnEdgeSide", "UseDefaultBendRadius", "BendRadius",
+                "HemTypeDefinition", "Radius", "Angle", "Value" };
+            string[] keys = { "hem_type", "edge_side", "use_sheet_bend_radius", "bend_radius",
+                "radius", "radius", "angle", "bend_radius" };
+            for (int i = 0; i < members.Length; i++)
+            {
+                JObj p = new JObj();
+                HemCompatibility.AddSourceParameters(p, new SourceHem { Kind = "kRolledHem", Fail = members[i] });
+                Check(p.Get(keys[i]) == null, "throwing hem property omitted: " + members[i]);
+                if (members[i] != "IsOnEdgeSide") Check(p.Get("edge_side") != null, "independent hem property survives");
+            }
+            HemCompatibility.AddSourceParameters(new JObj(), null);
+            JObj unknown = new JObj();
+            HemCompatibility.AddSourceParameters(unknown, new SourceHem { Kind = 999 });
+            Check(unknown.Get("hem_type") == null, "unknown hem type never guessed");
         }
 
         private static void HemTests()
