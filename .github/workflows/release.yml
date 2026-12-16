@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/install.ps1'
+      - 'scripts/Install.bat'
+      - 'scripts/tests/test-install.ps1'
       - 'addin/**'
       - 'crates/**'
       - 'release-notes/**'
@@ -74,6 +76,9 @@ jobs:
           try { $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 6>&1 2>&1 | Out-String } finally { Stop-Process $open -Force }
           if ($LASTEXITCODE -eq 0 -or $said -notmatch 'Inventor is running') { throw "The installer did not stop for an open Inventor: $said" }
           $global:LASTEXITCODE = 0
+      - name: First install and replacement with synthetic sources
+        shell: powershell
+        run: ./scripts/tests/test-install.ps1
       - name: Package sources and binaries
         shell: pwsh
         run: |
@@ -83,6 +88,7 @@ jobs:
           Copy-Item addin/dutchman-export-inventor.addin.template package/addin
           Copy-Item scripts/install.ps1 package/scripts
           Copy-Item scripts/install.ps1 package/install.ps1
+          Copy-Item scripts/Install.bat package/Install.bat
           Copy-Item README.md, LICENSE, CHANGELOG.md package
           Copy-Item target/release/*.exe package
           # Stage only source files: never distribute Autodesk assemblies or build output.
@@ -90,6 +96,13 @@ jobs:
           if ($forbidden) { throw "Unexpected add-in files: $($forbidden.FullName)" }
           $zip = "dutchman-export-inventor-$($env:RELEASE_TAG.Substring(1))-windows.zip"
           Compress-Archive package/* $zip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
+          try {
+            foreach ($required in @('Install.bat', 'install.ps1')) {
+              if ($archive.Entries.FullName -cnotcontains $required) { throw "Release zip is missing $required at its root" }
+            }
+          } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zip" | Set-Content SHA256SUMS -Encoding ascii
           $notes = "release-notes/$env:RELEASE_TAG.md"
@@ -100,7 +113,8 @@ jobs:
             $section = [regex]::Match($text, "(?ms)^## \[?v?$version\]?(?:[^\r\n]*)\r?\n(.*?)(?=^## |\z)")
             if (-not $section.Success) { $section = [regex]::Match($text, '(?ms)^## Unreleased\r?\n(.*?)(?=^## |\z)') }
             if (-not $section.Success) { throw 'No CHANGELOG section found' }
-            $section.Groups[1].Value.Trim() | Set-Content RELEASE_NOTES.md
+            $install = '**Install.** Close Inventor, extract the Windows zip, and double-click **Install.bat**. The window stays open with the result. Run it again to replace an earlier preview. PowerShell fallback: run `powershell -ExecutionPolicy Bypass -File install.ps1` in the extracted folder.'
+            ($install + "`r`n`r`n" + $section.Groups[1].Value.Trim()) | Set-Content RELEASE_NOTES.md
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
