@@ -15,7 +15,7 @@ namespace Dutchman.Export
             try
             {
                 int length = count();
-                if (length <= 0) throw new InvalidOperationException("Bends is empty");
+                if (length <= 0) throw new InvalidOperationException("the bend list is empty");
                 List<T> bends = new List<T>();
                 for (int i = 1; i <= length; i++)
                 {
@@ -30,7 +30,7 @@ namespace Dutchman.Export
             catch (Exception ex)
             {
                 throw new InvalidOperationException(operation
-                    + " Bends selection not supported yet: cannot read an exact bend set: " + ex.Message, ex);
+                    + (ex.Message == "the bend list is empty" ? ": " : " Bends selection not supported yet: ") + ex.Message, ex);
             }
         }
 

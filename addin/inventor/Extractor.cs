@@ -108,13 +108,13 @@ namespace Dutchman.Export.Inv
                 }
                 catch (UnsupportedException why)
                 {
-                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, why.Message));
+                    _timeline.Add(RefusedFeature(f, name, suppressed, typeName, why.Message));
                     _ctx.Warn(name + ": " + typeName + " skipped: " + why.Message);
                 }
                 catch (Exception ex)
                 {
                     string where = FirstFrame(ex);
-                    _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, typeName, "could not be read: " + ex.Message + where));
+                    _timeline.Add(RefusedFeature(f, name, suppressed, typeName, "could not be read: " + ex.Message + where));
                     _ctx.Warn(name + ": " + typeName + " could not be read: " + ex.Message + where);
                 }
             }
@@ -674,10 +674,169 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
+        // Save the actual history marker, rather than assuming it was at the bottom.
+        private T WithSourceRollback<T>(PartFeature feature, Func<T> read)
+        {
+            object beforeObject;
+            object afterObject;
+            _partDefinition.GetEndOfPartPosition(out beforeObject, out afterObject);
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); }, delegate {
+                PartFeature before = beforeObject as PartFeature;
+                PartFeature after = afterObject as PartFeature;
+                if (before != null) before.SetEndOfPart(false);
+                else if (after != null) after.SetEndOfPart(true);
+                else _partDefinition.SetEndOfPartToTopOrBottom(false);
+            }, read);
+        }
+
+        private object SourceField(object source, string path)
+        {
+            foreach (string member in path.Split('.')) source = Property(source, member);
+            if (source == null) throw new InvalidOperationException(path + " is null");
+            return source;
+        }
+
+        private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
+        {
+            JObj item = ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
+            if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature") return item;
+            SourceValues values = new SourceValues();
+            object definition = null;
+            values.Read("definition", delegate {
+                definition = Property(feature, "Definition");
+                if (definition == null) throw new InvalidOperationException("Definition is null");
+                return "read";
+            });
+            Action<string, string, string> field = delegate(string key, string path, string unit) {
+                values.Read(key, delegate {
+                    object value = SourceField(definition, path);
+                    if (unit == "mm") return (object)Units.CmToMm(value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value));
+                    if (unit == "deg") return (object)(ParameterValue(value) * 180 / Math.PI);
+                    if (unit != "name") return value;
+                    string enumType = path == "Operation" ? "PartFeatureOperationEnum"
+                        : path == "ExtentDirection" ? "PartFeatureExtentDirectionEnum"
+                        : path == "BendPosition" ? "BendPositionEnum"
+                        : path.EndsWith("HeightDatumType") ? "HeightDatumTypeEnum"
+                        : path.EndsWith("CornerReliefShape") ? "CornerReliefShapeEnum"
+                        : path.EndsWith("BendReliefShape") ? "BendReliefShapeEnum"
+                        : "LoftConditionEnum";
+                    return EnumName(value, enumType);
+                });
+            };
+            if (type == "LoftFeature")
+            {
+                field("closed", "Closed", "");
+                field("operation", "Operation", "name");
+                field("first_condition", "FirstSectionCondition", "name");
+                field("last_condition", "LastSectionCondition", "name");
+                values.Read("sections", delegate {
+                    object sections = SourceField(definition, "Sections");
+                    JArr result = new JArr();
+                    for (int i = 1; i <= CountOf(sections); i++)
+                    {
+                        SourceValues section = new SourceValues();
+                        Profile profile = Indexed(sections, i) as Profile;
+                        section.Read("profile", delegate {
+                            SketchBuilder sb;
+                            IList<Region> regions = ReadSelectedProfile(profile, out sb);
+                            JArr curves = new JArr();
+                            foreach (Region region in regions)
+                                foreach (Loop loop in region.Loops)
+                                    foreach (string curve in loop.Curves) curves.Add(curve);
+                            return new JObj().Add("sketch", sb.Id).Add("curves", curves);
+                        });
+                        result.Add(section.Build());
+                    }
+                    return result;
+                });
+                values.Read("rails", delegate {
+                    object rails = SourceField(definition, "LoftRails");
+                    JArr result = new JArr();
+                    for (int i = 1; i <= CountOf(rails); i++)
+                    {
+                        SourceValues rail = new SourceValues();
+                        int index = i;
+                        rail.Read("path", delegate { return ReadLoftPath(Property(Indexed(rails, index), "Rail"), "source rail " + index); });
+                        result.Add(rail.Build());
+                    }
+                    return result;
+                });
+            }
+            else
+            {
+                field("bend_radius", "BendRadius", "mm");
+                field("auto_miter", "ApplyAutoMitering", "");
+                field("miter_gap", "MiterGap", "mm");
+                field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
+                field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
+                field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
+                field("relief_width", "BendOptions.BendReliefWidth", "mm");
+                field("relief_depth", "BendOptions.BendReliefDepth", "mm");
+                field("relief_remnant", "BendOptions.BendReliefRemnant", "mm");
+                values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
+                values.Read("k_factor", delegate {
+                    object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
+                        ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
+                    if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                        throw new InvalidOperationException("UnfoldMethod is not linear");
+                    return Convert.ToDouble(Property(unfold, "kFactor"));
+                });
+                if (type == "FlangeFeature")
+                {
+                    field("height_mm", "HeightExtent.Distance", "mm");
+                    field("angle_deg", "FlangeAngle", "deg");
+                    values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
+                    values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
+                    values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
+                }
+                else
+                {
+                    field("distance_mm", "DefaultWidthExtent.Distance", "mm");
+                    field("width_direction", "ExtentDirection", "name");
+                    values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
+                }
+                values.Read("edges", delegate {
+                    return WithSourceRollback(feature, delegate {
+                        object edges = type == "FlangeFeature" ? (object)((FlangeFeature)feature).Definition.Edges : ((ContourFlangeFeature)feature).Definition.Edges;
+                        JArr result = new JArr();
+                        if (edges == null) throw new InvalidOperationException("Edges is null before the feature");
+                        for (int i = 1; i <= CountOf(edges); i++)
+                        {
+                            SourceValues edgeValues = new SourceValues();
+                            Edge edge = Indexed(edges, i) as Edge;
+                            edgeValues.Read("point", delegate { double[] point = PointOn(edge); return Units.Point3Mm(point[0], point[1], point[2]); });
+                            edgeValues.Read("start", delegate { double[] point = Coordinates(((LineSegment)edge.Geometry).StartPoint); return Units.Point3Mm(point[0], point[1], point[2]); });
+                            edgeValues.Read("end", delegate { double[] point = Coordinates(((LineSegment)edge.Geometry).EndPoint); return Units.Point3Mm(point[0], point[1], point[2]); });
+                            result.Add(edgeValues.Build());
+                        }
+                        return result;
+                    });
+                });
+            }
+            return item.Add("source_values", values.Build());
+        }
+
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
         {
+            try { return ReadContourFlangeChecked(f, name, suppressed); }
+            catch (UnsupportedException) { throw; }
+            catch (Exception ex) { throw new UnsupportedException("ContourFlange_read: " + ex.Message); }
+        }
+
+        private JObj ReadContourFlangeChecked(PartFeature f, string name, bool suppressed)
+        {
             ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
-            if (d.Edges.Count != 0)
+            if (d == null) throw new UnsupportedException("ContourFlange_definition: null");
+            int attachmentCount = d.Edges == null ? 0 : d.Edges.Count;
+            bool priorBody = true;
+            WithSourceRollback(f, delegate {
+                var edges = ((ContourFlangeFeature)f).Definition.Edges;
+                attachmentCount = edges == null ? 0 : edges.Count;
+                priorBody = _partDefinition.SurfaceBodies.Count != 0;
+                return true;
+            });
+            if (priorBody) throw new UnsupportedException("ContourFlange_attached: a body existed before the feature; standalone status is not proven");
+            if (attachmentCount != 0)
                 throw new UnsupportedException(d.ApplyAutoMitering
                     ? "ContourFlange_auto_miter_edges: auto-mitering across attachment edges"
                     : "ContourFlange_attached: edge-attached contour flange");
@@ -687,15 +846,20 @@ namespace Dutchman.Export.Inv
             if (d.DefaultWidthExtentType != PartFeatureExtentEnum.kDistanceExtent)
                 throw new UnsupportedException("ContourFlange_extent: no exact equivalent for " + d.DefaultWidthExtentType);
             DistanceExtent extent = (DistanceExtent)d.DefaultWidthExtent;
+            if (extent == null) throw new UnsupportedException("ContourFlange_extent: DefaultWidthExtent is null");
+            if (extent.Distance == null) throw new UnsupportedException("ContourFlange_distance: Distance is null");
             string direction = Direction(d.ExtentDirection);
             if (extent.Direction != d.ExtentDirection)
                 throw new UnsupportedException("ContourFlange_direction: conflicting width directions");
             SketchBuilder sb = null;
             PlanarSketch sk = null;
             JArr curves = new JArr();
+            if (d.Path == null) throw new UnsupportedException("ContourFlange_path: Path is null");
             for (int i = 1; i <= d.Path.Count; i++)
             {
+                if (d.Path[i] == null) throw new UnsupportedException("ContourFlange_path: Path item " + i + " is null");
                 SketchEntity e = d.Path[i].SketchEntity as SketchEntity;
+                if (e == null) throw new UnsupportedException("ContourFlange_path: Path item " + i + " has no sketch entity");
                 if (!(e is SketchLine) && !(e is SketchArc))
                     throw new UnsupportedException("ContourFlange_path: only planar sketch lines and arcs");
                 PlanarSketch plane = e.Parent as PlanarSketch;
@@ -712,8 +876,11 @@ namespace Dutchman.Export.Inv
             object unfold = d.IsUnfoldMethodOverridden ? (object)d.UnfoldMethod : Property(sheet, "UnfoldMethod");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
+            if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             object bend = d.BendOptions;
+            if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
             object style = sheet.ActiveSheetMetalStyle;
+            if (style == null) throw new UnsupportedException("ContourFlange_style: ActiveSheetMetalStyle is null");
             JObj rule = FlangeCompatibility.ResolveRelief(
                 EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
                 delegate(string field) { return Property(bend, field); },
@@ -967,8 +1134,7 @@ namespace Dutchman.Export.Inv
             }
             catch (Exception ex)
             {
-                throw new UnsupportedException(name + " " + (refold ? "RefoldFeature" : "UnfoldFeature")
-                    + " Bends selection not supported yet: " + ex.Message);
+                throw new UnsupportedException(name + ": " + ex.Message);
             }
             return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {

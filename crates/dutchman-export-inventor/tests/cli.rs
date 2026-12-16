@@ -144,3 +144,29 @@ fn emitted_scripts_validate_against_solidcraft() {
         );
     }
 }
+
+#[test]
+fn unsupported_source_values_do_not_change_emission() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
+    )
+    .expect("json");
+    let refused = serde_json::json!({
+        "id": "refused", "name": "Flange", "kind": "unsupported",
+        "suppressed": false, "fusion_type": "FlangeFeature",
+        "source_type": "FlangeFeature", "reason": "unverified attachment"
+    });
+    model["timeline"]
+        .as_array_mut()
+        .expect("timeline")
+        .push(refused);
+    let plain = solidcraft_emit::emit(&model).expect("plain");
+    let values = serde_json::json!({
+        "replayable": false, "height_mm": 12, "unread": ["angle_deg: unavailable"]
+    });
+    model["timeline"].as_array_mut().unwrap().last_mut().unwrap()["source_values"] = values;
+    let observed = solidcraft_emit::emit(&model).expect("observed");
+    assert_eq!(plain.script, observed.script);
+    assert_eq!(plain.warnings, observed.warnings);
+    assert_eq!(plain.infos, observed.infos);
+}

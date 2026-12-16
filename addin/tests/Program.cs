@@ -1276,8 +1276,18 @@ namespace Dutchman.Export.Tests
         }
 
         public static int Main()
-
         {
+            SourceValues observed = new SourceValues();
+            observed.Read("height_mm", delegate { return 12.0; });
+            observed.Read("angle_deg", delegate { throw new InvalidOperationException("unavailable"); });
+            observed.Read("flip", delegate { return false; });
+            observed.Read("radius", delegate { return null; });
+            JObj observations = observed.Build();
+            Check((double)observations.Get("height_mm") == 12.0, "source values keep lengths");
+            Check((bool)observations.Get("flip") == false, "source values keep false");
+            Check(!observations.Has("angle_deg") && !observations.Has("radius"), "unread values get no defaults");
+            Check(((JArr)observations.Get("unread")).Count == 2, "source values name independent failures");
+            Check((bool)observations.Get("replayable") == false, "source values cannot replay");
             foreach (bool foldBack in new[] { false, true })
             {
                 string operation = foldBack ? "refold" : "unfold";
@@ -1288,7 +1298,7 @@ namespace Dutchman.Export.Tests
                 Check(snapshot.Count == 2 && Object.ReferenceEquals(snapshot[0], fake.Values[0]),
                     operation + " indexed selection survives rollback and empty enumerator");
                 Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
-                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("not supported yet"),
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("the bend list is empty"),
                     operation + " empty selection is not assumed to mean all bends");
                 fake.RolledBack = false;
                 fake.ThrowItem = true;

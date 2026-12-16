@@ -12,3 +12,5 @@ __pycache__/
 
 /.lane/
 /COMMIT_MSG.txt
+
+/LANE-PR-BODY.md
