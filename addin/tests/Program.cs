@@ -1358,6 +1358,7 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
+            DesignFileTests();
             FlangeRefusalTests();
             HemTests();
             HemRefusalTests();
@@ -2380,6 +2381,40 @@ namespace Dutchman.Export.Tests
             Check(rj.StartsWith("{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"inventor\""), "root: " + rj);
             Check(rj.Contains("\"volume_mm3\":12000") && rj.Contains("\"area_mm2\":3800") && rj.Contains("\"center_of_mass_mm\":[20,15,5]"), "body in mm: " + rj);
             Check(!rj.Contains("work_geometry"), "no work geometry when none");
+        }
+
+        private static void DesignFileTests()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dxi-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string b = System.IO.Path.Combine(dir, "part");
+                Check(DesignFiles.FreeDesignPath(b) == b + ".sc", "first design name");
+                System.IO.File.WriteAllText(b + ".sc", "");
+                Check(DesignFiles.FreeDesignPath(b) == b + " (2).sc", "an existing design is never replaced");
+                Check(DesignFiles.FreeScriptPath(b + ".sc") == b + " (2).solidcraft.json", "the whole export takes the next free name");
+                Check(DesignFiles.FreeScriptPath(b + " v1.2.SC") == b + " v1.2.solidcraft.json", "only the .sc ending is replaced");
+                System.IO.File.WriteAllText(b + " (2).model.json", "");
+                Check(DesignFiles.FreeScriptPath(b) == b + " (3).solidcraft.json", "an existing model file is never replaced");
+                Check(DesignFiles.InstalledCli(new string[] { null, "", dir }) == null, "no installed SolidCraft");
+                Check(DesignFiles.StartProblem(0) == null, "a SolidCraft that starts has no problem");
+                Check(DesignFiles.StartProblem(-1073741511) == "SolidCraft did not start. It needs Windows 10 or newer.", "an older Windows is named");
+                Check(DesignFiles.StartProblem(3).Contains("exit code 3"), "another start problem gives the code");
+                string folder = System.IO.Path.Combine(dir, "SolidCraft");
+                System.IO.Directory.CreateDirectory(folder);
+                string cli = System.IO.Path.Combine(folder, "solidcraft-cli.exe");
+                System.IO.File.WriteAllText(cli, "");
+                Check(DesignFiles.InstalledCli(new string[] { null, dir }) == cli, "installed SolidCraft is found");
+                Check(DesignFiles.InstalledClis(new string[] { dir, dir }).Count == 1, "one installed SolidCraft is listed once");
+                Check(DesignFiles.ParseVersion("solidcraft-cli 0.66.0\n").Equals(new Version(0, 66, 0)), "a printed version is read");
+                Check(DesignFiles.ParseVersion("") == null && DesignFiles.ParseVersion(null) == null, "no printed version");
+                Check(DesignFiles.Newest(new Version[] { new Version(0, 49, 0), null, new Version(0, 66, 0), new Version(0, 9, 0) }) == 2, "the newest SolidCraft is used");
+                Check(DesignFiles.Newest(new Version[] { null }) == -1, "no known version");
+                Check(DesignFiles.VersionProblem(new Version(0, 49, 0)) == "SolidCraft 0.49.0 is too old for this exporter. Install SolidCraft 0.61 or newer and export again.", "an old SolidCraft is named");
+                Check(DesignFiles.VersionProblem(new Version(0, 61, 0)) == null && DesignFiles.VersionProblem(null) == null, "a new enough SolidCraft has no problem");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
         }
 
         private static void ParameterTests()

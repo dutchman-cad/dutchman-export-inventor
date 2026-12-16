@@ -2,8 +2,20 @@
 # Builds into a temporary folder and moves into place only when everything succeeded.
 param([string]$InventorPath, [string]$Version)
 $ErrorActionPreference = 'Stop'
+# Inventor 2025 and newer run add-ins on .NET 8; this add-in is built for .NET Framework.
+$firstVersion = 2016
+$lastVersion = 2024
+function Get-InventorVersion([string]$Path) {
+    if ($Path -match 'Inventor (20\d\d)') { return [int]$Matches[1] }
+    $exe = Join-Path $Path 'Bin\Inventor.exe'
+    if (Test-Path $exe) { return 1996 + (Get-Item $exe).VersionInfo.FileMajorPart }
+    return 0
+}
 $stage = $null
+$old = $null
 try {
+# An open Inventor holds the old add-in's files, so nothing can be replaced safely.
+if (Get-Process -Name Inventor -ErrorAction SilentlyContinue) { throw 'Inventor is running. Close it, then run this again.' }
 if ($PSVersionTable.PSVersion.Major -lt 4) { throw "Windows PowerShell 4.0 or newer is required (this is $($PSVersionTable.PSVersion))." }
 $root = Split-Path $PSScriptRoot -Parent
 # The release also places this script at the zip root.
@@ -23,22 +35,22 @@ if (-not $InventorPath) {
         }
     }
     $candidates += @(Get-ChildItem (Join-Path $env:ProgramFiles 'Autodesk') -Directory -Filter 'Inventor 20*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    $InventorPath = $candidates | Where-Object { Test-Path $_ } | Sort-Object -Descending | Select-Object -First 1
+    $found = @($candidates | Where-Object { Test-Path $_ } | Sort-Object { Get-InventorVersion $_ } -Descending)
+    # Prefer the newest supported version when several are installed.
+    $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstVersion -and $v -le $lastVersion } | Select-Object -First 1
+    if (-not $InventorPath) { $InventorPath = $found | Select-Object -First 1 }
 }
-if (-not $InventorPath -or -not (Test-Path $InventorPath)) { throw 'Inventor not found. Install Inventor 2016 or newer, or pass -InventorPath to its installation folder.' }
-if (-not $Version) {
-    if ($InventorPath -match 'Inventor (20\d\d)') { $Version = $Matches[1] }
-    else {
-        $exe = Join-Path $InventorPath 'Bin\Inventor.exe'
-        if (Test-Path $exe) { $Version = [string](1996 + (Get-Item $exe).VersionInfo.FileMajorPart) }
-    }
-}
-if ($Version -notmatch '^20\d\d$' -or [int]$Version -lt 2016) { throw 'Cannot determine a supported Inventor version. Pass -Version 2016 (or your newer release year).' }
+if (-not $InventorPath -or -not (Test-Path $InventorPath)) { throw "Inventor not found. Install Inventor $firstVersion to $lastVersion, or pass -InventorPath to its installation folder." }
+if (-not $Version) { $Version = [string](Get-InventorVersion $InventorPath) }
+if ($Version -notmatch '^20\d\d$') { throw "Cannot tell which Inventor version is in $InventorPath. Pass its release year, for example -Version 2022." }
+if ([int]$Version -lt $firstVersion -or [int]$Version -gt $lastVersion) { throw "Inventor $Version isn't supported yet. This preview works with Inventor $firstVersion to $lastVersion. If you also have one of those, pass -InventorPath with its installation folder." }
 $interop = Join-Path $InventorPath 'Bin\Public Assemblies\Autodesk.Inventor.Interop.dll'
 if (-not (Test-Path $interop)) {
-    $interop = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Autodesk.Inventor.Interop') -Recurse -Filter Autodesk.Inventor.Interop.dll -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    # The interop's major version is Inventor's own (2016 is 20), so a newer Inventor's file is never used for an older one.
+    $major = [int]$Version - 1996
+    $interop = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Autodesk.Inventor.Interop') -Recurse -Filter Autodesk.Inventor.Interop.dll -ErrorAction SilentlyContinue | Where-Object { $_.Directory.Name -match "_$major\." } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
-if (-not $interop -or -not (Test-Path $interop)) { throw 'Autodesk.Inventor.Interop.dll not found in Inventor or the .NET GAC. Repair the Inventor installation.' }
+if (-not $interop -or -not (Test-Path $interop)) { throw "Autodesk.Inventor.Interop.dll for Inventor $Version was not found in its installation folder or in the .NET GAC. Repair the Inventor installation." }
 $stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\assembly\GAC_MSIL\stdole') | ForEach-Object {
     Get-ChildItem (Join-Path $env:WINDIR $_) -Recurse -Filter stdole.dll -ErrorAction SilentlyContinue
 } | Select-Object -First 1 -ExpandProperty FullName
@@ -59,16 +71,30 @@ $manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.a
 $manifest.Addin.Assembly = [string](Join-Path $dest 'dutchman-export-inventor.dll')
 $manifest.Save([string](Join-Path $stage 'dutchman-export-inventor.addin'))
 Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $stage -Force
-if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
 New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
+if (Test-Path $dest) {
+    # Keep the old add-in outside the Addins folder, which Inventor scans, until the new one is in place.
+    $keep = Join-Path $env:APPDATA 'Dutchman'
+    New-Item -ItemType Directory -Force $keep | Out-Null
+    $aside = Join-Path $keep ('previous-addin-' + [guid]::NewGuid().ToString('N'))
+    Move-Item $dest $aside
+    $old = $aside
+}
 Move-Item $stage $dest
 $stage = $null
+if ($old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+$old = $null
 Write-Output "Installed add-in and batch exporter to $dest"
 Write-Output "To uninstall: close Inventor and remove $dest (the export log is %APPDATA%\Dutchman\export-inventor.log)"
 exit 0
 } catch {
+    $problem = $_.Exception.Message
+    if ($old -and (Test-Path $old)) {
+        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue }
+        try { Move-Item $old $dest } catch { $problem += " Your earlier add-in is in $old; move it back to $dest." }
+    }
     if ($stage -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Host "Install failed: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host 'Nothing was installed.'
+    Write-Host "Install failed: $problem" -ForegroundColor Red
+    Write-Host 'Nothing was changed.'
     exit 1
 }
