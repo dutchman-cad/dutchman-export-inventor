@@ -118,7 +118,9 @@ namespace Dutchman.Export.Inv
             string model = ModelPathFor(scriptPath);
             string design = DesignFiles.FreeDesignPath(model.Substring(0, model.Length - ".model.json".Length));
             string err;
-            int code = Run(cli.Path, new string[] { "run", scriptPath, "--save", design, "--quiet" }, out err, 600000);
+            string program = FindProgram();
+            if (program == null) return "The exporter was not found; the script is saved but there is no .sc design yet.";
+            int code = Run(program, new string[] { "build", scriptPath, "-o", design, "--solidcraft-cli", cli.Path }, out err, 600000);
             if (code == 0 && File.Exists(design)) return "Open this design in SolidCraft: " + design + "\n" + cli.Name + " built it.";
             string[] why = err.Trim().Split('\n');
             string last = why[why.Length - 1].Trim();
@@ -186,7 +188,11 @@ namespace Dutchman.Export.Inv
                 return r;
             }
             string err;
-            int code = Run(program, new string[] { "emit", r.ModelPath, "-o", r.ScriptPath }, out err, 120000);
+            SolidCraftCli cli = FindSolidCraft();
+            string[] emitArgs = cli != null && cli.Problem == null
+                ? new string[] { "emit", r.ModelPath, "-o", r.ScriptPath, "--solidcraft-cli", cli.Path }
+                : new string[] { "emit", r.ModelPath, "-o", r.ScriptPath };
+            int code = Run(program, emitArgs, out err, 120000);
             if (code != 0)
             {
                 r.Messages.Add("emit failed: " + err.Trim());
@@ -197,7 +203,6 @@ namespace Dutchman.Export.Inv
             {
                 if (line.Trim().Length > 0) r.Messages.Add(line.Trim());
             }
-            SolidCraftCli cli = FindSolidCraft();
             if (cli == null)
             {
                 r.Messages.Add("solidcraft-cli was not found, so the script was not checked.");

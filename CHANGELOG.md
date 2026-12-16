@@ -5,6 +5,8 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
+- An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
 - Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
@@ -37,7 +39,7 @@ All notable changes to this project are listed here.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
 - Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
 
-- Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
+- Keep hidden Inventor solid bodies and occurrences in exported geometry. The build runner hides placements using returned occurrence IDs when SolidCraft supports paths. Older targets use body-level fallback. Named Info notes describe visibility it cannot reproduce. See docs/visibility.md.
 
 - Refuse Inventor double, teardrop, and rolled hems with the feature name and source hem type rather than approximating their section. See docs/hem-kinds.md.
 
