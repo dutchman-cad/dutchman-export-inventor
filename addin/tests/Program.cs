@@ -2398,6 +2398,9 @@ namespace Dutchman.Export.Tests
                 System.IO.File.WriteAllText(b + " (2).model.json", "");
                 Check(DesignFiles.FreeScriptPath(b) == b + " (3).solidcraft.json", "an existing model file is never replaced");
                 Check(DesignFiles.InstalledCli(new string[] { null, "", dir }) == null, "no installed SolidCraft");
+                Check(DesignFiles.StartProblem(0) == null, "a SolidCraft that starts has no problem");
+                Check(DesignFiles.StartProblem(-1073741511) == "SolidCraft did not start. It needs Windows 10 or newer.", "an older Windows is named");
+                Check(DesignFiles.StartProblem(3).Contains("exit code 3"), "another start problem gives the code");
                 string folder = System.IO.Path.Combine(dir, "SolidCraft");
                 System.IO.Directory.CreateDirectory(folder);
                 string cli = System.IO.Path.Combine(folder, "solidcraft-cli.exe");

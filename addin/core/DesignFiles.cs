@@ -34,6 +34,16 @@ namespace Dutchman.Export
             return path;
         }
 
+        /// <summary>Why "solidcraft-cli --version" ended with this code, or null when it ran. Windows gives the first two codes
+        /// (0xC0000139 and 0xC0000135) when it lacks something the program needs, as before Windows 10.</summary>
+        public static string StartProblem(int code)
+        {
+            if (code == 0) return null;
+            if (code == unchecked((int)0xC0000139) || code == unchecked((int)0xC0000135))
+                return "SolidCraft did not start. It needs Windows 10 or newer.";
+            return "SolidCraft did not start (exit code " + code + "). Open SolidCraft once to see why, then export again.";
+        }
+
         /// <summary>The first installed solidcraft-cli.exe under the given base folders, or null.</summary>
         public static string InstalledCli(IEnumerable<string> bases)
         {

@@ -61,6 +61,17 @@ namespace Dutchman.Export.Inv
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") });
         }
 
+        /// <summary>Why this SolidCraft does not start, or null when it does.</summary>
+        private static string StartProblem(string cli)
+        {
+            try
+            {
+                string err;
+                return DesignFiles.StartProblem(Run(cli, new string[] { "--version" }, out err, 30000));
+            }
+            catch (System.ComponentModel.Win32Exception ex) { return "SolidCraft did not start: " + ex.Message; }
+        }
+
         /// <summary>Build the script in SolidCraft and save the design beside it. Returns the sentence to show first.</summary>
         public static string SaveDesign(string scriptPath)
         {
@@ -68,6 +79,8 @@ namespace Dutchman.Export.Inv
             if (cli == null)
                 return "SolidCraft was not found, so there is no .sc design yet. Install SolidCraft and export again, "
                     + "or set SOLIDCRAFT_CLI to the full path of solidcraft-cli.exe.";
+            string problem = StartProblem(cli);
+            if (problem != null) return problem + " The script is saved; there is no .sc design yet.";
             string model = ModelPathFor(scriptPath);
             string design = DesignFiles.FreeDesignPath(model.Substring(0, model.Length - ".model.json".Length));
             string err;
@@ -135,6 +148,12 @@ namespace Dutchman.Export.Inv
             if (cli == null)
             {
                 r.Messages.Add("solidcraft-cli was not found, so the script was not checked.");
+                return r;
+            }
+            string problem = StartProblem(cli);
+            if (problem != null)
+            {
+                r.Messages.Add("The script was not checked, because SolidCraft did not start.");
                 return r;
             }
             string verr;
