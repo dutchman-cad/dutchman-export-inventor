@@ -45,6 +45,7 @@ jobs:
           $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -InventorPath $fake.FullName 6>&1 2>&1 | Out-String
           if ($LASTEXITCODE -eq 0) { throw "The installer accepted Inventor 2025: $said" }
           if ($said -notmatch "Inventor 2025 isn't supported yet") { throw "Unexpected installer message: $said" }
+          $global:LASTEXITCODE = 0
       - name: The installer stops while Inventor is open
         shell: pwsh
         run: |
@@ -54,7 +55,6 @@ jobs:
           $open = Start-Process $exe -ArgumentList '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
           try { $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 6>&1 2>&1 | Out-String } finally { Stop-Process $open -Force }
           if ($LASTEXITCODE -eq 0 -or $said -notmatch 'Inventor is running') { throw "The installer did not stop for an open Inventor: $said" }
-          $global:LASTEXITCODE = 0
           $global:LASTEXITCODE = 0
       - name: Package sources and binaries
         shell: pwsh

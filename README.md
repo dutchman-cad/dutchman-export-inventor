@@ -26,7 +26,7 @@ typed interop that ships with Inventor.
 
 ## Install
 
-Made for **Inventor 2016** on Windows, with Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; if it can't, it says why and changes nothing. No SDK or extra package installation is needed.
+Made for **Inventor 2016** on Windows. The installer needs Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; if it can't, it says why and changes nothing. No SDK or extra package installation is needed.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
 Open PowerShell in the extracted folder and run:
