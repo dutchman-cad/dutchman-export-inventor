@@ -3,6 +3,12 @@ using System.Collections.Generic;
 
 namespace Dutchman.Export
 {
+    /// <summary>Inventor listed no bends for an unfold or refold.</summary>
+    public sealed class EmptyBendListException : InvalidOperationException
+    {
+        public EmptyBendListException(string operation) : base(operation + ": the bend list is empty") { }
+    }
+
     /// <summary>SolidCraft 0.61 fold commands have no bend selection parameter.</summary>
     public static class SheetFoldCompatibility
     {
@@ -15,7 +21,7 @@ namespace Dutchman.Export
             try
             {
                 int length = count();
-                if (length <= 0) throw new InvalidOperationException("Bends is empty");
+                if (length <= 0) throw new EmptyBendListException(operation);
                 List<T> bends = new List<T>();
                 for (int i = 1; i <= length; i++)
                 {
@@ -27,10 +33,10 @@ namespace Dutchman.Export
                 if (count() != length) throw new InvalidOperationException("Bends changed during read");
                 return bends;
             }
+            catch (EmptyBendListException) { throw; }
             catch (Exception ex)
             {
-                throw new InvalidOperationException(operation
-                    + " Bends selection not supported yet: cannot read an exact bend set: " + ex.Message, ex);
+                throw new InvalidOperationException(operation + " Bends selection not supported yet: " + ex.Message, ex);
             }
         }
 

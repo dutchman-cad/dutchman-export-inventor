@@ -26,7 +26,7 @@ typed interop that ships with Inventor.
 
 ## Install
 
-Requires **Inventor 2016 or newer** on Windows and Windows PowerShell 4.0 or newer. No SDK or extra package installation is needed.
+Made for **Inventor 2016**. The installer needs Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; a failed install changes nothing and says why. The SolidCraft app needs Windows 10 or newer. No SDK or extra package installation is needed.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
 Open PowerShell in the extracted folder and run:
@@ -37,22 +37,25 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The installer compiles the add-in and batch exporter against your own Inventor interop.
 The release contains source and the Rust module executable; it includes no Autodesk files.
-If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2025" -Version 2025`.
+If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2022" -Version 2022`.
 The installer prints the per-user installation folder and uninstall instructions.
 Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
-A failed install says why and leaves nothing behind.
+Close Inventor first; the installer stops if it's open. A failed install says why and leaves everything as it was, including an earlier version of the add-in.
 
 ## Use
 
-1. Start Inventor and open a part (`.ipt`).
+1. Start Inventor and open a part (`.ipt`) or an assembly (`.iam`).
 2. On the **Tools** tab choose **Export to SolidCraft** (the Dutchman panel).
-3. Pick where to save. Next to the chosen file the add-in writes `<part>.model.json`, then runs
+3. Choose a name for the `.sc` design. Beside it the add-in writes `<part>.model.json`, then runs
    `dutchman-export-inventor emit` to write `<part>.solidcraft.json`.
-4. If `solidcraft-cli` is found (`SOLIDCRAFT_CLI` or `PATH`), the add-in also runs `validate`: it builds the
-   script in SolidCraft and compares volume, area, and center of mass with Inventor's mass properties
+4. If SolidCraft is installed, the add-in builds the script in it and saves `<part>.sc` beside the script:
+   open that file in SolidCraft. No existing file is ever replaced; the new files get the next free name,
+   such as `<part> (2).sc`. The add-in also runs `validate`, which compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
-   `solidcraft-cli` is the command-line program that comes with SolidCraft; set `SOLIDCRAFT_CLI` to its full
-   path if it is not on `PATH`. Without it the script is written but not checked.
+   The add-in uses the newest SolidCraft it finds on `PATH` or where the SolidCraft installer puts it, and says which
+   version it used. It needs SolidCraft 0.61 or newer. Set `SOLIDCRAFT_CLI` to the full path of a `solidcraft-cli.exe`
+   to choose one yourself. Without SolidCraft, build the script later with
+   `solidcraft-cli run part.solidcraft.json --save part.sc`.
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
 
@@ -64,6 +67,8 @@ dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
 
 writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
 closes a document it did not open.
+
+Refused edge flanges, contour flanges, and lofts retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay.
 
 ## What is covered today
 
@@ -93,7 +98,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Needs Inventor 2016 or newer; the installer compiles the add-in against the Inventor on your machine.
+- Made for Inventor 2016, and should also install on 2017 to 2024; the installer compiles the add-in against the Inventor on your machine. Inventor 2025 and newer run add-ins on .NET 8 and aren't supported yet: the installer says so and installs nothing.
 - The add-in is unsigned (see Install).
 
 ## Build and test
@@ -129,8 +134,8 @@ angles convert from radians to degrees. Disabled endpoints produce an unbounded 
 and one-sided limits are refused by joint name. Angle constraints remain refused
 because the target tilt relation cannot preserve Inventor's angle solution and
 reference-vector semantics. Tangent constraints have no exact target relation.
-Hidden occurrences retain their stored placement and geometry, with a named
-visibility-loss warning because the target has no occurrence visibility command.
+Hidden occurrences retain their stored placement and geometry and are hidden in the
+script; the few that can't be are named. See [visibility](docs/visibility.md).
 See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License

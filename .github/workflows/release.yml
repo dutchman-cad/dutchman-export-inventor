@@ -7,7 +7,9 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/install.ps1'
-      - 'addin/build.ps1'
+      - 'addin/**'
+      - 'crates/**'
+      - 'release-notes/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -17,7 +19,25 @@ on:
 permissions:
   contents: read
 jobs:
+  # Pull requests skip some jobs, so a full run is the proof.
+  green-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require a green full CI run for this commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/require-green-main.py
+
   windows:
+    needs: green-main
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -36,6 +56,24 @@ jobs:
         shell: powershell
         run: |
           & ./addin/build.ps1 -Test
+      - name: The installer refuses an unsupported Inventor version
+        shell: powershell
+        run: |
+          $fake = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'Inventor 2025')
+          $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -InventorPath $fake.FullName 6>&1 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) { throw "The installer accepted Inventor 2025: $said" }
+          if ($said -notmatch "Inventor 2025 isn't supported yet") { throw "Unexpected installer message: $said" }
+          $global:LASTEXITCODE = 0
+      - name: The installer stops while Inventor is open
+        shell: pwsh
+        run: |
+          # A stand-in program named Inventor.exe, so the check sees a running Inventor.
+          $exe = Join-Path $env:RUNNER_TEMP 'Inventor.exe'
+          Copy-Item "$env:WINDIR\System32\ping.exe" $exe
+          $open = Start-Process $exe -ArgumentList '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
+          try { $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 6>&1 2>&1 | Out-String } finally { Stop-Process $open -Force }
+          if ($LASTEXITCODE -eq 0 -or $said -notmatch 'Inventor is running') { throw "The installer did not stop for an open Inventor: $said" }
+          $global:LASTEXITCODE = 0
       - name: Package sources and binaries
         shell: pwsh
         run: |
