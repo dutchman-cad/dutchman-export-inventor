@@ -42,7 +42,7 @@ namespace Dutchman.Export
 
         // Read and map while the selection is alive; ids are positions in the
         // component's existing bend collection, never selection-local numbers.
-        public static List<int> ReadUnfold<T>(Func<int> count, Func<IEnumerable<T>> selection,
+        public static List<int> ReadUnfold<T>(Func<int> count, Func<int, T> item,
             Func<IEnumerable<T>> partBends, bool laterRefold, Action roll, Action restore) where T : class
         {
             bool rolled = count() == 0 && laterRefold;
@@ -53,19 +53,16 @@ namespace Dutchman.Export
                     try { roll(); }
                     catch { throw new EmptyBendListException("UnfoldFeature"); }
                 }
-                int length = count();
-                if (length == 0) throw new EmptyBendListException("UnfoldFeature");
+                List<T> selected = ReadSelection<T>(count, item, false);
                 List<T> canonical = new List<T>(partBends());
                 List<int> ids = new List<int>();
-                foreach (T bend in selection())
+                foreach (T bend in selected)
                 {
                     int index = bend == null ? -1 : canonical.IndexOf(bend);
                     if (index < 0 || ids.Contains(index + 1))
                         throw new InvalidOperationException("UnfoldFeature Bends selection contains an unknown, null, or duplicate bend");
                     ids.Add(index + 1);
                 }
-                if (ids.Count != length || count() != length)
-                    throw new InvalidOperationException("UnfoldFeature Bends changed during read");
                 return ids;
             }
             finally { if (rolled) restore(); }

@@ -1282,9 +1282,9 @@ namespace Dutchman.Export.Tests
             Func<List<int>> readUnfold = delegate {
                 return SheetFoldCompatibility.ReadUnfold<object>(
                     delegate { return unfolded ? 1 : 0; },
-                    delegate {
-                        if (failRead) throw new InvalidOperationException("COM enumeration failed");
-                        return new[] { secondBend };
+                    delegate(int i) {
+                        if (failRead) throw new InvalidOperationException("COM Item failed");
+                        return secondBend;
                     }, delegate { return new[] { firstBend, secondBend }; }, true,
                     delegate {
                         unfolded = true;
@@ -1293,12 +1293,12 @@ namespace Dutchman.Export.Tests
             };
             List<int> unfoldedIds = readUnfold();
             Check(unfoldedIds.Count == 1 && unfoldedIds[0] == 2,
-                "unfold maps enumerated selection to existing part bend ids");
+                "unfold maps indexed selection to existing part bend ids");
             Check(restored && !unfolded, "unfold restores after reading consumed bends");
             restored = false; failRead = true;
-            Check(Refusal(delegate { readUnfold(); }).Contains("COM enumeration failed"),
-                "unfold reports enumeration failure");
-            Check(restored && !unfolded, "unfold restores when enumeration throws");
+            Check(Refusal(delegate { readUnfold(); }).Contains("COM Item failed"),
+                "unfold reports indexed read failure");
+            Check(restored && !unfolded, "unfold restores when Item throws");
             restored = false; failRead = false; refuseRoll = true;
             Check(Refusal(delegate { readUnfold(); }).Contains("the bend list is empty"),
                 "refused unfold roll keeps empty bend diagnostic");
@@ -1306,11 +1306,41 @@ namespace Dutchman.Export.Tests
             restored = false;
             Check(Refusal(delegate {
                 SheetFoldCompatibility.ReadUnfold<object>(delegate { return 0; },
-                    delegate { throw new Exception("must not enumerate"); },
+                    delegate(int i) { throw new Exception("must not read Item"); },
                     delegate { return new[] { firstBend }; }, false,
                     delegate { throw new Exception("must not roll"); }, delegate { restored = true; });
             }).Contains("the bend list is empty"), "empty unfold without later refold stays refused");
             Check(!restored, "no history move without a later refold");
+            foreach (bool refoldSource in new[] { false, true })
+            {
+                string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
+                    : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+                Func<string, object> fake = delegate(string key) {
+                    if (key == "bends") { JArr bends = new JArr(); bends.Add(new JObj().Add("name", "bend1")); return bends; }
+                    if (key == "stationary_face") return Units.Point3Mm(1, 2, 3);
+                    if (key == "distance_mm") return 12.0;
+                    if (key == "across_bends") return false;
+                    return key == "profile_sketch" ? "s1" : "synthetic";
+                };
+                JObj complete = ModelBuilder.SheetSourceValues(refoldSource, fake);
+                foreach (string key in keys) Check(complete.Has(key), "sheet source retains " + key);
+                Check(((JArr)complete.Get("unread")).Count == 0, "sheet source complete");
+                if (!refoldSource) Check((bool)complete.Get("across_bends") == false, "false is known, not unknown");
+                foreach (string failed in keys)
+                {
+                    JObj partial = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) {
+                        if (key == failed) throw new InvalidOperationException("fake API failure");
+                        return fake(key);
+                    });
+                    Check(!partial.Has(failed), "throwing sheet property absent: " + failed);
+                    Check(((JArr)partial.Get("unread")).Count == 1, "one independent sheet failure");
+                    foreach (string key in keys)
+                        if (key != failed) Check(partial.Has(key), "other sheet reads survive " + failed);
+                }
+                JObj unavailable = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) { throw new InvalidOperationException("unavailable"); });
+                Check(((JArr)unavailable.Get("unread")).Count == keys.Length, "all throwing sheet reads survive");
+                Check(!(bool)unavailable.Get("replayable"), "sheet observations never authorize replay");
+            }
             SourceValues observed = new SourceValues();
             observed.Read("height_mm", delegate { return 12.0; });
             observed.Read("angle_deg", delegate { throw new InvalidOperationException("unavailable"); });
