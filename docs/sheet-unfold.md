@@ -25,19 +25,27 @@ identifiers. Selected-bend operations cannot be represented exactly by those
 commands. Synthetic C# coverage checks full, partial, mismatched, and empty
 selections for both operations without depending on Inventor COM.
 
-Inventor 2016 can report an empty UnfoldFeature.Bends collection after a later
-Refold consumes the unfolded bends. If an active Refold follows an empty Unfold,
-the exporter moves the end of part just after the Unfold, enumerates its bends
-with `foreach`, and maps each to its one-based position in the component's
-existing Bends collection. The end of part is restored to the bottom in a
-`finally` block even if moving fails or reading throws. The part is never saved.
-A refused move retains the “the bend list is empty” diagnostic. Refold selections
-still use explicit integer indexing before rollback. No Definition property is
-used, and empty selections never imply all bends.
+Inventor 2016 selection reads use the documented feature `Bends` collection's
+one-based `Count`/`Item` access before end-of-part rollback. A COM enumerator
+returning no items is not evidence that no bends were selected. The exporter
+snapshots the selected bend objects first, then reads the input body's bends
+under rollback. Complete identity coverage maps to whole-sheet unfold/refold;
+partial, unreadable, empty, duplicate, null, or changing selections remain named
+“not supported yet” refusals. No undocumented definition properties or implicit
+“empty means all” fallback are used. Fake collections cover indexed reads with
+an empty enumerator, rollback invalidation, and each selection-read refusal.
+If an active later Refold has consumed an Unfold's selection, an initially empty
+collection is retried with the end of part just after the Unfold. This uses the
+same Count/Item snapshot reader, then maps selected objects to one-based positions
+in the component's existing bends before restoring history. The input body's
+coverage is checked under rollback before the Unfold using those ids. History is
+restored to the bottom in finally even if moving or reading fails; the part is
+never saved. A refused move retains the empty bend diagnostic. An empty selection
+without a later active Refold remains refused.
 
-Synthetic tests cover consumed bends and component bend ids. They also check
-restoration after failures and an empty selection without a later Refold.
-A live Inventor 2016 check must confirm Face1, Flange1, Unfold1, Cut1, Refold1
-exports with the correct whole-sheet bend coverage, restores the end of part
-after success and failure, leaves the saved file unchanged, and replays with the
-expected geometry. Partial selections must remain refused.
+Synthetic tests cover consumed selections, component bend ids, and restoration
+after read and move failures, alongside the indexed selection tests above.
+Live Inventor 2016 replay must confirm whole-sheet coverage, restored history
+after success and failure, unchanged saved data, and resulting geometry.
+
+Refused refolds retain selected bend names and the stationary face point as source values where readable. See [source values](source-values.md).
