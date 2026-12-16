@@ -26,7 +26,7 @@ typed interop that ships with Inventor.
 
 ## Install
 
-Requires **Inventor 2016 to 2024** on Windows and Windows PowerShell 4.0 or newer. No SDK or extra package installation is needed.
+Made for **Inventor 2016** on Windows, with Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; if it can't, it says why and changes nothing. No SDK or extra package installation is needed.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
 Open PowerShell in the extracted folder and run:
@@ -40,7 +40,7 @@ The release contains source and the Rust module executable; it includes no Autod
 If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2022" -Version 2022`.
 The installer prints the per-user installation folder and uninstall instructions.
 Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
-A failed install says why and leaves nothing behind.
+Close Inventor first; the installer stops if it's open. A failed install says why and leaves everything as it was, including an earlier version of the add-in.
 
 ## Use
 
@@ -95,7 +95,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Needs Inventor 2016 to 2024; the installer compiles the add-in against the Inventor on your machine. Inventor 2025 and newer run add-ins on .NET 8 and aren't supported yet: the installer says so and installs nothing.
+- Made for Inventor 2016, and should also install on 2017 to 2024; the installer compiles the add-in against the Inventor on your machine. Inventor 2025 and newer run add-ins on .NET 8 and aren't supported yet: the installer says so and installs nothing.
 - The add-in is unsigned (see Install).
 
 ## Build and test

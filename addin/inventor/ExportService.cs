@@ -69,7 +69,7 @@ namespace Dutchman.Export.Inv
             return found ?? FindOnPath("solidcraft-cli") ?? DesignFiles.InstalledCli(new string[] {
                 Environment.GetEnvironmentVariable("ProgramFiles"),
                 Environment.GetEnvironmentVariable("ProgramW6432"),
-                Environment.GetEnvironmentVariable("LOCALAPPDATA") });
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") });
         }
 
         /// <summary>Build the script in SolidCraft and save the design beside it. Returns the sentence to show first.</summary>

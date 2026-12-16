@@ -12,7 +12,10 @@ function Get-InventorVersion([string]$Path) {
     return 0
 }
 $stage = $null
+$old = $null
 try {
+# An open Inventor holds the old add-in's files, so nothing can be replaced safely.
+if (Get-Process -Name Inventor -ErrorAction SilentlyContinue) { throw 'Inventor is running. Close it, then run this again.' }
 if ($PSVersionTable.PSVersion.Major -lt 4) { throw "Windows PowerShell 4.0 or newer is required (this is $($PSVersionTable.PSVersion))." }
 $root = Split-Path $PSScriptRoot -Parent
 # The release also places this script at the zip root.
@@ -43,9 +46,11 @@ if ($Version -notmatch '^20\d\d$') { throw "Cannot tell which Inventor version i
 if ([int]$Version -lt $firstVersion -or [int]$Version -gt $lastVersion) { throw "Inventor $Version isn't supported yet. This preview works with Inventor $firstVersion to $lastVersion. If you also have one of those, pass -InventorPath with its installation folder." }
 $interop = Join-Path $InventorPath 'Bin\Public Assemblies\Autodesk.Inventor.Interop.dll'
 if (-not (Test-Path $interop)) {
-    $interop = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Autodesk.Inventor.Interop') -Recurse -Filter Autodesk.Inventor.Interop.dll -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    # The interop's major version is Inventor's own (2016 is 20), so a newer Inventor's file is never used for an older one.
+    $major = [int]$Version - 1996
+    $interop = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\Autodesk.Inventor.Interop') -Recurse -Filter Autodesk.Inventor.Interop.dll -ErrorAction SilentlyContinue | Where-Object { $_.Directory.Name -match "_$major\." } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
-if (-not $interop -or -not (Test-Path $interop)) { throw 'Autodesk.Inventor.Interop.dll not found in Inventor or the .NET GAC. Repair the Inventor installation.' }
+if (-not $interop -or -not (Test-Path $interop)) { throw "Autodesk.Inventor.Interop.dll for Inventor $Version was not found in its installation folder or in the .NET GAC. Repair the Inventor installation." }
 $stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\assembly\GAC_MSIL\stdole') | ForEach-Object {
     Get-ChildItem (Join-Path $env:WINDIR $_) -Recurse -Filter stdole.dll -ErrorAction SilentlyContinue
 } | Select-Object -First 1 -ExpandProperty FullName
@@ -66,16 +71,30 @@ $manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.a
 $manifest.Addin.Assembly = [string](Join-Path $dest 'dutchman-export-inventor.dll')
 $manifest.Save([string](Join-Path $stage 'dutchman-export-inventor.addin'))
 Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $stage -Force
-if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
 New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
+if (Test-Path $dest) {
+    # Keep the old add-in outside the Addins folder, which Inventor scans, until the new one is in place.
+    $keep = Join-Path $env:APPDATA 'Dutchman'
+    New-Item -ItemType Directory -Force $keep | Out-Null
+    $aside = Join-Path $keep ('previous-addin-' + [guid]::NewGuid().ToString('N'))
+    Move-Item $dest $aside
+    $old = $aside
+}
 Move-Item $stage $dest
 $stage = $null
+if ($old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+$old = $null
 Write-Output "Installed add-in and batch exporter to $dest"
 Write-Output "To uninstall: close Inventor and remove $dest (the export log is %APPDATA%\Dutchman\export-inventor.log)"
 exit 0
 } catch {
+    $problem = $_.Exception.Message
+    if ($old -and (Test-Path $old)) {
+        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue }
+        try { Move-Item $old $dest } catch { $problem += " Your earlier add-in is in $old; move it back to $dest." }
+    }
     if ($stage -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Host "Install failed: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host 'Nothing was installed.'
+    Write-Host "Install failed: $problem" -ForegroundColor Red
+    Write-Host 'Nothing was changed.'
     exit 1
 }
