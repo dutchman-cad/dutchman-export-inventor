@@ -651,9 +651,14 @@ namespace Dutchman.Export.Inv
             return value;
         }
 
+        // All attachment edges of the flange being read, or null until every one has been read.
+        // A refused flange lists them in its source values without another rollback.
+        private JArr _flangeEdges;
+
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
         {
             if (contour) return ReadContourFlange(f, name, suppressed);
+            _flangeEdges = null;
             object definition = FlangeProperty(f, "Definition");
             string audit = ModelBuilder.FlangeAudit(contour,
                 delegate(string path) { return FlangePath(definition, path); });
@@ -674,19 +679,22 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
-        // Inventor 2016 cannot dispatch GetEndOfPartPosition, so the marker's old place can't be read.
-        // Like every other rollback in this file, the marker goes back to the bottom.
-        private T WithSourceRollback<T>(PartFeature feature, Func<T> read)
-        {
-            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
-                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, read);
-        }
-
         private object SourceField(object source, string path)
         {
             foreach (string member in path.Split('.')) source = Property(source, member);
             if (source == null) throw new InvalidOperationException(path + " is null");
             return source;
+        }
+
+        // A point on a straight edge and its two ends, in millimeters.
+        private static JObj EdgeValues(Edge edge)
+        {
+            LineSegment line = edge.Geometry as LineSegment;
+            if (line == null) throw new InvalidOperationException("an attachment edge is not straight");
+            double[] point = PointOn(edge), start = Coordinates(line.StartPoint), end = Coordinates(line.EndPoint);
+            return new JObj().Add("point", Units.Point3Mm(point[0], point[1], point[2]))
+                .Add("start", Units.Point3Mm(start[0], start[1], start[2]))
+                .Add("end", Units.Point3Mm(end[0], end[1], end[2]));
         }
 
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
@@ -788,25 +796,20 @@ namespace Dutchman.Export.Inv
                     field("width_direction", "ExtentDirection", "name");
                     values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
                 }
-                values.Read("edges", delegate {
-                    Func<object> read = delegate {
-                        object edges = type == "FlangeFeature" ? (object)((FlangeFeature)feature).Definition.Edges : ((ContourFlangeFeature)feature).Definition.Edges;
+                // Never move the end of part for these values: it belongs to the person's open part.
+                if (type == "FlangeFeature")
+                    values.Read("edges", delegate {
+                        if (_flangeEdges == null) throw new InvalidOperationException("the flange was refused before its edges were read");
+                        return _flangeEdges;
+                    });
+                else
+                    values.Read("edges", delegate {
+                        object edges = ((ContourFlangeFeature)feature).Definition.Edges;
+                        if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
                         JArr result = new JArr();
-                        if (edges == null) throw new InvalidOperationException(type == "FlangeFeature" ? "Edges is null before the feature"
-                            : "Edges is null, and the end of part isn't moved to look before the feature");
-                        for (int i = 1; i <= CountOf(edges); i++)
-                        {
-                            SourceValues edgeValues = new SourceValues();
-                            Edge edge = Indexed(edges, i) as Edge;
-                            edgeValues.Read("point", delegate { double[] point = PointOn(edge); return Units.Point3Mm(point[0], point[1], point[2]); });
-                            edgeValues.Read("start", delegate { double[] point = Coordinates(((LineSegment)edge.Geometry).StartPoint); return Units.Point3Mm(point[0], point[1], point[2]); });
-                            edgeValues.Read("end", delegate { double[] point = Coordinates(((LineSegment)edge.Geometry).EndPoint); return Units.Point3Mm(point[0], point[1], point[2]); });
-                            result.Add(edgeValues.Build());
-                        }
+                        for (int i = 1; i <= CountOf(edges); i++) result.Add(EdgeValues((Edge)Indexed(edges, i)));
                         return result;
-                    };
-                    return type == "FlangeFeature" ? WithSourceRollback(feature, read) : read();
-                });
+                    });
             }
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
             return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
@@ -1003,6 +1006,7 @@ namespace Dutchman.Export.Inv
                     int edgeCount = Convert.ToInt32(Property(edges, "Count"));
                     if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
                     JArr found = new JArr();
+                    JArr seen = new JArr();
                     List<double[]> ends = new List<double[]>();
                     for (int i = 1; i <= edgeCount; i++)
                     {
@@ -1019,7 +1023,9 @@ namespace Dutchman.Export.Inv
                         flangeEnds.Add(Coordinates(line.EndPoint));
                         double[] point = PointOn(edge);
                         found.Add(Units.Point3Mm(point[0], point[1], point[2]));
+                        seen.Add(EdgeValues(edge));
                     }
+                    _flangeEdges = seen;
                     if (edgeCount > 1)
                     {
                         double reliefReach = 0;

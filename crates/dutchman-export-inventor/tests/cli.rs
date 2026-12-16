@@ -174,3 +174,32 @@ fn unsupported_source_values_do_not_change_emission() {
     assert_eq!(plain.warnings, observed.warnings);
     assert_eq!(plain.infos, observed.infos);
 }
+
+#[test]
+fn a_refused_loft_keeps_its_sketch_in_the_script() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
+    )
+    .expect("json");
+    let plain = solidcraft_emit::emit(&model).expect("plain");
+    let timeline = model["timeline"].as_array_mut().expect("timeline");
+    let mut sketch = timeline
+        .iter()
+        .find(|item| item["kind"] == "sketch")
+        .expect("sketch")
+        .clone();
+    sketch["id"] = "loft-section".into();
+    sketch["name"] = "Loft section".into();
+    timeline.push(sketch);
+    timeline.push(serde_json::json!({
+        "id": "refused", "name": "Refused loft", "kind": "unsupported",
+        "suppressed": false, "fusion_type": "LoftFeature",
+        "source_type": "LoftFeature", "reason": "unequal sections",
+        "source_values": {"replayable": false, "sections": [{"sketch": "loft-section"}]}
+    }));
+    let text = |script| serde_json::to_string(script).expect("script");
+    let with_sketch = solidcraft_emit::emit(&model).expect("with sketch");
+    assert!(!text(&plain.script).contains("Loft section"));
+    assert!(text(&with_sketch.script).contains("Loft section"));
+    assert!(!text(&with_sketch.script).contains("Refused loft"));
+}
