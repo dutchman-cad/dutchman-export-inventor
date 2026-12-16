@@ -81,7 +81,7 @@ fn run_emit(model: &Path, output: &Path) -> Result<(), String> {
     let model = read_json(model)?;
     let emitted = solidcraft_emit::emit(&model)?;
     for note in &emitted.infos {
-        eprintln!("Info: {note}");
+        eprintln!("warning: {note}");
     }
     for w in &emitted.warnings {
         eprintln!("warning: {w}");

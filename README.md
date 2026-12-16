@@ -52,8 +52,9 @@ Close Inventor first; the installer stops if it's open. A failed install says wh
    open that file in SolidCraft. No existing file is ever replaced; the new files get the next free name,
    such as `<part> (2).sc`. The add-in also runs `validate`, which compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
-   The add-in finds SolidCraft through `SOLIDCRAFT_CLI` (the full path of `solidcraft-cli.exe`), `PATH`, or where the
-   SolidCraft installer puts it. Without SolidCraft, build the script later with
+   The add-in uses the newest SolidCraft it finds on `PATH` or where the SolidCraft installer puts it, and says which
+   version it used. It needs SolidCraft 0.61 or newer. Set `SOLIDCRAFT_CLI` to the full path of a `solidcraft-cli.exe`
+   to choose one yourself. Without SolidCraft, build the script later with
    `solidcraft-cli run part.solidcraft.json --save part.sc`.
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
@@ -133,8 +134,8 @@ angles convert from radians to degrees. Disabled endpoints produce an unbounded 
 and one-sided limits are refused by joint name. Angle constraints remain refused
 because the target tilt relation cannot preserve Inventor's angle solution and
 reference-vector semantics. Tangent constraints have no exact target relation.
-Hidden occurrences retain their stored placement and geometry, with a named
-visibility-loss warning because the target has no occurrence visibility command.
+Hidden occurrences retain their stored placement and geometry and are hidden in the
+script; the few that can't be are named. See [visibility](docs/visibility.md).
 See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License

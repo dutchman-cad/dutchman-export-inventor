@@ -5,6 +5,9 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
+- Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
+- Use the newest SolidCraft found on the computer instead of the first one on `PATH`, and say which version built the design. A version older than 0.61 is refused with the version to install.
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
 - Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
