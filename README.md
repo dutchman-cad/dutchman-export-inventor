@@ -138,7 +138,8 @@ and one-sided limits are refused by joint name. Angle constraints remain refused
 because the target tilt relation cannot preserve Inventor's angle solution and
 reference-vector semantics. Tangent constraints have no exact target relation.
 Hidden occurrences retain their stored placement and geometry and are hidden in the
-script; the few that can't be are named. See [visibility](docs/visibility.md).
+browser after the build when SolidCraft supports occurrence paths; older targets
+use body-level hiding, and the few that cannot be hidden are named. See [visibility](docs/visibility.md).
 See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License
