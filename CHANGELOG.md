@@ -7,6 +7,7 @@ All notable changes to this project are listed here.
 ### Fixed
 - Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
 - An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
+- Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
 - Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
 - Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.

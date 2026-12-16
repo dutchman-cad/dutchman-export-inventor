@@ -13,6 +13,7 @@ function Get-InventorVersion([string]$Path) {
 }
 $stage = $null
 $old = $null
+$replaced = $false
 try {
 # An open Inventor holds the old add-in's files, so nothing can be replaced safely.
 if (Get-Process -Name Inventor -ErrorAction SilentlyContinue) { throw 'Inventor is running. Close it, then run this again.' }
@@ -79,12 +80,14 @@ if (Test-Path $dest) {
     $aside = Join-Path $keep ('previous-addin-' + [guid]::NewGuid().ToString('N'))
     Move-Item $dest $aside
     $old = $aside
+    $replaced = $true
 }
 Move-Item $stage $dest
 $stage = $null
 if ($old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
 $old = $null
-Write-Output "Installed add-in and batch exporter to $dest"
+if ($replaced) { Write-Output "Replaced the earlier add-in and batch exporter in $dest" }
+else { Write-Output "Installed add-in and batch exporter to $dest" }
 Write-Output "To uninstall: close Inventor and remove $dest (the export log is %APPDATA%\Dutchman\export-inventor.log)"
 exit 0
 } catch {
