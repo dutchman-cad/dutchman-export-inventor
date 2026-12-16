@@ -789,10 +789,11 @@ namespace Dutchman.Export.Inv
                     values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
                 }
                 values.Read("edges", delegate {
-                    return WithSourceRollback(feature, delegate {
+                    Func<object> read = delegate {
                         object edges = type == "FlangeFeature" ? (object)((FlangeFeature)feature).Definition.Edges : ((ContourFlangeFeature)feature).Definition.Edges;
                         JArr result = new JArr();
-                        if (edges == null) throw new InvalidOperationException("Edges is null before the feature");
+                        if (edges == null) throw new InvalidOperationException(type == "FlangeFeature" ? "Edges is null before the feature"
+                            : "Edges is null; not read before the feature, because moving the end of part can crash Inventor");
                         for (int i = 1; i <= CountOf(edges); i++)
                         {
                             SourceValues edgeValues = new SourceValues();
@@ -803,7 +804,8 @@ namespace Dutchman.Export.Inv
                             result.Add(edgeValues.Build());
                         }
                         return result;
-                    });
+                    };
+                    return type == "FlangeFeature" ? WithSourceRollback(feature, read) : read();
                 });
             }
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
@@ -817,19 +819,29 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { throw new UnsupportedException("ContourFlange_read: " + ex.Message); }
         }
 
+        // The name of the first unsuppressed feature before this one, or null when there is none.
+        private string ActiveFeatureBefore(PartFeature feature)
+        {
+            for (int i = 1; i <= _partDefinition.Features.Count; i++)
+            {
+                PartFeature other = _partDefinition.Features[i];
+                if (other.Name == feature.Name) return null;
+                if (!other.Suppressed) return other.Name;
+            }
+            throw new UnsupportedException("ContourFlange_order: the feature is not in the part's feature list");
+        }
+
         private JObj ReadContourFlangeChecked(PartFeature f, string name, bool suppressed)
         {
             ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
             if (d == null) throw new UnsupportedException("ContourFlange_definition: null");
+            // Never move the end of part here: Inventor 2016 crashed after rollbacks around contour flanges.
+            // With no active feature before it, there is no earlier body and no edge to attach to.
+            string earlier = ActiveFeatureBefore(f);
             int attachmentCount = d.Edges == null ? 0 : d.Edges.Count;
-            bool priorBody = true;
-            WithSourceRollback(f, delegate {
-                var edges = ((ContourFlangeFeature)f).Definition.Edges;
-                attachmentCount = edges == null ? 0 : edges.Count;
-                priorBody = _partDefinition.SurfaceBodies.Count != 0;
-                return true;
-            });
-            if (priorBody) throw new UnsupportedException("ContourFlange_attached: a body existed before the feature; standalone status is not proven");
+            if (earlier != null && attachmentCount == 0)
+                throw new UnsupportedException("ContourFlange_attached: " + earlier
+                    + " comes before it, so it may be attached to that body; Inventor lists no attachment edges");
             if (attachmentCount != 0)
                 throw new UnsupportedException(d.ApplyAutoMitering
                     ? "ContourFlange_auto_miter_edges: auto-mitering across attachment edges"

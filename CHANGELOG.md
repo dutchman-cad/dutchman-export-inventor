@@ -5,7 +5,7 @@ All notable changes to this project are listed here.
 ## preview.3
 
 ### Fixed
-- Refuse ambiguous contour flange attachments and missing contour inputs by name; inspect edges and bodies before the feature and move the end of part back to the bottom.
+- Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
 - Name an empty unfold or refold bend list once and refuse it.
 

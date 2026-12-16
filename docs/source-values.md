@@ -14,6 +14,3 @@ collections can have their own unread fields.
 The schema allows this extra property. The emitter and validator use the existing
 unsupported entry and ignore these observations. Shared schema and emitter files
 are unchanged. Source values never turn a refused feature into a supported one.
-
-Nothing in this change has run on Inventor yet. A maintainer must build against
-Inventor 2016 and record a smoke run before merge.
