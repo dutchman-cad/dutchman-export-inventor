@@ -38,7 +38,7 @@ All notable changes to this project are listed here.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
 - Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
 
-- Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
+- Keep hidden Inventor solid bodies and occurrences in exported geometry. The build runner hides placements using returned occurrence IDs when SolidCraft supports paths. Older targets use body-level fallback. Named Info notes describe visibility it cannot reproduce. See docs/visibility.md.
 
 - Refuse Inventor double, teardrop, and rolled hems with the feature name and source hem type rather than approximating their section. See docs/hem-kinds.md.
 

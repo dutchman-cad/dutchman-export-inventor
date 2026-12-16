@@ -893,7 +893,7 @@ fn one_hidden_copy_without_body_names_stays_visible_and_is_named() {
         let name = model["assembly"]["occurrences"][hidden_copy]["name"].clone();
         model["assembly"]["occurrences"][hidden_copy]["visible"] = json!(false);
         let hidden = emit(&model).unwrap();
-        assert_eq!(hidden.script, visible.script);
+        assert_eq!(hidden.script["commands"], visible.script["commands"]);
         assert!(hidden.warnings.is_empty());
         assert_eq!(
             hidden.infos,
@@ -1959,62 +1959,29 @@ fn edge_flange_relief_sizes_reach_the_sheet_rule() {
 }
 
 #[test]
-fn occurrence_paths_hide_top_level_parts_after_the_build() {
-    let model = read(repo_root().join("tests/models/assembly_hidden.json"));
-    let result = solidcraft_emit::emit_with_visibility_paths(&model, true).unwrap();
-    let hides = visibility_commands(&result.script);
-    assert_eq!(hides.len(), 1);
-    assert_eq!(
-        hides[0]["params"],
-        json!({"paths": [[2]], "visible": false})
-    );
-    assert_eq!(
-        result.script["commands"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap(),
-        hides[0]
-    );
-    // The compatibility API still emits the original body-level command.
-    assert!(visibility_commands(&emit(&model).unwrap().script)[0]["params"]["items"].is_array());
-}
-
-#[test]
-fn nested_hidden_parent_hides_each_flattened_placement_once() {
+fn placement_visibility_records_build_results_for_top_level_and_nested_parts() {
     let mut model = read(repo_root().join("tests/models/assembly_hidden.json"));
-    model["assembly"]["occurrences"] = json!([{
-        "name": "sub", "suppressed": false, "visible": false, "grounded": false,
-        "matrix_mm": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-        "children": model["assembly"]["occurrences"].clone()
-    }]);
-    let result = solidcraft_emit::emit_with_visibility_paths(&model, true).unwrap();
-    let hides = visibility_commands(&result.script);
-    assert_eq!(hides.len(), 2);
-    assert_eq!(hides[0]["params"]["paths"], json!([[1]]));
-    assert_eq!(hides[1]["params"]["paths"], json!([[2]]));
-}
-
-#[test]
-fn shown_part_keeps_its_individual_body_hide() {
-    let mut model = read(repo_root().join("tests/models/assembly_hidden.json"));
-    model["assembly"]["occurrences"]
-        .as_array_mut()
-        .unwrap()
-        .truncate(1);
-    let bodies = model["assembly"]["documents"]["block"]["bodies"]
-        .as_array_mut()
-        .unwrap();
-    bodies[0]["visible"] = json!(false);
-    let mut shown = bodies[0].clone();
-    shown["name"] = json!("Other");
-    shown["visible"] = json!(true);
-    bodies.push(shown);
-    let result = solidcraft_emit::emit_with_visibility_paths(&model, true).unwrap();
-    let hides = visibility_commands(&result.script);
-    assert_eq!(hides.len(), 1);
-    assert_eq!(
-        hides[0]["params"],
-        json!({"items": ["Plate (box)"], "visible": false})
-    );
+    for nested in [false, true] {
+        let mut input = model.clone();
+        if nested {
+            let children = input["assembly"]["occurrences"].take();
+            input["assembly"]["occurrences"] = json!([{
+                "name":"parent", "visible":false, "grounded":false,
+                "matrix_mm":[1,0,0,0,0,1,0,0,0,0,1,0], "children":children
+            }]);
+        }
+        let emitted = emit(&input).unwrap();
+        let visibility = &emitted.script["occurrence_visibility"];
+        let indices = visibility["placements"].as_array().unwrap();
+        assert_eq!(indices.len(), if nested { 2 } else { 1 });
+        for index in indices {
+            let command = &emitted.script["commands"][index.as_u64().unwrap() as usize]["command"];
+            assert!(command == "component.create" || command == "occurrence.copy");
+        }
+    }
+    model["assembly"]["occurrences"][1]["visible"] = json!(true);
+    model["assembly"]["documents"]["block"]["bodies"][0]["visible"] = json!(false);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.script.get("occurrence_visibility").is_none());
+    assert!(!visibility_commands(&emitted.script).is_empty());
 }

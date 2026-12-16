@@ -1586,7 +1586,7 @@ fn shown_documents(leaves: &[Value], documents: &Value) -> HashSet<String> {
         .collect()
 }
 
-fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, String> {
+fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     if !refusals.is_empty() {
         return Err(format!(
@@ -1602,7 +1602,6 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
         features: Vec<String>,
     }
     struct Builder<'a> {
-        visibility_paths: bool,
         documents: &'a Value,
         definitions: HashMap<String, String>,
         /// Per document: the definition's id and the part's body names, for
@@ -1621,6 +1620,8 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
         /// Commands that hide bodies. They run after every placement, because a
         /// copy takes over what is hidden in the part it copies.
         hides: Vec<Value>,
+        hidden_placements: Vec<usize>,
+        body_hides: Vec<Value>,
         /// Component names taken so far, in lower case.
         used: HashSet<String>,
         occurrences: HashMap<String, String>,
@@ -1837,13 +1838,21 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
                     "occurrence.ground",
                     json!({"occurrence":occurrence,"grounded":grounded}),
                 ));
-                if self.visibility_paths && !visible {
-                    self.hides.push(cmd(
-                        "browser.visibility",
-                        json!({"paths": [[id]], "visible": false}),
-                    ));
-                } else if let Some(doc) = item["document"].as_str() {
+                if !visible {
+                    // The placement command returns the actual occurrence id.
+                    if let Some(index) = self.commands.iter().rposition(|command| {
+                        command["command"] == "component.create"
+                            || command["command"] == "occurrence.copy"
+                    }) {
+                        self.hidden_placements.push(index);
+                    }
+                }
+                if let Some(doc) = item["document"].as_str() {
+                    let start = self.hides.len();
                     self.hide(name, doc, &occurrence, visible);
+                    if visible {
+                        self.body_hides.extend_from_slice(&self.hides[start..]);
+                    }
                 }
             }
             Ok(())
@@ -1852,7 +1861,6 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
     let identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
     let leaves = flatten_placements(arr_of(assembly, "occurrences"), &identity, "", 0, true)?;
     let mut builder = Builder {
-        visibility_paths,
         documents: &assembly["documents"],
         definitions: HashMap::new(),
         parts: HashMap::new(),
@@ -1865,19 +1873,30 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
         shown: shown_documents(&leaves, &assembly["documents"]),
         hidden_parts: BTreeSet::new(),
         hides: Vec::new(),
+        hidden_placements: Vec::new(),
+        body_hides: Vec::new(),
         used: HashSet::new(),
         occurrences: HashMap::new(),
     };
     builder.walk(&leaves, "root", 0)?;
-
+    let fallback_start = builder.commands.len();
+    builder.commands.append(&mut builder.hides);
     for doc in &builder.hidden_parts {
         if let Some(part) = builder.parts.get(doc) {
-            builder.commands.push(cmd(
+            let hide = cmd(
                 "browser.visibility",
                 json!({"features": part.features, "visible": false}),
-            ));
+            );
+            if leaves.iter().any(|leaf| {
+                leaf["document"].as_str() == Some(doc.as_str())
+                    && leaf["visible"].as_bool() == Some(true)
+            }) {
+                builder.body_hides.push(hide.clone());
+            }
+            builder.commands.push(hide);
         }
     }
+    let fallback_end = builder.commands.len();
     builder
         .commands
         .push(cmd("component.activate", json!({"component":"root"})));
@@ -1995,9 +2014,17 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
             params,
         ));
     }
-    builder.commands.append(&mut builder.hides);
+    let mut script = json!({"commands":builder.commands});
+    if !builder.hidden_placements.is_empty() {
+        script["occurrence_visibility"] = json!({
+            "placements": builder.hidden_placements,
+            "body_hides": builder.body_hides,
+            "fallback_start": fallback_start,
+            "fallback_end": fallback_end,
+        });
+    }
     Ok(Emitted {
-        script: json!({"commands":builder.commands}),
+        script,
         warnings: builder.warnings,
         infos: builder.infos,
         sidecars: Vec::new(),
@@ -2008,15 +2035,6 @@ fn emit_assembly(assembly: &Value, visibility_paths: bool) -> Result<Emitted, St
 }
 
 pub fn emit(model: &Value) -> Result<Emitted, String> {
-    emit_with_visibility_paths(model, false)
-}
-
-/// Emit for a target whose browser.visibility schema accepts occurrence paths.
-/// Pass false for older targets, or when their schema is unavailable.
-pub fn emit_with_visibility_paths(
-    model: &Value,
-    visibility_paths: bool,
-) -> Result<Emitted, String> {
     if let Some(error) = str_of(model, "error") {
         return Err(error.to_string());
     }
@@ -2082,7 +2100,7 @@ pub fn emit_with_visibility_paths(
                 return Err(format!("assembly volume mismatch: exported {actual:.6} mm3, Inventor {expected:.6} mm3 (relative tolerance 0.0001)"));
             }
         }
-        let mut emitted = emit_assembly(assembly, visibility_paths)?;
+        let mut emitted = emit_assembly(assembly)?;
         emitted.warnings.extend(
             arr_of(model, "warnings")
                 .iter()

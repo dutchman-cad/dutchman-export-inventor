@@ -110,6 +110,7 @@ namespace Dutchman.Export.Inv
         /// <summary>Build the script in SolidCraft and save the design beside it. Returns the sentence to show first.</summary>
         public static string SaveDesign(string scriptPath)
         {
+            SolidCraftCli cli = FindSolidCraft();
             if (cli == null)
                 return "SolidCraft was not found, so there is no .sc design yet. Install SolidCraft and export again, "
                     + "or set SOLIDCRAFT_CLI to the full path of solidcraft-cli.exe.";
@@ -117,7 +118,9 @@ namespace Dutchman.Export.Inv
             string model = ModelPathFor(scriptPath);
             string design = DesignFiles.FreeDesignPath(model.Substring(0, model.Length - ".model.json".Length));
             string err;
-            int code = Run(cli.Path, new string[] { "run", scriptPath, "--save", design, "--quiet" }, out err, 600000);
+            string program = FindProgram();
+            if (program == null) return "The exporter was not found; the script is saved but there is no .sc design yet.";
+            int code = Run(program, new string[] { "build", scriptPath, "-o", design, "--solidcraft-cli", cli.Path }, out err, 600000);
             if (code == 0 && File.Exists(design)) return "Open this design in SolidCraft: " + design + "\n" + cli.Name + " built it.";
             string[] why = err.Trim().Split('\n');
             string last = why[why.Length - 1].Trim();
