@@ -1282,7 +1282,7 @@ namespace Dutchman.Export.Tests
                 string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
                     : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
                 Func<string, object> fake = delegate(string key) {
-                    if (key == "bends") return new JArr().Add(new JObj().Add("name", "bend1"));
+                    if (key == "bends") { JArr bends = new JArr(); bends.Add(new JObj().Add("name", "bend1")); return bends; }
                     if (key == "stationary_face") return Units.Point3Mm(1, 2, 3);
                     if (key == "distance_mm") return 12.0;
                     if (key == "across_bends") return false;
