@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Inventor;
 using Path = System.IO.Path;
@@ -107,16 +108,35 @@ namespace Dutchman.Export.Inv
             return null;
         }
 
+        // Kept out of the caller, so nothing it read is still referenced when the objects are released.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JObj ReadDocument(Inventor.Application app, Document doc, string folder)
+        {
+            return doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject
+                ? new AssemblyExtractor(app, folder).Extract((AssemblyDocument)doc)
+                : new Extractor(app, folder).Extract((PartDocument)doc);
+        }
+
+        /// <summary>Let go of every Inventor object the read left behind, while the document is still open.
+        /// Inventor 2016 crashed after a part with a contour flange was closed with some still held.
+        /// The second pass takes what the first pass's finalizers let go of.</summary>
+        private static void ReleaseInventorObjects()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+
         /// <summary>Read the part and write only the model file.</summary>
         public static ExportResult ExportModel(Inventor.Application app, Document doc, string scriptPath)
         {
             ExportResult r = new ExportResult();
             r.ScriptPath = scriptPath;
             r.ModelPath = ModelPathFor(scriptPath);
-            Extractor x = new Extractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath)));
-            r.Model = doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject
-                ? new AssemblyExtractor(app, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath))).Extract((AssemblyDocument)doc)
-                : x.Extract((PartDocument)doc);
+            try { r.Model = ReadDocument(app, doc, Path.GetDirectoryName(Path.GetFullPath(r.ModelPath))); }
+            finally { ReleaseInventorObjects(); }
             File.WriteAllText(r.ModelPath, Json.Write(r.Model, true) + "\n", new UTF8Encoding(false));
             return r;
         }

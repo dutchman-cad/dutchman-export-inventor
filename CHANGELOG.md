@@ -6,6 +6,7 @@ All notable changes to this project are listed here.
 
 ### Fixed
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
+- Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
 - Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
 - Name an empty unfold or refold bend list once and refuse it.
 
