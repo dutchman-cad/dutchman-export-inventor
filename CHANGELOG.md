@@ -8,6 +8,8 @@ All notable changes to this project are listed here.
 - Add shared-source .NET 8 Windows targets and version-selected installation for Inventor 2025 and 2026, both untested. Inventor 2016 remains the tested version. Add Windows CI coverage for the pure logic on .NET 8.
 
 ### Formats
+- Build sheet-metal edge flanges in SolidCraft 0.65, which refuses a rule on them. A flange's bend relief sizes and miter gap now go on its sheet's rule, where SolidCraft applies them; before, it ignored them. A flange whose sizes or thickness contradict its sheet is refused by name, and a different K-factor stays on the flange. See docs/inventor-flange-corners.md.
+- Use the Fusion exporter's neutral internal names `__base_<a>_<b>` and `__split_<a>_<b>`; scripts with the old names still work.
 - Correct the height and return length of verified Inventor single hems on upright flanges; refuse other attachment configurations. See docs/inventor-hems.md.
 - Keep Inventor single hem placement refused with an explicit unsupported-option diagnostic and record synthetic placement checks. See docs/inventor-hems.md.
 - Refuse Inventor single hems by name until their placement is verified: they matched Inventor's volume but not where the hem sits.
