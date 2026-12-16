@@ -699,6 +699,42 @@ namespace Dutchman.Export.Inv
 
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
+            if (type == "CutFeature" || type == "RefoldFeature")
+            {
+                JObj source = ModelBuilder.SheetSourceValues(type == "RefoldFeature", delegate(string field) {
+                    if (field == "bends")
+                    {
+                        object bends = SourceField(feature, "Bends");
+                        JArr result = new JArr();
+                        for (int i = 1; i <= CountOf(bends); i++)
+                        {
+                            SourceValues bend = new SourceValues();
+                            int index = i;
+                            bend.Read("name", delegate { return SourceField(Indexed(bends, index), "InternalName"); });
+                            result.Add(bend.Build());
+                        }
+                        return result;
+                    }
+                    if (field == "stationary_face")
+                    {
+                        Point point = (Point)SourceField(feature, "StationaryFace.PointOnFace");
+                        return Units.Point3Mm(point.X, point.Y, point.Z);
+                    }
+                    object definition = SourceField(feature, "Definition");
+                    if (field == "profile_sketch_name") return SourceField(definition, "Profile.Parent.Name");
+                    if (field == "profile_sketch")
+                    {
+                        SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(definition, "Profile.Parent"));
+                        return sketch.Id;
+                    }
+                    if (field == "extent_kind") return EnumName(SourceField(definition, "ExtentType"), "PartFeatureExtentEnum");
+                    if (field == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(definition, "Extent.Distance")));
+                    if (field == "direction") return EnumName(SourceField(definition, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
+                    if (field == "across_bends") return (bool)SourceField(definition, "CutAcrossBends");
+                    throw new InvalidOperationException("unknown source field " + field);
+                });
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
+            }
             if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature")
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
             SourceValues values = new SourceValues();
