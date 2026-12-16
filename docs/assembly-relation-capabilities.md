@@ -17,10 +17,9 @@ the 0.61.0 command catalog, so it is refused by constraint name even when both
 operands can be read. Neither is replaced
 by a rigid joint.
 
-No component or occurrence visibility command is exposed. Hidden occurrences
-are placed with their geometry intact, preserving their contribution to assembly
-mass, and produce a named visibility-loss warning. A hidden parent propagates
-that warning to its leaves. Suppressed occurrences remain excluded.
+Hidden occurrences are placed with their geometry intact, preserving their
+contribution to assembly mass, and then hidden; see [visibility](visibility.md).
+Suppressed occurrences remain excluded.
 
 Synthetic proofs use the released 0.61.0 Linux binary directly: a pair of components
 joined with `joint.as_built`, slider limits `[-20,30]`, or cylindrical limits
