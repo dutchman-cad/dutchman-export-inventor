@@ -45,7 +45,8 @@ without a later active Refold remains refused.
 
 Synthetic tests cover consumed selections, component bend ids, and restoration
 after read and move failures, alongside the indexed selection tests above.
-Live Inventor 2016 replay must confirm whole-sheet coverage, restored history
-after success and failure, unchanged saved data, and resulting geometry.
+Live Inventor 2016 replay must confirm whole-sheet coverage, unchanged saved
+data, and the resulting geometry. It must also confirm that history is restored
+whether the read succeeds or fails.
 
 Refused refolds retain selected bend names and the stationary face point as source values where readable. See [source values](source-values.md).
