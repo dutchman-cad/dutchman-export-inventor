@@ -1277,6 +1277,40 @@ namespace Dutchman.Export.Tests
 
         public static int Main()
         {
+            object firstBend = new object(), secondBend = new object();
+            bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
+            Func<List<int>> readUnfold = delegate {
+                return SheetFoldCompatibility.ReadUnfold<object>(
+                    delegate { return unfolded ? 1 : 0; },
+                    delegate(int i) {
+                        if (failRead) throw new InvalidOperationException("COM Item failed");
+                        return secondBend;
+                    }, delegate { return new[] { firstBend, secondBend }; }, true,
+                    delegate {
+                        unfolded = true;
+                        if (refuseRoll) throw new InvalidOperationException("roll refused");
+                    }, delegate { unfolded = false; restored = true; });
+            };
+            List<int> unfoldedIds = readUnfold();
+            Check(unfoldedIds.Count == 1 && unfoldedIds[0] == 2,
+                "unfold maps indexed selection to existing part bend ids");
+            Check(restored && !unfolded, "unfold restores after reading consumed bends");
+            restored = false; failRead = true;
+            Check(Refusal(delegate { readUnfold(); }).Contains("COM Item failed"),
+                "unfold reports indexed read failure");
+            Check(restored && !unfolded, "unfold restores when Item throws");
+            restored = false; failRead = false; refuseRoll = true;
+            Check(Refusal(delegate { readUnfold(); }).Contains("the bend list is empty"),
+                "refused unfold roll keeps empty bend diagnostic");
+            Check(restored && !unfolded, "unfold restores even after partially refused roll");
+            restored = false;
+            Check(Refusal(delegate {
+                SheetFoldCompatibility.ReadUnfold<object>(delegate { return 0; },
+                    delegate(int i) { throw new Exception("must not read Item"); },
+                    delegate { return new[] { firstBend }; }, false,
+                    delegate { throw new Exception("must not roll"); }, delegate { restored = true; });
+            }).Contains("the bend list is empty"), "empty unfold without later refold stays refused");
+            Check(!restored, "no history move without a later refold");
             foreach (bool refoldSource in new[] { false, true })
             {
                 string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
