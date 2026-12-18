@@ -45,6 +45,17 @@ enum Cmd {
         model: PathBuf,
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
+        /// SolidCraft executable selection retained for compatibility; build probes its schema.
+        #[arg(long)]
+        solidcraft_cli: Option<PathBuf>,
+    },
+    /// Build a script and apply placement visibility.
+    Build {
+        script: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        solidcraft_cli: Option<PathBuf>,
     },
     /// Build a script in SolidCraft and compare each body with the model.
     Validate {
@@ -77,7 +88,7 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
 }
 
-fn run_emit(model: &Path, output: &Path) -> Result<(), String> {
+fn run_emit(model: &Path, output: &Path, _cli: Option<PathBuf>) -> Result<(), String> {
     let model = read_json(model)?;
     let emitted = solidcraft_emit::emit(&model)?;
     for note in &emitted.infos {
@@ -89,6 +100,106 @@ fn run_emit(model: &Path, output: &Path) -> Result<(), String> {
     let mut text = serde_json::to_string_pretty(&emitted.script).map_err(|e| e.to_string())?;
     text.push('\n');
     std::fs::write(output, text).map_err(|e| format!("cannot write {}: {e}", output.display()))
+}
+
+fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
+    let cli = cli
+        .or_else(|| std::env::var_os("SOLIDCRAFT_CLI").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("solidcraft-cli"));
+    let input = read_json(script)?;
+    let visibility = input.get("occurrence_visibility");
+    let supports_paths = visibility.is_some()
+        && Command::new(&cli)
+            .args(["commands", "--id", "browser.visibility"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok())
+            .is_some_and(|schema| schema["input"]["properties"].get("paths").is_some());
+    let run = |path: &Path, second: bool, results: bool| -> Result<Value, String> {
+        let mut command = Command::new(&cli);
+        command.arg("run").arg(path);
+        if second {
+            command.arg("--in").arg(output);
+        }
+        command.arg("--save").arg(output).arg("--quiet");
+        if results {
+            command.arg("--results");
+        }
+        let done = command.output().map_err(|e| e.to_string())?;
+        if !done.status.success() {
+            return Err(format!(
+                "SolidCraft could not build the design: {}",
+                String::from_utf8_lossy(&done.stderr).trim()
+            ));
+        }
+        if results {
+            serde_json::from_slice(&done.stdout)
+                .map_err(|e| format!("invalid SolidCraft results: {e}"))
+        } else {
+            Ok(Value::Null)
+        }
+    };
+    if supports_paths {
+        let visibility = visibility.unwrap();
+        let commands = input["commands"].as_array().ok_or("missing commands")?;
+        let index = |key: &str| -> Result<usize, String> {
+            visibility[key]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| format!("invalid visibility {key}"))
+        };
+        let start = index("fallback_start")?;
+        let end = index("fallback_end")?;
+        if start > end || end > commands.len() {
+            return Err("invalid fallback range".into());
+        }
+        let build: Vec<_> = commands[..start]
+            .iter()
+            .chain(&commands[end..])
+            .cloned()
+            .collect();
+        let write = |suffix: &str, value: Value| -> Result<PathBuf, String> {
+            let path = PathBuf::from(format!("{}.{suffix}.json", script.display()));
+            std::fs::write(
+                &path,
+                serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(path)
+        };
+        let build_path = write("build", json!({"commands":build}))?;
+        let results = run(&build_path, false, true)?;
+        let mut paths = Vec::new();
+        for placement in visibility["placements"]
+            .as_array()
+            .ok_or("missing placements")?
+        {
+            let i = placement
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid placement")?;
+            if i >= start {
+                return Err("placement must precede fallback commands".into());
+            }
+            let occurrence = results[i]
+                .get("occurrence")
+                .filter(|v| !v.is_null())
+                .ok_or("missing occurrence in build results")?;
+            paths.push(json!([occurrence]));
+        }
+        let mut hides = visibility["body_hides"]
+            .as_array()
+            .ok_or("missing body hides")?
+            .clone();
+        hides
+            .push(json!({"command":"browser.visibility","params":{"paths":paths,"visible":false}}));
+        let hide_path = write("visibility", json!({"commands":hides}))?;
+        run(&hide_path, true, false)?;
+    } else {
+        run(script, false, false)?;
+    }
+    Ok(())
 }
 
 fn open_docs() -> Result<(), String> {
@@ -148,8 +259,20 @@ fn run() -> Result<ExitCode, String> {
             open_docs()?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Emit { model, output } => {
-            run_emit(&model, &output)?;
+        Cmd::Emit {
+            model,
+            output,
+            solidcraft_cli,
+        } => {
+            run_emit(&model, &output, solidcraft_cli)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Build {
+            script,
+            output,
+            solidcraft_cli,
+        } => {
+            run_build(&script, &output, solidcraft_cli)?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Validate {

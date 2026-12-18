@@ -5,18 +5,24 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
+- An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
+- Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
+- Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
+- Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
 - Use the newest SolidCraft found on the computer instead of the first one on `PATH`, and say which version built the design. A version older than 0.61 is refused with the version to install.
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
-- Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
+- Keep independent plain source values on refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds without changing replay support.
 - Name an empty unfold or refold bend list once and refuse it.
-- List the sketches a refused loft or contour flange uses, so its values have something to refer to. SolidCraft then shows those sketches too.
+- List the sketches a refused loft, contour flange, or sheet-metal cut uses, so its values have something to refer to. SolidCraft then shows those sketches too.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 
 ### Formats
+- Record the center of mass for Inventor parts with one solid body. Parts with several bodies still leave it out, because Inventor only states it for the whole part.
 - Build sheet-metal edge flanges in SolidCraft 0.65, which refuses a rule on them. A flange's bend relief sizes and miter gap now go on its sheet's rule, where SolidCraft applies them; before, it ignored them. A flange whose sizes or thickness contradict its sheet is refused by name, and a different K-factor stays on the flange. See docs/inventor-flange-corners.md.
 - Use the Fusion exporter's neutral internal names `__base_<a>_<b>` and `__split_<a>_<b>`; scripts with the old names still work.
 - Correct the height and return length of verified Inventor single hems on upright flanges; refuse other attachment configurations. See docs/inventor-hems.md.
@@ -35,7 +41,7 @@ All notable changes to this project are listed here.
 - Unify the shared Fusion and Inventor visibility fixtures and retain nested occurrence hiding and hidden body geometry.
 - Guard selected-face splits before reading result topology and cover retained multi-region extrude selections. See docs/inventor-multiregion-and-split.md.
 
-- Keep hidden Inventor solid bodies and occurrences in exported geometry and hide them again with the SolidCraft visibility command, with named Info notes only for bodies whose names the script does not know. See docs/visibility.md.
+- Keep hidden Inventor solid bodies and occurrences in exported geometry. The build runner hides placements using returned occurrence IDs when SolidCraft supports paths. Older targets use body-level fallback. Named Info notes describe visibility it cannot reproduce. See docs/visibility.md.
 
 - Refuse Inventor double, teardrop, and rolled hems with the feature name and source hem type rather than approximating their section. See docs/hem-kinds.md.
 

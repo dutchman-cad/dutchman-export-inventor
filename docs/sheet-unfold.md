@@ -34,5 +34,19 @@ partial, unreadable, empty, duplicate, null, or changing selections remain named
 “not supported yet” refusals. No undocumented definition properties or implicit
 “empty means all” fallback are used. Fake collections cover indexed reads with
 an empty enumerator, rollback invalidation, and each selection-read refusal.
-Windows Inventor 2016 S11a, S11b, and S12a replay remains required to confirm the
-COM behavior and resulting geometry.
+If an active later Refold has consumed an Unfold's selection, an initially empty
+collection is retried with the end of part just after the Unfold. This uses the
+same Count/Item snapshot reader, then maps selected objects to one-based positions
+in the component's existing bends before restoring history. The input body's
+coverage is checked under rollback before the Unfold using those ids. History is
+restored to the bottom in finally even if moving or reading fails; the part is
+never saved. A refused move retains the empty bend diagnostic. An empty selection
+without a later active Refold remains refused.
+
+Synthetic tests cover consumed selections, component bend ids, and restoration
+after read and move failures, alongside the indexed selection tests above.
+Live Inventor 2016 replay must confirm whole-sheet coverage, unchanged saved
+data, and the resulting geometry. It must also confirm that history is restored
+whether the read succeeds or fails.
+
+Refused refolds retain selected bend names and the stationary face point as source values where readable. See [source values](source-values.md).
