@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release cut from another branch needs a full run on it.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,7 +13,33 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  # Every commit on main finishes its run, so each has its own group (a shared one keeps only one
+  # waiting run). Elsewhere a newer push cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  # Pull requests run the Linux checks. Everything runs on main, and on a pull request that
+  # touches platform code or carries the full-ci label. If this job fails, everything runs.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      systems: ${{ steps.scope.outputs.systems }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/tests -p test_ci_scope.py
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/ci-scope.py | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: English prose lint
     runs-on: ubuntu-latest
@@ -34,11 +62,13 @@ jobs:
 
   rust:
     name: Rust (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(needs.scope.outputs.systems || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85.0
@@ -87,6 +117,8 @@ jobs:
           "$CLI" --version || true
       - name: Test with SOLIDCRAFT_CLI set
         run: cargo test --workspace -- --nocapture
+      - name: Read hidden parts back from saved designs
+        run: python3 scripts/check-hidden-parts.py target/debug/dutchman-export-inventor "$SOLIDCRAFT_CLI"
       - name: Build the golden scripts in SolidCraft
         run: |
           # Run each script from its folder, so the STEP sidecars it names resolve.
@@ -101,6 +133,8 @@ jobs:
       matrix:
         framework: [net48, net8.0-windows]
     name: Add-in logic (${{ matrix.framework }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +167,7 @@ jobs:
     name: Shared schema and emit match the Fusion exporter
     runs-on: ubuntu-latest
     # The neutral model schema and solidcraft-emit are shared with dutchman-export-fusion, not forked.
-    # This reports drift; it does not block a pull request.
+    # Drift does not block a pull request, but it stops a release.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

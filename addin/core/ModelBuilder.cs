@@ -37,6 +37,21 @@ namespace Dutchman.Export
     {
         public const string Schema = "dutchman-export.model/1";
 
+        // The accessor returns plain model values; SourceValues isolates every API read.
+        public static JObj SheetSourceValues(bool refold, Func<string, object> read)
+        {
+            SourceValues values = new SourceValues();
+            string[] fields = refold ? new[] { "bends", "stationary_face" }
+                : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+            foreach (string field in fields)
+            {
+                string key = field;
+                values.Read(key, delegate { return read(key); });
+            }
+            return values.Build();
+        }
+
+
         // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
         // The caller supplies the CAD property accessor so this diagnostic contract can
         // be exercised without Inventor. Probe names are not claims of API availability:

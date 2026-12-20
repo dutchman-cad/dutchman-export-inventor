@@ -27,12 +27,15 @@ The same C# 5 sources target .NET Framework 4.5 and .NET 8 for Windows. See
 
 ## Install
 
-Requires Windows PowerShell 4.0 or newer and an installed Inventor. **2016 is tested; 2025 and 2026 are untested.**
-For 2025 and later, install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
-The legacy build uses the Windows .NET Framework compiler. Other releases have not been verified.
+Made for **Inventor 2016**; 2017 to 2024 should also install. **2025 and 2026 are untested.** The installer needs Windows PowerShell 4.0 or newer; a failed install changes nothing and says why. The SolidCraft app needs Windows 10 or newer.
+For 2025 and 2026, install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+Earlier versions use the Windows .NET Framework compiler without extra packages.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
-Open PowerShell in the extracted folder and run:
+Close Inventor and double-click **Install.bat** in the extracted folder. The window stays open with the result. If Windows shows "Open File - Security Warning", choose **Run**.
+To install an update, run it again: it replaces the earlier add-in and says "Replaced the earlier add-in".
+
+PowerShell fallback: open PowerShell in the extracted folder and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
@@ -40,22 +43,25 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The installer compiles the add-in and batch exporter against your own Inventor interop.
 The release contains source and the Rust module executable; it includes no Autodesk files.
-If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2025" -Version 2025`.
+If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2022" -Version 2022`.
 The installer prints the per-user installation folder and uninstall instructions.
 Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
-A failed install says why and leaves nothing behind.
+Close Inventor first; the installer stops if it's open. A failed install says why and leaves everything as it was, including an earlier version of the add-in.
 
 ## Use
 
-1. Start Inventor and open a part (`.ipt`).
+1. Start Inventor and open a part (`.ipt`) or an assembly (`.iam`).
 2. On the **Tools** tab choose **Export to SolidCraft** (the Dutchman panel).
-3. Pick where to save. Next to the chosen file the add-in writes `<part>.model.json`, then runs
+3. Choose a name for the `.sc` design. Beside it the add-in writes `<part>.model.json`, then runs
    `dutchman-export-inventor emit` to write `<part>.solidcraft.json`.
-4. If `solidcraft-cli` is found (`SOLIDCRAFT_CLI` or `PATH`), the add-in also runs `validate`: it builds the
-   script in SolidCraft and compares volume, area, and center of mass with Inventor's mass properties
+4. If SolidCraft is installed, the add-in builds the script in it and saves `<part>.sc` beside the script:
+   open that file in SolidCraft. No existing file is ever replaced; the new files get the next free name,
+   such as `<part> (2).sc`. The add-in also runs `validate`, which compares volume, area, and center of mass with Inventor's mass properties
    (relative tolerance 1e-4).
-   `solidcraft-cli` is the command-line program that comes with SolidCraft; set `SOLIDCRAFT_CLI` to its full
-   path if it is not on `PATH`. Without it the script is written but not checked.
+   The add-in uses the newest SolidCraft it finds on `PATH` or where the SolidCraft installer puts it, and says which
+   version it used. It needs SolidCraft 0.61 or newer. Set `SOLIDCRAFT_CLI` to the full path of a `solidcraft-cli.exe`
+   to choose one yourself. Without SolidCraft, build the script later with
+   `solidcraft-cli run part.solidcraft.json --save part.sc`.
 
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
 
@@ -67,6 +73,8 @@ dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
 
 writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
 closes a document it did not open.
+
+Refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay.
 
 ## What is covered today
 
@@ -96,7 +104,7 @@ Coordinates are in millimeters, as Inventor reports them in its model space (Y u
 
 ## Limits
 
-- Inventor 2016 is tested; 2025 and 2026 are untested. The installer compiles against the selected installation.
+- Inventor 2016 is tested; 2017 to 2024 should also install; 2025 and 2026 are untested. The installer compiles against the selected installation.
 - The add-in is unsigned (see Install).
 
 ## Build and test
@@ -132,8 +140,9 @@ angles convert from radians to degrees. Disabled endpoints produce an unbounded 
 and one-sided limits are refused by joint name. Angle constraints remain refused
 because the target tilt relation cannot preserve Inventor's angle solution and
 reference-vector semantics. Tangent constraints have no exact target relation.
-Hidden occurrences retain their stored placement and geometry, with a named
-visibility-loss warning because the target has no occurrence visibility command.
+Hidden occurrences retain their stored placement and geometry and are hidden in the
+browser after the build when SolidCraft supports occurrence paths; older targets
+use body-level hiding, and the few that cannot be hidden are named. See [visibility](docs/visibility.md).
 See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License

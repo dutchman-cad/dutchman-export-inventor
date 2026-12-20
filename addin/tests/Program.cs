@@ -1276,8 +1276,82 @@ namespace Dutchman.Export.Tests
         }
 
         public static int Main()
-
         {
+            object firstBend = new object(), secondBend = new object();
+            bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
+            Func<List<int>> readUnfold = delegate {
+                return SheetFoldCompatibility.ReadUnfold<object>(
+                    delegate { return unfolded ? 1 : 0; },
+                    delegate(int i) {
+                        if (failRead) throw new InvalidOperationException("COM Item failed");
+                        return secondBend;
+                    }, delegate { return new[] { firstBend, secondBend }; }, true,
+                    delegate {
+                        unfolded = true;
+                        if (refuseRoll) throw new InvalidOperationException("roll refused");
+                    }, delegate { unfolded = false; restored = true; });
+            };
+            List<int> unfoldedIds = readUnfold();
+            Check(unfoldedIds.Count == 1 && unfoldedIds[0] == 2,
+                "unfold maps indexed selection to existing part bend ids");
+            Check(restored && !unfolded, "unfold restores after reading consumed bends");
+            restored = false; failRead = true;
+            Check(Refusal(delegate { readUnfold(); }).Contains("COM Item failed"),
+                "unfold reports indexed read failure");
+            Check(restored && !unfolded, "unfold restores when Item throws");
+            restored = false; failRead = false; refuseRoll = true;
+            Check(Refusal(delegate { readUnfold(); }).Contains("the bend list is empty"),
+                "refused unfold roll keeps empty bend diagnostic");
+            Check(restored && !unfolded, "unfold restores even after partially refused roll");
+            restored = false;
+            Check(Refusal(delegate {
+                SheetFoldCompatibility.ReadUnfold<object>(delegate { return 0; },
+                    delegate(int i) { throw new Exception("must not read Item"); },
+                    delegate { return new[] { firstBend }; }, false,
+                    delegate { throw new Exception("must not roll"); }, delegate { restored = true; });
+            }).Contains("the bend list is empty"), "empty unfold without later refold stays refused");
+            Check(!restored, "no history move without a later refold");
+            foreach (bool refoldSource in new[] { false, true })
+            {
+                string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
+                    : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+                Func<string, object> fake = delegate(string key) {
+                    if (key == "bends") { JArr bends = new JArr(); bends.Add(new JObj().Add("name", "bend1")); return bends; }
+                    if (key == "stationary_face") return Units.Point3Mm(1, 2, 3);
+                    if (key == "distance_mm") return 12.0;
+                    if (key == "across_bends") return false;
+                    return key == "profile_sketch" ? "s1" : "synthetic";
+                };
+                JObj complete = ModelBuilder.SheetSourceValues(refoldSource, fake);
+                foreach (string key in keys) Check(complete.Has(key), "sheet source retains " + key);
+                Check(((JArr)complete.Get("unread")).Count == 0, "sheet source complete");
+                if (!refoldSource) Check((bool)complete.Get("across_bends") == false, "false is known, not unknown");
+                foreach (string failed in keys)
+                {
+                    JObj partial = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) {
+                        if (key == failed) throw new InvalidOperationException("fake API failure");
+                        return fake(key);
+                    });
+                    Check(!partial.Has(failed), "throwing sheet property absent: " + failed);
+                    Check(((JArr)partial.Get("unread")).Count == 1, "one independent sheet failure");
+                    foreach (string key in keys)
+                        if (key != failed) Check(partial.Has(key), "other sheet reads survive " + failed);
+                }
+                JObj unavailable = ModelBuilder.SheetSourceValues(refoldSource, delegate(string key) { throw new InvalidOperationException("unavailable"); });
+                Check(((JArr)unavailable.Get("unread")).Count == keys.Length, "all throwing sheet reads survive");
+                Check(!(bool)unavailable.Get("replayable"), "sheet observations never authorize replay");
+            }
+            SourceValues observed = new SourceValues();
+            observed.Read("height_mm", delegate { return 12.0; });
+            observed.Read("angle_deg", delegate { throw new InvalidOperationException("unavailable"); });
+            observed.Read("flip", delegate { return false; });
+            observed.Read("radius", delegate { return null; });
+            JObj observations = observed.Build();
+            Check((double)observations.Get("height_mm") == 12.0, "source values keep lengths");
+            Check((bool)observations.Get("flip") == false, "source values keep false");
+            Check(!observations.Has("angle_deg") && !observations.Has("radius"), "unread values get no defaults");
+            Check(((JArr)observations.Get("unread")).Count == 2, "source values name independent failures");
+            Check((bool)observations.Get("replayable") == false, "source values cannot replay");
             foreach (bool foldBack in new[] { false, true })
             {
                 string operation = foldBack ? "refold" : "unfold";
@@ -1288,7 +1362,7 @@ namespace Dutchman.Export.Tests
                 Check(snapshot.Count == 2 && Object.ReferenceEquals(snapshot[0], fake.Values[0]),
                     operation + " indexed selection survives rollback and empty enumerator");
                 Check(Refusal(delegate { SheetFoldCompatibility.ReadSelection<object>(
-                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("not supported yet"),
+                    delegate { return fake.Count; }, fake.Item, foldBack); }).Contains("the bend list is empty"),
                     operation + " empty selection is not assumed to mean all bends");
                 fake.RolledBack = false;
                 fake.ThrowItem = true;
@@ -1358,6 +1432,7 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
+            DesignFileTests();
             FlangeRefusalTests();
             HemTests();
             HemRefusalTests();
@@ -2380,6 +2455,40 @@ namespace Dutchman.Export.Tests
             Check(rj.StartsWith("{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"inventor\""), "root: " + rj);
             Check(rj.Contains("\"volume_mm3\":12000") && rj.Contains("\"area_mm2\":3800") && rj.Contains("\"center_of_mass_mm\":[20,15,5]"), "body in mm: " + rj);
             Check(!rj.Contains("work_geometry"), "no work geometry when none");
+        }
+
+        private static void DesignFileTests()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dxi-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string b = System.IO.Path.Combine(dir, "part");
+                Check(DesignFiles.FreeDesignPath(b) == b + ".sc", "first design name");
+                System.IO.File.WriteAllText(b + ".sc", "");
+                Check(DesignFiles.FreeDesignPath(b) == b + " (2).sc", "an existing design is never replaced");
+                Check(DesignFiles.FreeScriptPath(b + ".sc") == b + " (2).solidcraft.json", "the whole export takes the next free name");
+                Check(DesignFiles.FreeScriptPath(b + " v1.2.SC") == b + " v1.2.solidcraft.json", "only the .sc ending is replaced");
+                System.IO.File.WriteAllText(b + " (2).model.json", "");
+                Check(DesignFiles.FreeScriptPath(b) == b + " (3).solidcraft.json", "an existing model file is never replaced");
+                Check(DesignFiles.InstalledCli(new string[] { null, "", dir }) == null, "no installed SolidCraft");
+                Check(DesignFiles.StartProblem(0) == null, "a SolidCraft that starts has no problem");
+                Check(DesignFiles.StartProblem(-1073741511) == "SolidCraft did not start. It needs Windows 10 or newer.", "an older Windows is named");
+                Check(DesignFiles.StartProblem(3).Contains("exit code 3"), "another start problem gives the code");
+                string folder = System.IO.Path.Combine(dir, "SolidCraft");
+                System.IO.Directory.CreateDirectory(folder);
+                string cli = System.IO.Path.Combine(folder, "solidcraft-cli.exe");
+                System.IO.File.WriteAllText(cli, "");
+                Check(DesignFiles.InstalledCli(new string[] { null, dir }) == cli, "installed SolidCraft is found");
+                Check(DesignFiles.InstalledClis(new string[] { dir, dir }).Count == 1, "one installed SolidCraft is listed once");
+                Check(DesignFiles.ParseVersion("solidcraft-cli 0.66.0\n").Equals(new Version(0, 66, 0)), "a printed version is read");
+                Check(DesignFiles.ParseVersion("") == null && DesignFiles.ParseVersion(null) == null, "no printed version");
+                Check(DesignFiles.Newest(new Version[] { new Version(0, 49, 0), null, new Version(0, 66, 0), new Version(0, 9, 0) }) == 2, "the newest SolidCraft is used");
+                Check(DesignFiles.Newest(new Version[] { null }) == -1, "no known version");
+                Check(DesignFiles.VersionProblem(new Version(0, 49, 0)) == "SolidCraft 0.49.0 is too old for this exporter. Install SolidCraft 0.61 or newer and export again.", "an old SolidCraft is named");
+                Check(DesignFiles.VersionProblem(new Version(0, 61, 0)) == null && DesignFiles.VersionProblem(null) == null, "a new enough SolidCraft has no problem");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
         }
 
         private static void ParameterTests()

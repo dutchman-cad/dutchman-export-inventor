@@ -1,8 +1,13 @@
 # Source release installation
 
-Extract the Windows release zip and run `powershell -ExecutionPolicy Bypass -File install.ps1`.
-Inventor 2016 is the tested version. Inventor 2025 and 2026 are untested.
-Other releases have not been verified.
+Close Inventor, extract the Windows release zip, and double-click **Install.bat**.
+The window stays open with the result. Run it again to replace an earlier preview;
+the installer says "Replaced the earlier add-in" instead of "Installed".
+
+Fallback: open PowerShell in the extracted folder and run
+`powershell -ExecutionPolicy Bypass -File install.ps1`.
+Inventor 2016 is the tested version; 2017 to 2024 should also install.
+Inventor 2025 and 2026 are untested.
 
 The installer discovers an installation or accepts `-InventorPath` and `-Version`.
 For 2025 and later it uses that installation's interop in `Bin`.
