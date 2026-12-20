@@ -267,7 +267,10 @@
     "body": {
       "type": "object",
       "required": [
-        "name"
+        "name",
+        "volume_mm3",
+        "area_mm2",
+        "center_of_mass_mm"
       ],
       "properties": {
         "name": {
@@ -297,29 +300,7 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "mesh"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "then": {},
-          "else": {
-            "required": [
-              "volume_mm3",
-              "area_mm2",
-              "center_of_mass_mm"
-            ]
-          }
-        }
-      ]
+      }
     },
     "timelineItem": {
       "type": "object",
@@ -366,7 +347,6 @@
             "sheet_hem",
             "combine",
             "offset_faces",
-            "delete_faces",
             "thicken",
             "coil_native",
             "thread",
@@ -376,8 +356,7 @@
             "rib",
             "web",
             "sheet_unfold",
-            "sheet_refold",
-            "base_mesh"
+            "sheet_refold"
           ]
         },
         "suppressed": {
@@ -498,9 +477,6 @@
           "$ref": "#/$defs/combine"
         },
         {
-          "$ref": "#/$defs/delete_faces"
-        },
-        {
           "$ref": "#/$defs/offset_faces"
         },
         {
@@ -532,26 +508,6 @@
         },
         {
           "$ref": "#/$defs/sheet_refold"
-        },
-        {
-          "type": "object",
-          "required": [
-            "body_name",
-            "obj_text"
-          ],
-          "properties": {
-            "kind": {
-              "const": "base_mesh"
-            },
-            "body_name": {
-              "type": "string",
-              "minLength": 1
-            },
-            "obj_text": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
         }
       ]
     },
@@ -1691,30 +1647,6 @@
         },
         "keep_tools": {
           "type": "boolean"
-        }
-      }
-    },
-    "delete_faces": {
-      "type": "object",
-      "required": [
-        "kind",
-        "faces",
-        "heal"
-      ],
-      "properties": {
-        "kind": {
-          "const": "delete_faces"
-        },
-        "heal": {
-          "type": "boolean"
-        },
-        "faces": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 4096,
-          "items": {
-            "$ref": "#/$defs/point3"
-          }
         }
       }
     },
