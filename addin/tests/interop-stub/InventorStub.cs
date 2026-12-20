@@ -50,7 +50,14 @@ dynamic ComponentDefinition { get; set; }
 public interface AssemblyDocument : Document {
 dynamic ComponentDefinition { get; set; }
 }
+public enum MassPropertiesAccuracyEnum { k_VeryHigh }
+public interface MassProperties {
+MassPropertiesAccuracyEnum Accuracy { get; set; }
+double Volume { get; }
+Point CenterOfMass { get; }
+}
 public interface PartComponentDefinition : StubCollection {
+MassProperties MassProperties { get; }
 dynamic Features { get; set; }
 dynamic Parameters { get; set; }
 dynamic SurfaceBodies { get; set; }
@@ -117,6 +124,9 @@ dynamic CBoreDiameter { get; set; }
 dynamic CBoreDepth { get; set; }
 dynamic CSinkDiameter { get; set; }
 dynamic CSinkAngle { get; set; }
+}
+public interface FlangeFeature : PartFeature {
+FlangeDefinition Definition { get; }
 }
 public interface ContourFlangeFeature : PartFeature {
 dynamic Definition { get; set; }

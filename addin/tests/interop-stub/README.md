@@ -2,6 +2,7 @@
 
 Hand-made from exporter call sites; no interop metadata is copied. Never package,
 install, or execute it. It provides a compile check, not API compatibility evidence.
+The typed mass-properties and flange feature declarations cover the source call sites.
 Enum values are arbitrary placeholders. Collections expose a dynamic indexer and
 IEnumerable. Typed methods model only the signatures visible in our calls.
 All properties and callable slots listed below as dynamic deliberately leave their
