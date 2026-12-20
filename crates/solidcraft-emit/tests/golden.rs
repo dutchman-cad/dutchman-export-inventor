@@ -794,10 +794,16 @@ fn assembly_relationship_loss_is_reported_by_name() {
     let model = json!({"schema":"dutchman-export.model/1", "assembly":{
         "documents":{}, "occurrences":[], "refusals":["Mate1: MateConstraint requires verified frames"]}});
     let emitted = emit(&model).unwrap();
-    assert_eq!(emitted.script["commands"], json!([]));
-    assert!(emitted.warnings.iter().any(|note| {
-        note.contains("Mate1") && note.contains("requires verified frames")
-    }));
+    // An empty assembly only activates its root; the refused mate adds nothing.
+    assert!(emitted.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["command"] == "component.activate"));
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|note| { note.contains("Mate1") && note.contains("requires verified frames") }));
 }
 
 #[test]
@@ -1718,10 +1724,7 @@ fn mirror_combine_requires_body_selection_and_boolean() {
         let emitted = emit(&model).unwrap();
         model["timeline"].as_array_mut().unwrap().pop();
         assert_eq!(emitted.script, emit(&model).unwrap().script);
-        assert!(emitted
-            .warnings
-            .join("\n")
-            .contains("Mirror_body_options"));
+        assert!(emitted.warnings.join("\n").contains("Mirror_body_options"));
     }
 }
 
