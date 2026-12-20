@@ -8,14 +8,17 @@ All notable changes to this project are listed here.
 - Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
 - An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
 - Preserve optional source hem type, section dimensions, bend radius settings, and edge side without changing SolidCraft translation.
+- Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
+- Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
+- Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
 - Use the newest SolidCraft found on the computer instead of the first one on `PATH`, and say which version built the design. A version older than 0.61 is refused with the version to install.
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
-- Keep independent plain source values on refused edge flanges, contour flanges, and lofts without changing replay support.
+- Keep independent plain source values on refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds without changing replay support.
 - Name an empty unfold or refold bend list once and refuse it.
-- List the sketches a refused loft or contour flange uses, so its values have something to refer to. SolidCraft then shows those sketches too.
+- List the sketches a refused loft, contour flange, or sheet-metal cut uses, so its values have something to refer to. SolidCraft then shows those sketches too.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 

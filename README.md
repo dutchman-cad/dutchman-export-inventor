@@ -29,7 +29,10 @@ typed interop that ships with Inventor.
 Made for **Inventor 2016**. The installer needs Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; a failed install changes nothing and says why. The SolidCraft app needs Windows 10 or newer. No SDK or extra package installation is needed.
 
 Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
-Open PowerShell in the extracted folder and run:
+Close Inventor and double-click **Install.bat** in the extracted folder. The window stays open with the result. If Windows shows "Open File - Security Warning", choose **Run**.
+To install an update, run it again: it replaces the earlier add-in and says "Replaced the earlier add-in".
+
+PowerShell fallback: open PowerShell in the extracted folder and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
@@ -68,7 +71,7 @@ dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
 writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
 closes a document it did not open.
 
-Refused edge flanges, contour flanges, and lofts retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay.
+Refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay.
 
 ## What is covered today
 
