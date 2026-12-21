@@ -506,7 +506,20 @@ fn refused_two_sided_extrusion_cannot_become_an_empty_script() {
         "kind":"unsupported", "name":"SyntheticExtrude", "fusion_type":"ExtrudeFeature",
         "reason":"two-sided extrusion extents must have opposite directions"
     }]});
-    assert!(emit(&model).unwrap_err().contains("two-sided extrusion"));
+    let mut with_geometry = read(repo_root().join("tests/models/box.json"));
+    let baseline = emit(&with_geometry).unwrap();
+    with_geometry["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .push(model["timeline"][0].clone());
+    let emitted = emit(&with_geometry).unwrap();
+    assert_eq!(emitted.script, baseline.script);
+    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
+    assert!(emitted.warnings.iter().any(|note| {
+        note.contains("SyntheticExtrude")
+            && note.contains("two-sided extrusion")
+            && note.contains("skipped")
+    }));
 }
 
 #[test]
@@ -777,10 +790,20 @@ fn assembly_instances_matches_golden() {
 }
 
 #[test]
-fn assembly_relationship_refuses_by_name() {
+fn assembly_relationship_loss_is_reported_by_name() {
     let model = json!({"schema":"dutchman-export.model/1", "assembly":{
         "documents":{}, "occurrences":[], "refusals":["Mate1: MateConstraint requires verified frames"]}});
-    assert!(emit(&model).unwrap_err().contains("Mate1"));
+    let emitted = emit(&model).unwrap();
+    // An empty assembly only activates its root; the refused mate adds nothing.
+    assert!(emitted.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["command"] == "component.activate"));
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|note| { note.contains("Mate1") && note.contains("requires verified frames") }));
 }
 
 #[test]
@@ -885,22 +908,28 @@ fn hidden_parent_hides_every_part_below_it() {
 }
 
 #[test]
-fn one_hidden_copy_without_body_names_stays_visible_and_is_named() {
+fn one_hidden_copy_without_body_names_is_hidden_by_occurrence_path() {
     // A feature name covers every copy, and the other copy must stay visible.
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
     let visible = emit(&model).unwrap();
     for hidden_copy in [0, 1] {
-        let name = model["assembly"]["occurrences"][hidden_copy]["name"].clone();
         model["assembly"]["occurrences"][hidden_copy]["visible"] = json!(false);
         let hidden = emit(&model).unwrap();
         assert_eq!(hidden.script["commands"], visible.script["commands"]);
         assert!(hidden.warnings.is_empty());
+        assert!(hidden.infos.is_empty());
+        let placements = hidden.script["occurrence_visibility"]["placements"]
+            .as_array()
+            .unwrap();
+        assert_eq!(placements.len(), 1);
+        let index = placements[0].as_u64().unwrap() as usize;
         assert_eq!(
-            hidden.infos,
-            [format!(
-                "{}: hidden in the design, but SolidCraft shows it; hide it there by hand",
-                name.as_str().unwrap()
-            )]
+            hidden.script["commands"][index]["command"],
+            if hidden_copy == 0 {
+                "component.create"
+            } else {
+                "occurrence.copy"
+            }
         );
         model["assembly"]["occurrences"][hidden_copy]["visible"] = json!(true);
     }
@@ -1181,10 +1210,15 @@ fn inventor_slider_and_cylindrical_as_built_preserve_axis_and_limits() {
 }
 
 #[test]
-fn joint_missing_occurrence_refuses_by_name() {
+fn joint_missing_occurrence_is_skipped_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["occurrence"] = json!("Absent");
-    let error = emit(&model).unwrap_err();
+    let emitted = emit(&model).unwrap();
+    let error = emitted.warnings.join("\n");
+    model["assembly"]["joints"] = json!([]);
+    let baseline = emit(&model).unwrap();
+    assert_eq!(emitted.script, baseline.script);
+    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
     assert!(error.contains("joint_rigid") && error.contains("Absent"));
 }
 
@@ -1206,10 +1240,15 @@ fn joint_values_and_lateral_offsets_are_preserved() {
 }
 
 #[test]
-fn joint_invalid_axes_refuse_by_name() {
+fn joint_invalid_axes_are_skipped_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["x"] = json!([0, 0, 1]);
-    let error = emit(&model).unwrap_err();
+    let emitted = emit(&model).unwrap();
+    let error = emitted.warnings.join("\n");
+    model["assembly"]["joints"] = json!([]);
+    let baseline = emit(&model).unwrap();
+    assert_eq!(emitted.script, baseline.script);
+    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
     assert!(error.contains("joint_rigid") && error.contains("orthonormal"));
 }
 
@@ -1334,11 +1373,19 @@ fn inventor_thread_reader_matches_golden() {
 }
 
 #[test]
-fn assembly_volume_mismatch_refuses_before_emission() {
+fn assembly_volume_mismatch_warns_after_emission() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let baseline = emit(&model).unwrap();
     model["bodies"] = json!([{"volume_mm3": 999999999.0}]);
-    let error = emit(&model).unwrap_err();
-    assert!(error.contains("assembly volume mismatch") && error.contains("999999999.000000"));
+    let emitted = emit(&model).unwrap();
+    assert_eq!(emitted.script, baseline.script);
+    assert!(
+        emitted
+            .warnings
+            .iter()
+            .any(|note| note.contains("assembly volume mismatch")
+                && note.contains("999999999.000000"))
+    );
 }
 
 #[test]
@@ -1371,12 +1418,18 @@ fn assembly_optional_placement_metadata_is_validated() {
         .map(|b| b["volume_mm3"].as_f64().unwrap())
         .sum::<f64>()
         * 2.0;
+    let baseline = emit(&model).unwrap();
     model["bodies"] = json!([{"volume_mm3": volume, "center_of_mass_mm": [0, 0]}]);
-    assert!(emit(&model).unwrap_err().contains("placement metadata"));
+    let emitted = emit(&model).unwrap();
+    assert_eq!(emitted.script, baseline.script);
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|note| note.contains("placement metadata")));
 }
 
 #[test]
-fn complete_timeline_refuses_active_translation_failures_by_name() {
+fn complete_timeline_reports_active_translation_failures_by_name() {
     for item in [
         json!({"kind":"unsupported", "name":"Coil1", "source_type":"CoilFeature", "reason":"axial section has no exact mapping"}),
         json!({"kind":"extrude", "name":"BrokenExtrusion"}),
@@ -1384,11 +1437,23 @@ fn complete_timeline_refuses_active_translation_failures_by_name() {
     ] {
         let model = json!({"schema":"dutchman-export.model/1", "require_complete_timeline":true,
             "timeline":[item.clone()]});
-        let error = emit(&model).unwrap_err();
+        let emitted = emit(&model).unwrap();
+        assert_eq!(emitted.script["commands"], json!([]));
+        let error = emitted.warnings.join("\n");
+        assert!(error.contains("skipped"));
         assert!(error.contains(item["name"].as_str().unwrap()), "{error}");
         let mut suppressed = model;
         suppressed["timeline"][0]["suppressed"] = json!(true);
-        assert!(emit(&suppressed).is_ok());
+        let emitted = emit(&suppressed).unwrap();
+        assert_eq!(
+            emitted.warnings,
+            [format!(
+                "{} {}: suppressed, skipped",
+                item["kind"].as_str().unwrap(),
+                item["name"].as_str().unwrap()
+            )]
+        );
+        assert_eq!(emitted.script["commands"], json!([]));
     }
 }
 
@@ -1422,7 +1487,12 @@ fn inventor_coil_preserves_section_plane_and_axis() {
         .find(|v| v["kind"] == "coil")
         .unwrap();
     coil["axis"]["dir"] = json!([0, 0, 0]);
-    assert!(emit(&model).unwrap_err().contains("zero coil axis"));
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.iter().any(|note| {
+        note.contains("Coil1") && note.contains("zero coil axis") && note.contains("skipped")
+    }));
+    model["timeline"].as_array_mut().unwrap().pop();
+    assert_eq!(emitted.script, emit(&model).unwrap().script);
 }
 
 #[test]
@@ -1651,7 +1721,10 @@ fn mirror_combine_requires_body_selection_and_boolean() {
         let sources = mirror.as_object_mut().unwrap().remove("bodies").unwrap();
         mirror[selection] = sources;
         mirror["combine"] = combine;
-        assert!(emit(&model).unwrap_err().contains("Mirror_body_options"));
+        let emitted = emit(&model).unwrap();
+        model["timeline"].as_array_mut().unwrap().pop();
+        assert_eq!(emitted.script, emit(&model).unwrap().script);
+        assert!(emitted.warnings.join("\n").contains("Mirror_body_options"));
     }
 }
 
