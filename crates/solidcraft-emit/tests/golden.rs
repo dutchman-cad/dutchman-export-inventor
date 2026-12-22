@@ -2058,3 +2058,8 @@ fn placement_visibility_records_build_results_for_top_level_and_nested_parts() {
     assert!(emitted.script.get("occurrence_visibility").is_none());
     assert!(!visibility_commands(&emitted.script).is_empty());
 }
+
+#[test]
+fn extrude_object_offset_matches_golden() {
+    check("extrude_object_offset");
+}
