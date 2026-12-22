@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Tag,
       [Parameter(Mandatory=$true)][string]$IdFile,
-      [Parameter(Mandatory=$true)][string]$GuardDir) # folder with inv-guard.ps1 and batch-lib.ps1
+      [Parameter(Mandatory=$true)][string]$GuardDir, # folder with inv-guard.ps1 and batch-lib.ps1
+      [switch]$CheckState) # also write <id>.state.json: did the export leave the design unchanged (docs/state-check.md)
 $ErrorActionPreference = 'Stop'
 if ($Tag -notmatch '^[A-Za-z0-9_-]+$') { throw 'invalid tag' }
 . (Join-Path $GuardDir 'inv-guard.ps1')
@@ -75,7 +76,9 @@ try {
       $id = [IO.Path]::GetFileNameWithoutExtension($name)
       Add-Content $list "$out\$name"
       Progress "recipe=[$id] running"
-      $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList "`"$out\$name`" `"$out\$id`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
+      $batchArgs = "`"$out\$name`" `"$out\$id`""
+      if ($CheckState) { $batchArgs += ' --check-state' }
+      $p = Start-Process "$out\dutchman-export-inventor-batch.exe" -ArgumentList $batchArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$id.log" -RedirectStandardError "$out\$id.stderr"
       $null = $p.Handle # PowerShell 4: without the cached handle ExitCode stays empty
       $limit = 300; if ($name -match '\.iam$') { $limit = 600 }
       $deadline = (Get-Date).AddSeconds($limit)

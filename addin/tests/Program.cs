@@ -5,7 +5,7 @@ using Dutchman.Export;
 namespace Dutchman.Export.Tests
 {
     /// <summary>A tiny test runner, so CI and the Windows test machine need no test framework.</summary>
-    public static class Program
+    public static partial class Program
     {
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
@@ -1408,6 +1408,8 @@ namespace Dutchman.Export.Tests
             AssemblyJointTests();
             StoredBodyTransferTests();
             StoredShapeTests();
+            StateComparisonTests();
+            StateReaderTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");

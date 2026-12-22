@@ -1,0 +1,34 @@
+# The fixed set for windows-run.sh --check-state: recipe ids to build and export. See docs/state-check.md.
+# The kinds come from what earlier runs of these recipes reported. "Confirm" marks an id whose kind those runs only imply:
+# check it against the recipe before relying on it for that kind.
+
+# Extrude, distance: two disjoint regions, and two separate blocks
+X01a X01b
+# Extrude, to a face or plane: To, and From/To (E01e)
+E01d E01e X11a X11b
+# Extrude, two sides
+E01c
+# Extrude, to a body. Confirm: its To target is not a single face, and its kind was never read.
+P19a
+
+# Chamfer, two distances
+P05c P05d
+# Chamfer, distance and angle
+P05e P05f
+# Chamfer over several edges. Confirm: two distances (P22b), and distance and angle (P22c)
+P22b P22c
+
+# Fillet: constant radius, variable radius (P04d, P04e), and P04a to P04c with other edge sets
+P04a P04b P04c P04d P04e X15b
+
+# Hole, through
+P03a P03b
+
+# Pattern: rectangular, and circular (P08a, P08b)
+P07a P07b X12a X12b X12c P25a P25b P08a P08b
+
+# Mirror: features, and a mirrored fillet (X14a)
+P09a P09b P29a X14a X14b
+
+# Several bodies: a cut through both (P20a), a cut through one (P20b), and a split part
+P20a P20b E03a P30a

@@ -155,7 +155,7 @@ namespace Dutchman.Export.Inv
         /// <summary>Let go of every Inventor object the read left behind, while the document is still open.
         /// Inventor 2016 crashed after a part with a contour flange was closed with some still held.
         /// The second pass takes what the first pass's finalizers let go of.</summary>
-        private static void ReleaseInventorObjects()
+        internal static void ReleaseInventorObjects()
         {
             for (int i = 0; i < 2; i++)
             {
