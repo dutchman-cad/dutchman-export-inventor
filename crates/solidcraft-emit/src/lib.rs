@@ -37,6 +37,19 @@ pub struct Sidecar {
     pub body_name: String,
 }
 
+/// Where the text of the one solid in a STEP file starts, right after `KEYWORD(`. A solid with an
+/// inner void has a keyword of its own. None when the file holds no solid, or more than one.
+fn single_solid(text: &str) -> Option<usize> {
+    let mut starts = ["MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS("]
+        .into_iter()
+        .flat_map(|keyword| {
+            text.match_indices(keyword)
+                .map(move |(at, _)| at + keyword.len())
+        });
+    let start = starts.next()?;
+    starts.next().is_none().then_some(start)
+}
+
 // Only a single explicitly named solid can be mapped without guessing the
 // importer's generated names. Wires, assemblies and unnamed solids refuse.
 fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), String> {
@@ -49,24 +62,22 @@ fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), 
     for (j, body) in bodies.iter().enumerate() {
         let name = need_str(body, "name", "base STEP")?;
         let text = need_str(body, "step_text", name)?;
-        let solids: Vec<_> = text.split("MANIFOLD_SOLID_BREP(").skip(1).collect();
         let prefix = format!("'{}',", name.replace('\'', "''"));
-        let solid = solids.first().copied().unwrap_or("").trim_start();
-        let unnamed = solid.starts_with("'',");
-        if name.is_empty() || solids.len() != 1 || !(solid.starts_with(&prefix) || unnamed) {
-            return Err(format!("base STEP body {name:?}: requires exactly one MANIFOLD_SOLID_BREP with the Fusion body name; root body identity cannot be certified"));
-        }
+        let certified =
+            single_solid(text)
+                .map(|start| text.split_at(start))
+                .filter(|(_, solid)| {
+                    let solid = solid.trim_start();
+                    !name.is_empty() && (solid.starts_with(&prefix) || solid.starts_with("'',"))
+                });
+        let Some((head, solid)) = certified else {
+            return Err(format!("base STEP body {name:?}: requires exactly one solid with the Fusion body name; root body identity cannot be certified"));
+        };
         // names:solid below makes this certified single solid addressable.
         // An empty STEP label has no importer-stable name; assign the model's
         // body name in the payload before importing it.
-        let text = if unnamed {
-            let (head, _) = text
-                .split_once("MANIFOLD_SOLID_BREP(")
-                .ok_or("base STEP missing solid")?;
-            format!(
-                "{head}MANIFOLD_SOLID_BREP({}",
-                solid.replacen("'',", &prefix, 1)
-            )
+        let text = if solid.trim_start().starts_with("'',") {
+            format!("{head}{}", solid.replacen("'',", &prefix, 1))
         } else {
             text.to_owned()
         };
@@ -1975,17 +1986,12 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                                     .ok_or("mesh missing object label")?;
                                 format!("o {body_name}\n{geometry}")
                             } else {
-                                let (head, solid) = sidecar
-                                    .text
-                                    .split_once("MANIFOLD_SOLID_BREP(")
+                                let (head, solid) = single_solid(&sidecar.text)
+                                    .map(|start| sidecar.text.split_at(start))
                                     .ok_or("sidecar missing certified solid")?;
                                 let old = format!("'{}',", sidecar.body_name.replace('\'', "''"));
                                 let new = format!("'{}',", body_name.replace('\'', "''"));
-                                let text = format!(
-                                    "{head}MANIFOLD_SOLID_BREP({}",
-                                    solid.replacen(&old, &new, 1)
-                                );
-                                text
+                                format!("{head}{}", solid.replacen(&old, &new, 1))
                             };
                             self.sidecars.push(Sidecar {
                                 path: path.clone(),
@@ -2337,6 +2343,65 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     })
 }
 
+/// Timeline items with a sketch whose name is already taken, with a free one in its place. That
+/// includes the sketches inside a stored wire. SolidCraft refuses the whole script at a second
+/// feature of the same name, and features address a sketch by its id.
+fn renamed_sketches(timeline: &[Value]) -> HashMap<usize, Value> {
+    fn sketch_names(item: &mut Value) -> Vec<&mut Value> {
+        match str_of(item, "kind") {
+            Some("sketch") => item.get_mut("name").into_iter().collect(),
+            Some("base_wire") => item
+                .get_mut("sketches")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+                .filter_map(|sketch| sketch.get_mut("name"))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+    let mut items = timeline.to_vec();
+    // Names given so far. The other features keep theirs, so those come first.
+    let mut given: HashSet<String> = items
+        .iter()
+        .filter(|item| !matches!(str_of(item, "kind"), Some("sketch" | "base_wire")))
+        .filter_map(|item| str_of(item, "name").map(str::to_owned))
+        .collect();
+    // A new name must not be one that a later sketch has of its own either.
+    let mut reserved = given.clone();
+    for item in &mut items {
+        reserved.extend(
+            sketch_names(item)
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned)),
+        );
+    }
+    let mut renamed = HashMap::new();
+    for (index, mut item) in items.into_iter().enumerate() {
+        let mut changed = false;
+        for slot in sketch_names(&mut item) {
+            let Some(base) = slot.as_str().map(str::to_owned) else {
+                continue;
+            };
+            if given.insert(base.clone()) {
+                continue;
+            }
+            let mut number = 2;
+            let mut name = format!("{base} {number}");
+            while !reserved.insert(name.clone()) {
+                number += 1;
+                name = format!("{base} {number}");
+            }
+            *slot = json!(name);
+            changed = true;
+        }
+        if changed {
+            renamed.insert(index, item);
+        }
+    }
+    renamed
+}
+
 pub fn emit(model: &Value) -> Result<Emitted, String> {
     if let Some(error) = str_of(model, "error") {
         return Err(error.to_string());
@@ -2436,7 +2501,10 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     emit_parameters(arr_of(model, "parameters"), &mut commands, &mut warnings);
 
     let mut sidecars = Vec::new();
-    for (index, item) in arr_of(model, "timeline").iter().enumerate() {
+    let timeline = arr_of(model, "timeline");
+    let renamed = renamed_sketches(timeline);
+    for (index, item) in timeline.iter().enumerate() {
+        let item = renamed.get(&index).unwrap_or(item);
         let kind = str_of(item, "kind").unwrap_or("");
         let name = str_of(item, "name").unwrap_or("?");
         if item.get("suppressed").and_then(Value::as_bool) == Some(true) {

@@ -7,6 +7,8 @@ All notable changes to this project are listed here.
 ### Fixed
 - Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.
 - State the unit of counts and of every parameter that isn't in millimeters, angles too. A count of 2 arrived as 2 mm, and a plain 5 in an inch parameter as 5 mm. A formula with a unit or function SolidCraft doesn't know is written as its value.
+- Give each sketch a name of its own. SolidCraft stopped the whole design when two sketches had the same name.
+- Keep the finished shape of a part with a closed inner void. It was refused.
 - Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
 - An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
 - Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
