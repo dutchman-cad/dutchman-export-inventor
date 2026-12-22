@@ -147,6 +147,93 @@ fn evaluated_feature_parameters_are_preserved() {
     }
 }
 
+fn parameter(name: &str, kind: &str, expression: &str, unit: &str, value: f64) -> Value {
+    let quantity = match unit {
+        "" => "unitless",
+        "deg" => "angle",
+        _ => "length",
+    };
+    json!({"name": name, "kind": kind, "expression": expression, "unit": unit,
+           "quantity": quantity, "value": value})
+}
+
+fn written_parameters(parameters: Value) -> (Vec<Value>, Vec<String>) {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    model["parameters"] = parameters;
+    let result = emit(&model).unwrap();
+    let commands = result.script["commands"].as_array().unwrap();
+    let written = commands
+        .iter()
+        .filter(|c| c["command"] == "parameters.add")
+        .map(|c| c["params"].clone())
+        .collect();
+    (written, result.warnings)
+}
+
+#[test]
+fn a_parameter_follows_the_ones_it_uses_and_counts_have_no_unit() {
+    let (written, _) = written_parameters(json!([
+        parameter("Frame", "user", "Rail + 5 mm", "mm", 125.0),
+        parameter("Rail", "user", "Count * 60 mm", "mm", 120.0),
+        parameter("Count", "user", "2", "", 2.0),
+        parameter("Width", "user", "5", "in", 127.0),
+    ]));
+    // Count needs nothing, and Width comes after it in the source's order.
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Count", "expression": "2", "unit": ""}),
+            json!({"name": "Width", "expression": "5", "unit": "in"}),
+            json!({"name": "Rail", "expression": "Count * 60 mm"}),
+            json!({"name": "Frame", "expression": "Rail + 5 mm"}),
+        ]
+    );
+}
+
+#[test]
+fn a_parameter_that_uses_an_unexported_one_keeps_its_value() {
+    let (written, warnings) = written_parameters(json!([
+        parameter("d1", "model", "10 mm", "mm", 10.0),
+        parameter("Half", "user", "d1 / 2", "mm", 5.0),
+        parameter("Third", "user", "Half / 3", "mm", 5.0 / 3.0),
+    ]));
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Half", "expression": "5 mm"}),
+            json!({"name": "Third", "expression": "Half / 3"}),
+        ]
+    );
+    assert!(warnings
+        .iter()
+        .any(|w| w.contains("Half") && w.contains("used its value")));
+}
+
+#[test]
+fn a_name_solidcraft_does_not_know_never_reaches_it() {
+    let (written, warnings) = written_parameters(json!([
+        parameter("Turns", "user", "2ul * 3", "", 6.0),
+        parameter("Half", "user", "sin(30)", "", -0.988),
+        parameter("Rise", "user", "10 mm * sin(30 deg)", "mm", 5.0),
+        parameter("Large", "user", "1e3", "", 1000.0),
+        parameter("Decades", "user", "log(100)", "", 2.0),
+        parameter("deg", "user", "4 mm", "mm", 4.0),
+        parameter("Base", "user", "Turns * 10 mm", "mm", 60.0),
+    ]));
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Turns", "expression": "6", "unit": ""}),
+            json!({"name": "Half", "expression": "-0.988", "unit": ""}),
+            json!({"name": "Rise", "expression": "10 mm * sin(30 deg)"}),
+            json!({"name": "Large", "expression": "1e3", "unit": ""}),
+            json!({"name": "Decades", "expression": "2", "unit": ""}),
+            json!({"name": "Base", "expression": "Turns * 10 mm"}),
+        ]
+    );
+    assert!(warnings.iter().any(|w| w.contains("reserves this name")));
+}
+
 #[test]
 fn extrude_offset_draft_and_targets_are_preserved() {
     let mut model = read(repo_root().join("tests/models/box.json"));
