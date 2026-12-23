@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
 - Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.
 - State the unit of counts and of every parameter that isn't in millimeters, angles too. A count of 2 arrived as 2 mm, and a plain 5 in an inch parameter as 5 mm. A formula with a unit or function SolidCraft doesn't know is written as its value.
 - Give each sketch a name of its own. SolidCraft stopped the whole design when two sketches had the same name.

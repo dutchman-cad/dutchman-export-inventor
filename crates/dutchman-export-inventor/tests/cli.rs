@@ -4,12 +4,13 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
 
-const MODELS: [&str; 5] = [
+const MODELS: [&str; 6] = [
     "box",
     "revolve",
     "box_fillet",
     "box_hole",
     "box_counterbore",
+    "assembly_hole",
 ];
 
 fn bin() -> Command {
@@ -202,4 +203,45 @@ fn a_refused_loft_keeps_its_sketch_in_the_script() {
     assert!(!text(&plain.script).contains("Loft section"));
     assert!(text(&with_sketch.script).contains("Loft section"));
     assert!(!text(&with_sketch.script).contains("Refused loft"));
+}
+
+/// The neutral models in `tests/release`, shared with the Fusion exporter: assemblies whose
+/// features once went into the wrong part. The rebuild check before each release reads the
+/// same folder. Needs SolidCraft: set SOLIDCRAFT_CLI to a solidcraft-cli binary.
+#[test]
+fn release_exports_match_fusion_in_solidcraft() {
+    let Ok(cli) = std::env::var("SOLIDCRAFT_CLI") else {
+        eprintln!("SOLIDCRAFT_CLI is not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(repo_root().join("tests/release")).expect("folder") {
+        let model = entry.expect("entry").path();
+        let name = model.file_stem().expect("name").to_string_lossy();
+        let script = dir.path().join(format!("{name}.solidcraft.json"));
+        let status = bin()
+            .arg("emit")
+            .arg(&model)
+            .arg("-o")
+            .arg(&script)
+            .status()
+            .expect("run emit");
+        assert!(status.success(), "{name}: emit");
+        let out = bin()
+            .arg("validate")
+            .arg(&model)
+            .arg(&script)
+            .arg("--solidcraft-cli")
+            .arg(&cli)
+            .output()
+            .expect("run validate");
+        assert!(
+            out.status.success(),
+            "{name}: validate failed:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        checked += 1;
+    }
+    assert!(checked >= 6, "only {checked} exports in tests/release");
 }
