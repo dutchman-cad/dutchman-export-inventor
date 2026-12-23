@@ -2363,6 +2363,7 @@ namespace Dutchman.Export.Tests
                 Check(Refusal(delegate { SheetFoldCompatibility.RequireAllBends(0, 0, true, foldBack); }).Contains("no identifiable bends"),
                     operation + " empty selection refused");
             }
+            StyleDefaultTests();
             ExtrudeTaperTests();
             BooleanBodyScopeTests();
             ThreadChamferTests();
@@ -3605,6 +3606,132 @@ namespace Dutchman.Export.Tests
                 Check(DesignFiles.VersionProblem(new Version(0, 61, 0)) == null && DesignFiles.VersionProblem(null) == null, "a new enough SolidCraft has no problem");
             }
             finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        // Stand-ins with Inventor's documented member names; the code reads them late-bound.
+        private sealed class FakeBendOptions
+        {
+            public object BendReliefShape { get; set; }
+            public object BendReliefWidth { get; set; }
+            public object BendReliefDepth { get; set; }
+            public object MinimumRemnant { get; set; }
+        }
+        private sealed class FakeCornerOptions
+        {
+            public object CornerReliefShape { get; set; }
+            public object CornerReliefSize { get; set; }
+        }
+        private sealed class FakeFlangeDefinition
+        {
+            public FakeBendOptions BendOptions { get; set; }
+            public FakeCornerOptions CornerOptions { get; set; }
+            public object FlangeAngle { get; set; }
+        }
+        private sealed class FakeContourFlangeDefinition
+        {
+            public FakeBendOptions BendOptions { get; set; }
+            public FakeCornerOptions CornerOptions { get; set; }
+            public object Path { get; set; }
+        }
+        private sealed class FakeSheetStyle
+        {
+            private object _width = "1 mm";
+            public bool WidthFails;
+            public object BendReliefShape { get; set; }
+            public object BendReliefWidth
+            {
+                get { if (WidthFails) throw new InvalidOperationException("style width refused"); return _width; }
+                set { _width = value; }
+            }
+            public object BendReliefDepth { get; set; }
+            public object MinimumRemnant { get; set; }
+            public object CornerReliefShape { get; set; }
+            public object CornerReliefSize { get; set; }
+        }
+        private sealed class FakeSheet { public object ActiveSheetMetalStyle { get; set; } }
+
+        private static JObj ReadStyleDefaults(object definition, Func<object> sheet)
+        {
+            SourceValues values = new SourceValues();
+            Func<object, string> name = delegate(object value) {
+                int number = (int)value;
+                return number == 27905 ? "kStraightBendReliefShape" : number == 27906 ? "kRoundBendReliefShape"
+                    : number == 27907 ? "kDefaultBendReliefShape" : number == 28417 ? "kRoundCornerReliefShape"
+                    : number == 28422 ? "kDefaultCornerReliefShape" : number.ToString();
+            };
+            // Inventor's evaluator: database centimeters; the unit counts only for a bare number.
+            Func<string, string, object> evaluate = delegate(string text, string unit) {
+                if (text == "Thickness") return 0.2;
+                string[] parts = text.Split(' ');
+                double number;
+                if (!Double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number))
+                    throw new InvalidOperationException("bad expression " + text);
+                return (parts.Length > 1 ? parts[1] : unit) == "mm" ? number / 10 : number;
+            };
+            string[] fields = { "corner_relief_shape", "CornerOptions.CornerReliefShape", "corner_relief_size", "CornerOptions.CornerReliefSize",
+                "bend_relief_shape", "BendOptions.BendReliefShape", "relief_width", "BendOptions.BendReliefWidth",
+                "relief_depth", "BendOptions.BendReliefDepth", "relief_remnant", "BendOptions.MinimumRemnant" };
+            for (int i = 0; i < fields.Length; i += 2)
+                FlangeCompatibility.ReadStyleDefault(values, fields[i], definition, fields[i + 1], sheet,
+                    fields[i].EndsWith("shape") ? name : null, evaluate);
+            return values.Build();
+        }
+
+        private static void StyleDefaultTests()
+        {
+            foreach (bool contour in new[] { false, true })
+            {
+                string at = contour ? "contour flange: " : "edge flange: ";
+                FakeBendOptions bend = new FakeBendOptions();
+                FakeCornerOptions corner = new FakeCornerOptions();
+                object definition = contour ? (object)new FakeContourFlangeDefinition { BendOptions = bend, CornerOptions = corner }
+                    : new FakeFlangeDefinition { BendOptions = bend, CornerOptions = corner };
+                FakeSheetStyle style = new FakeSheetStyle { BendReliefShape = 27906, BendReliefDepth = "Thickness",
+                    MinimumRemnant = "0.5 mm", CornerReliefShape = 28417, CornerReliefSize = "0.4 cm" };
+                Func<object> sheet = delegate { return new FakeSheet { ActiveSheetMetalStyle = style }; };
+
+                bend.BendReliefShape = 27905; corner.CornerReliefShape = 28417;
+                bend.BendReliefWidth = 0.1; bend.BendReliefDepth = new object(); bend.MinimumRemnant = "2 mm"; corner.CornerReliefSize = 0.3;
+                string nothing = W(new SourceValues().Build());
+                Check(W(ReadStyleDefaults(definition, sheet)) == nothing, at + "explicit values add nothing");
+                Check(W(ReadStyleDefaults(definition, delegate { throw new InvalidOperationException("must not read the style"); })) == nothing,
+                    at + "explicit values never touch the style");
+                corner.CornerReliefShape = null; bend.BendReliefShape = null;
+                Check(W(ReadStyleDefaults(definition, sheet)) == nothing, at + "an unread setting is not taken for a default");
+
+                bend.BendReliefShape = 27907; corner.CornerReliefShape = 28422;
+                JObj shapes = ReadStyleDefaults(definition, sheet);
+                Check((string)shapes.Get("bend_relief_shape_resolved") == "kRoundBendReliefShape", at + "default bend relief resolves");
+                Check((string)shapes.Get("corner_relief_shape_resolved") == "kRoundCornerReliefShape", at + "default corner relief resolves");
+                Check(!shapes.Has("relief_width_resolved") && !shapes.Has("relief_depth_resolved") && !shapes.Has("corner_relief_size_resolved"),
+                    at + "an evaluated size needs no second field");
+                Check(((JArr)shapes.Get("unread")).Count == 0 && !(bool)shapes.Get("replayable"), at + "resolved values never authorize replay");
+
+                bend.BendReliefWidth = "Default"; bend.BendReliefDepth = "Default"; bend.MinimumRemnant = "Default"; corner.CornerReliefSize = "Default";
+                JObj sizes = ReadStyleDefaults(definition, sheet);
+                Near((double)sizes.Get("relief_width_resolved"), 1, at + "default width in mm");
+                Near((double)sizes.Get("relief_depth_resolved"), 2, at + "default depth in mm");
+                Near((double)sizes.Get("relief_remnant_resolved"), 0.5, at + "default remnant in mm");
+                Near((double)sizes.Get("corner_relief_size_resolved"), 4, at + "default corner size in mm");
+
+                style.WidthFails = true; style.BendReliefShape = 27907; style.CornerReliefShape = 28422;
+                style.BendReliefDepth = "2"; style.MinimumRemnant = "Default";
+                JObj partial = ReadStyleDefaults(definition, sheet);
+                string unread = W(partial.Get("unread"));
+                Check(((JArr)partial.Get("unread")).Count == 5, at + "each failure is listed once: " + unread);
+                Check(unread.Contains("relief_width_resolved: style width refused"), at + "the style's own error is the reason");
+                Check(unread.Contains("bend_relief_shape_resolved: the active sheet-metal style's BendReliefShape is itself a default"), at + "a style's default bend relief is named");
+                Check(unread.Contains("corner_relief_shape_resolved: the active sheet-metal style's CornerReliefShape is itself a default"), at + "a style's default corner relief is named");
+                Check(unread.Contains("relief_remnant_resolved: the active sheet-metal style's MinimumRemnant is itself a default"), at + "a style's default size is named");
+                Check(unread.Contains("relief_depth_resolved") && unread.Contains("state its unit"), at + "a size without a unit is not guessed");
+                Near((double)partial.Get("corner_relief_size_resolved"), 4, at + "one failure keeps the others");
+                Check(!partial.Has("relief_width_resolved") && !partial.Has("relief_depth_resolved") && !partial.Has("bend_relief_shape_resolved"),
+                    at + "a failed read writes no value");
+
+                style = null;
+                JObj none = ReadStyleDefaults(definition, sheet);
+                Check(((JArr)none.Get("unread")).Count == 6 && W(none.Get("unread")).Contains("ActiveSheetMetalStyle is null"), at + "a missing style is named for every default");
+            }
         }
 
         private static void ParameterTests()
