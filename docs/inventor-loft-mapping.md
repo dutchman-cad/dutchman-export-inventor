@@ -79,7 +79,7 @@ Sections and rails have these forms:
 - `{"sketch": id, "profiles": [...]}`: part of a sketch. A section lists its regions,
   each as `{"point": [x, y]}` inside the region in sketch millimeters, or as
   `{"loops": [...]}`, as on any other feature. A rail lists `{"curves": [...]}` in
-  connected order.
+  connected order, with `reversed` for some splines; see [below](#splines-that-another-profile-turned).
 - `{"point": [x, y, z]}`: a point section in model millimeters.
 
 These aren't written, and are named in `unread`: sections from edges, faces, or 3D
@@ -90,13 +90,15 @@ renumbers nothing. An exported loft has the sketches of its sections and rails. 
 loft puts the sketches of its section profiles and of the rails it can read in full in the
 timeline. The center line's sketch is there only when something else put it there.
 Any section, rail, or center line that needs another sketch is named in `unread`. The same
-goes for a sketch that reads differently from the exported one (a reversed or trimmed
-spline can do this). A section and a rail then stay as `{}`. There is no `centerline`
-then, and a map point has no `sketch` and no `curve`.
+goes for a value whose own curves read differently from the exported ones, or aren't
+there. The reason names the curve. A section and a rail then stay as `{}`. There is no
+`centerline` then, and a map point has no `sketch` and no `curve`.
 
 A map point has `point` in model millimeters. When it lies on a sketch curve it also has
 `sketch`, `curve`, and `position`, the fraction of the curve's length from 0 to 1 as
-Inventor gives it. The API reference doesn't say from which end Inventor counts, and the
+Inventor gives it, or 1 minus that on a turned spline; see
+[below](#splines-that-another-profile-turned). The API reference doesn't say from which end
+Inventor counts, and the
 exported arc can run the other way, so use `point` to settle the direction. An
 empty `map_curves` doesn't reveal the mapping Inventor chose by itself.
 
@@ -110,6 +112,36 @@ value; relax it only after a check in Inventor.
 bodies, and reading source values never moves the end of part. Then `result_note`
 names the next feature. This isn't in `unread`, because nothing needed to rebuild the
 loft is missing. After a join or cut, `result` measures the whole body, not only the loft.
+
+### Splines that another profile turned
+
+A profile that runs along a spline backward turns the exported record of that spline, and a
+profile that uses only a piece of a spline adds the piece to the sketch; see
+[inventor-sketch-nurbs.md](inventor-sketch-nurbs.md). The loft's own section can do both.
+The loft's values are read from the sketch as Inventor has it. They are compared with the
+export curve by curve, not as whole sketches:
+
+- The sketch must lie in the same plane.
+- A map point, a rail, a center line, and a section written as `loops` or as a whole sketch
+  need only the curves they name. Lines, arcs, and circles must have the same ID and record.
+  A spline must have the same points, knots, and weights, whichever way its record runs.
+- A section written as a `point` needs every curve that can bound a region, because any of
+  them could cut the region. Pieces that a profile added lie on a curve of the sketch and
+  don't count.
+
+A value on a turned spline fits the record as it is exported, also when a feature after the
+loft turned it:
+
+- `position` of a map point is 1 minus the fraction Inventor gives. The turned record is
+  exactly the same curve from its other end.
+- `reversed` on a rail or center line lists the turned splines that it runs along from the
+  record's last point to its first. The end that meets the curve beside it settles this. A
+  rail of one curve has no order, so it counts as running the way the sketch has the curve.
+  A spline that no profile turned is never listed: its direction follows from the connected
+  order, as before. When the ends don't settle it, as in a loop of two curves, the rail is in
+  `unread` with the name of the spline.
+- `reversed` in the `loops` of a section works as on any other feature.
+- A whole sketch and a `point` state no direction.
 
 ### API members
 
@@ -127,5 +159,6 @@ API's name for the weight.
 
 The tests use stand-ins for these members. Still to check in Inventor: that each member can
 be read from a real loft, `GetPosition` with its two outputs, what the angle
-member returns under each condition, and the same for the weight, whether a rail comes back as a `Profile` or a `Path`, and
-whether `MapPointCurves` is empty for automatic mapping.
+member returns under each condition, and the same for the weight, whether a rail comes back as a `Profile` or a `Path`,
+whether `MapPointCurves` is empty for automatic mapping, and that a map point on a turned spline
+stands at its `position` on the exported record.

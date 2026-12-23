@@ -25,7 +25,10 @@ A refused loft puts its section and rail sketches in the timeline, and a refused
 contour flange its profile sketch, just before its own entry. The emitter builds those
 sketches like any other. Beyond these, reading source values never adds, changes, or
 renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
-reads differently from the export's, is listed in `unread` instead.
+reads differently from the export's, is listed in `unread` instead. A loft compares only
+the curves its values name, so a spline that another profile turned or trimmed loses
+nothing; see [Splines that another profile turned](inventor-loft-mapping.md#splines-that-another-profile-turned).
+A cut still compares the whole sketch.
 
 Reading these values never moves the end of part. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`

@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Keep a loft's point mapping, rails, and sections when a profile runs along a spline of the same sketch backward or uses only a piece of it. They were all named in `unread`, even on a line beside the spline, so the loft couldn't be rebuilt. A map point on such a spline gives its position along the exported curve, and a rail says in `reversed` when it runs along it backward. A curve that really differs is named. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Write a spline or ellipse that several features use once. When one feature ran along it backward and another used it again, the sketch got a second copy on top of the first, and a third use could turn that copy around. A profile now says in `reversed` which splines it runs along backward. See docs/inventor-sketch-nurbs.md.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.

@@ -530,7 +530,10 @@ namespace Dutchman.Export
                     JArr curves = new JArr();
                     foreach (string c in l.Curves) curves.Add(c);
                     JObj loop = new JObj().Add("outer", l.Outer).Add("curves", curves);
-                    l.StateReversed(delegate(JArr reversed) { loop.Add("reversed", reversed); });
+                    l.StateReversed(delegate(JArr reversed) {
+                        if (reversed.Count > 0) loop.Add("reversed", reversed);
+                        else loop.Remove("reversed");
+                    });
                     loops.Add(loop);
                 }
                 result.Add(new JObj().Add("loops", loops));

@@ -2594,11 +2594,11 @@ namespace Dutchman.Export.Inv
                     });
                 },
                 Path = ReadSourcePath,
-                Curve = delegate(object entity) {
+                Curve = delegate(object entity, double position, JObj point) {
                     SketchEntity curve = entity as SketchEntity;
                     if (curve == null) throw new InvalidOperationException("the map point is not on a planar sketch curve");
-                    return _state.SourceCurve(delegate { return SourceSketch(curve); },
-                        delegate(SketchBuilder sb) { return SourceCurve(sb, curve); });
+                    _state.SourceCurve(delegate { return SourceSketch(curve); },
+                        delegate(SketchBuilder sb) { return SourceCurve(sb, curve); }, position, point);
                 },
                 ResultNote = delegate {
                     if (suppressed) return "the loft is suppressed, so it has no result";
@@ -2678,9 +2678,9 @@ namespace Dutchman.Export.Inv
             return id;
         }
 
-        private JObj ReadSourcePath(object item)
+        private JObj ReadSourcePath(object item, Action<string> lost)
         {
-            return _state.SourcePath(delegate(IList<string> curves) { return ReadSourceCurves(item, curves); });
+            return _state.SourcePath(delegate(IList<string> curves) { return ReadSourceCurves(item, curves); }, lost);
         }
 
         private SketchBuilder ReadSourceCurves(object item, IList<string> curves)
