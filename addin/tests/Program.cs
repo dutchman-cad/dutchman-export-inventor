@@ -2403,6 +2403,9 @@ namespace Dutchman.Export.Tests
             HoleTests();
             FeatureInputTests();
             ContourFlangeTests();
+            InteropMemberTests();
+            AttachmentEdgeTests();
+            LengthTextTests();
             MirrorSourceValueTests();
             PatternTests();
             UnitTests();
@@ -2974,6 +2977,241 @@ namespace Dutchman.Export.Tests
             });
             Check(W(edges) == "[{\"start\":1},{\"unread\":[\"edge: an attachment edge is not straight\"]},{\"start\":3}]",
                 "an unread edge keeps its place and the others");
+        }
+
+        // Stand-ins for two versions of Inventor's library. The classes implement every member explicitly, so a read by
+        // the object's own type finds nothing: as with IDispatch in Inventor 2016, only the interface has the member.
+        public enum StandInPosition { kBendPositionOutsideBaseFace = 75009 }
+        public enum StandInDirection { kOutwardDirection = 769 }
+        public enum StandInExtent { kDistanceExtent = 20737, kEdgeWidthExtent = 20751, kOffsetWidthExtent = 20753 }
+
+        public sealed class StandInEdges
+        {
+            private readonly string[] _names;
+            public StandInEdges(params string[] names) { _names = names; }
+            public int Count { get { return _names.Length; } }
+            public object this[int index] { get { return _names[index - 1]; } }
+        }
+
+        public interface INamed { string DisplayName { get; } }
+        public interface IOldDocument : INamed { }
+        public interface INewDocument { string FullDisplayName { get; } }
+        public interface IBothDocument : INamed { string FullDisplayName { get; } }
+        public interface INamelessDocument { }
+        public sealed class StandInDocument : IOldDocument, INewDocument, IBothDocument, INamelessDocument
+        {
+            public Exception Error;
+            public string Old = "old";
+            string INamed.DisplayName { get { if (Error != null) throw Error; return Old; } }
+            string INewDocument.FullDisplayName { get { return "new"; } }
+            string IBothDocument.FullDisplayName { get { return "new"; } }
+        }
+
+        public interface IOldFlange
+        {
+            StandInPosition BendPosition { get; }
+            StandInEdges Edges { get; }
+            StandInExtent GetWidthExtentType(object edge, out bool hasOverride);
+            StandInExtent DefaultWidthExtentType { get; }
+            object DefaultWidthExtent { get; }
+            object GetWidthExtent(object edge);
+        }
+        public sealed class OldFlange : IOldFlange
+        {
+            public StandInEdges Given = new StandInEdges("a", "b");
+            public Exception Error;
+            StandInPosition IOldFlange.BendPosition
+            {
+                get { if (Error != null) throw Error; return StandInPosition.kBendPositionOutsideBaseFace; }
+            }
+            StandInEdges IOldFlange.Edges { get { if (Error != null) throw Error; return Given; } }
+            StandInExtent IOldFlange.GetWidthExtentType(object edge, out bool hasOverride)
+            {
+                if (Error != null) throw Error;
+                hasOverride = (string)edge == "b";
+                return hasOverride ? StandInExtent.kOffsetWidthExtent : StandInExtent.kEdgeWidthExtent;
+            }
+            StandInExtent IOldFlange.DefaultWidthExtentType { get { return StandInExtent.kDistanceExtent; } }
+            object IOldFlange.DefaultWidthExtent { get { return "old default"; } }
+            object IOldFlange.GetWidthExtent(object edge) { return "extent of " + edge; }
+        }
+
+        public interface IFlangeSet
+        {
+            StandInEdges Edges { get; }
+            StandInExtent WidthExtentType { get; }
+            object WidthExtent { get; }
+        }
+        public sealed class FlangeSet : IFlangeSet
+        {
+            public StandInEdges Given;
+            public StandInExtent Kind;
+            StandInEdges IFlangeSet.Edges { get { return Given; } }
+            StandInExtent IFlangeSet.WidthExtentType { get { return Kind; } }
+            object IFlangeSet.WidthExtent { get { return "extent of set " + Given[1]; } }
+        }
+        public interface INewFlange
+        {
+            StandInDirection FlangePlacementType { get; }
+            int EdgeSetCount { get; }
+            IFlangeSet EdgeSetItem(int index);
+        }
+        public interface INewContour
+        {
+            int ContourFlangeEdgeSetCount { get; }
+            IFlangeSet ContourFlangeEdgeSetItem(int index);
+            StandInEdges BendEdges { get; }
+            bool WidthExtentsFromSketchPlane { get; }
+            StandInExtent WidthExtentType { get; }
+            object WidthExtent { get; }
+        }
+        public interface INothing { }
+        public sealed class NewFlange : INewFlange, INewContour, INothing
+        {
+            public FlangeSet[] Sets = new FlangeSet[0];
+            public StandInEdges Bend;
+            public bool FromSketch;
+            StandInDirection INewFlange.FlangePlacementType { get { return StandInDirection.kOutwardDirection; } }
+            int INewFlange.EdgeSetCount { get { return Sets.Length; } }
+            IFlangeSet INewFlange.EdgeSetItem(int index) { return Sets[index - 1]; }
+            int INewContour.ContourFlangeEdgeSetCount { get { return Sets.Length; } }
+            IFlangeSet INewContour.ContourFlangeEdgeSetItem(int index) { return Sets[index - 1]; }
+            StandInEdges INewContour.BendEdges
+            {
+                get { if (!FromSketch) throw new InvalidOperationException("BendEdges doesn't apply"); return Bend; }
+            }
+            bool INewContour.WidthExtentsFromSketchPlane { get { return FromSketch; } }
+            StandInExtent INewContour.WidthExtentType { get { return StandInExtent.kDistanceExtent; } }
+            object INewContour.WidthExtent { get { return "new width"; } }
+        }
+
+        private static Exception Thrown(Action a)
+        {
+            try { a(); return null; } catch (Exception ex) { return ex; }
+        }
+
+        private static void InteropMemberTests()
+        {
+            string[] names = { "DisplayName", "FullDisplayName" };
+            var document = new StandInDocument();
+            Check((string)InteropMember.ReadFirst(typeof(IOldDocument), document, names) == "old", "the old name is read, also when inherited");
+            Check((string)InteropMember.ReadFirst(typeof(IBothDocument), document, names) == "old", "the old name goes before the new one");
+            Check((string)InteropMember.ReadFirst(typeof(INewDocument), document, names) == "new", "the new name is read when the old one is gone");
+            Exception neither = Thrown(delegate { InteropMember.ReadFirst(typeof(INamelessDocument), document, names); });
+            Check(neither is MissingInteropMemberException && neither.Message.Contains("INamelessDocument.DisplayName or FullDisplayName"),
+                "a library with neither name is told so");
+            document.Old = null;
+            Check(InteropMember.ReadFirst(typeof(IBothDocument), document, names) == null, "null is the old member's answer");
+
+            // Errors from the member stay errors, even the ones IDispatch uses for a name it doesn't know.
+            foreach (Exception error in new Exception[] { new InvalidOperationException("busy"), new MissingMemberException("gone"),
+                new System.Runtime.InteropServices.COMException("not found", unchecked((int)0x80020003)),
+                new System.Runtime.InteropServices.COMException("unknown name", unchecked((int)0x80020006)) })
+            {
+                document.Error = error;
+                Check(ReferenceEquals(Thrown(delegate { InteropMember.ReadFirst(typeof(IBothDocument), document, names); }), error),
+                    "an error doesn't lead to the new name, and arrives unwrapped: " + error.Message);
+            }
+
+            var told = new List<string>();
+            Check(DesignFiles.DocumentName(typeof(INewDocument), document, "Part", told.Add) == "new" && told.Count == 0, "a document's new name");
+            Check(DesignFiles.DocumentName(typeof(INamelessDocument), document, "Part", told.Add) == "Part" && told.Count == 1
+                && told[0].Contains("FullDisplayName"), "a document without a name gets the fallback and a warning");
+            Check(ReferenceEquals(Thrown(delegate { DesignFiles.DocumentName(typeof(IBothDocument), document, "Part", told.Add); }), document.Error),
+                "an error reading a document's name is not a missing name");
+
+            // A method with an output argument.
+            var flange = new OldFlange();
+            foreach (string edge in new[] { "a", "b" })
+            {
+                object[] arguments = { edge, false };
+                object kind = InteropMember.Read(typeof(IOldFlange), flange, "GetWidthExtentType", arguments);
+                Check((bool)arguments[1] == (edge == "b"), "the output argument comes back for edge " + edge);
+                Check(kind.ToString() == (edge == "b" ? "kOffsetWidthExtent" : "kEdgeWidthExtent"), "the result is still an enum with a name");
+            }
+            Check(Refusal(delegate { InteropMember.Read(typeof(IOldFlange), null, "Edges"); }).Contains("null object"), "null has no members");
+            Check(!InteropMember.Has(typeof(INewFlange), "Edges") && InteropMember.Has(typeof(INewFlange), "EdgeSetItem"), "a method is a member too");
+        }
+
+        private static void AttachmentEdgeTests()
+        {
+            // Bend position: never translated from the new placement type.
+            var old = new OldFlange();
+            Check(FlangeCompatibility.BendPosition(typeof(IOldFlange), old) == "kBendPositionOutsideBaseFace", "the bend position keeps its name");
+            Exception placed = Thrown(delegate { FlangeCompatibility.BendPosition(typeof(INewFlange), new NewFlange()); });
+            Check(placed is MissingInteropMemberException && placed.Message.Contains("INewFlange.BendPosition")
+                && placed.Message.Contains("FlangePlacementType is kOutwardDirection"), "a new placement type is named, not mapped");
+            Exception gone = Thrown(delegate { FlangeCompatibility.BendPosition(typeof(INothing), new NewFlange()); });
+            Check(gone is MissingInteropMemberException && !gone.Message.Contains("FlangePlacementType"), "neither: the old name alone");
+            old.Error = new System.Runtime.InteropServices.COMException("failed", unchecked((int)0x80004005));
+            Check(ReferenceEquals(Thrown(delegate { FlangeCompatibility.BendPosition(typeof(IOldFlange), old); }), old.Error), "a failed bend position is an error");
+            Check(ReferenceEquals(Thrown(delegate { AttachmentEdges.OfContour(typeof(IOldFlange), old); }), old.Error), "failed edges are an error");
+
+            // The old collection.
+            old.Error = null;
+            AttachmentEdges edges = AttachmentEdges.OfContour(typeof(IOldFlange), old);
+            Check(edges.Count == 2 && (string)edges.Edge(2) == "b" && !edges.HasOverride(1, "a") && edges.HasOverride(2, "b"), "old edges and overrides");
+            Check(edges.WidthType(1, "a").ToString() == "kEdgeWidthExtent" && (string)edges.WidthExtent(2, "b") == "extent of b", "old width of each edge");
+            Check(AttachmentEdges.ContourAttachments(typeof(IOldFlange), old) == 2, "old edges attach");
+            Check((string)AttachmentEdges.ContourWidth(typeof(IOldFlange), old, "DefaultWidthExtent", "WidthExtent") == "old default", "old default width");
+            old.Given = null;
+            Check(AttachmentEdges.OfContour(typeof(IOldFlange), old) == null && AttachmentEdges.ContourAttachments(typeof(IOldFlange), old) == 0,
+                "null old edges stay null");
+            Check(!AttachmentEdges.FlangeHasOnlySets(typeof(IOldFlange)) && AttachmentEdges.FlangeHasOnlySets(typeof(INewFlange))
+                && !AttachmentEdges.FlangeHasOnlySets(typeof(INothing)), "edge sets are used only without the old edges");
+
+            // Edge sets: every edge in order, each with its own set's width.
+            var flange = new NewFlange { Sets = new[] {
+                new FlangeSet { Given = new StandInEdges("a", "b"), Kind = StandInExtent.kEdgeWidthExtent },
+                new FlangeSet { Given = new StandInEdges("c"), Kind = StandInExtent.kOffsetWidthExtent } } };
+            foreach (AttachmentEdges sets in new[] { AttachmentEdges.OfFlangeSets(typeof(INewFlange), flange),
+                AttachmentEdges.OfContour(typeof(INewContour), flange) })
+            {
+                Check(sets.Count == 3 && (string)sets.Edge(1) == "a" && (string)sets.Edge(2) == "b" && (string)sets.Edge(3) == "c", "the edges of all sets");
+                Check(sets.WidthType(2, "b").ToString() == "kEdgeWidthExtent" && sets.WidthType(3, "c").ToString() == "kOffsetWidthExtent",
+                    "an edge has the width type of its set");
+                Check((string)sets.WidthExtent(3, "c") == "extent of set c", "an edge has the width of its set");
+                AttachmentEdges given = sets;
+                Check(Refusal(delegate { given.HasOverride(1, "a"); }).Contains("override"), "an edge set has no override to report");
+            }
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), flange) == 2, "edge sets attach");
+            flange.Sets[1].Given = null;
+            Check(Refusal(delegate { AttachmentEdges.OfContour(typeof(INewContour), flange); }).Contains("edge set 2"), "a set without edges is named");
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), flange) == 2, "a set with unreadable edges still attaches");
+            Func<object> width = delegate { return AttachmentEdges.ContourWidth(typeof(INewContour), flange, "DefaultWidthExtent", "WidthExtent"); };
+            Check(Refusal(delegate { width(); }).Contains("WidthExtentsFromSketchPlane"), "a width that doesn't apply is not read");
+
+            // Measured from the sketch plane.
+            var alone = new NewFlange { FromSketch = true };
+            flange = alone;
+            Check((string)width() == "new width" && AttachmentEdges.ContourAttachments(typeof(INewContour), alone) == 0
+                && AttachmentEdges.OfContour(typeof(INewContour), alone).Count == 0, "a flange that stands alone");
+            alone.Bend = new StandInEdges("d");
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), alone) == 1, "a bend edge attaches too");
+            Check(Refusal(delegate { AttachmentEdges.OfContour(typeof(INewContour), alone); }).Contains("1 BendEdges"), "bend edges are named, not listed as edges");
+
+            // Neither.
+            foreach (Action read in new Action[] {
+                delegate { AttachmentEdges.OfContour(typeof(INothing), alone); },
+                delegate { AttachmentEdges.ContourAttachments(typeof(INothing), alone); },
+                delegate { AttachmentEdges.ContourWidth(typeof(INothing), alone, "DefaultWidthExtent", "WidthExtent"); } })
+                Check(Thrown(read) is MissingInteropMemberException, "a library with neither has nothing to read");
+        }
+
+        private static void LengthTextTests()
+        {
+            System.Globalization.CultureInfo culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                foreach (string name in new[] { "de-DE", "en-US", "fr-FR" })
+                {
+                    System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo(name);
+                    Check(Units.Number("0.15") == 0.15 && Units.Number(0.15) == 0.15 && Units.Number(2) == 2.0, "lengths read the same in " + name);
+                    foreach (string text in new[] { "0,15", "1,500", "0.15 cm", "" })
+                        Check(Thrown(delegate { Units.Number(text); }) is FormatException, "'" + text + "' is no plain number in " + name);
+                }
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
         }
 
         private static void PatternTests()

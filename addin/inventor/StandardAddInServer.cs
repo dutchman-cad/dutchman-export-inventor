@@ -119,7 +119,7 @@ namespace Dutchman.Export.Inv
                     return;
                 }
                 string baseName = Path.GetFileNameWithoutExtension(doc.FullFileName ?? "");
-                if (string.IsNullOrEmpty(baseName)) baseName = doc.DisplayName;
+                if (string.IsNullOrEmpty(baseName)) baseName = DesignFiles.DocumentName(typeof(Document), doc, "Export", null);
                 using (SaveFileDialog dlg = new SaveFileDialog())
                 {
                     dlg.Title = "Export to SolidCraft";

@@ -156,7 +156,7 @@ An edge flange adds these:
 | Key | Value |
 | --- | --- |
 | `height_mm`, `angle_deg` | the flange's height and angle |
-| `position`, `height_from` | Inventor's names for the bend position and for where the height is measured from |
+| `position`, `height_from` | Inventor's names for the bend position and for where the height is measured from. `position` is unread where Inventor has no bend position; the 2025 and 2026 references list none. |
 | `flip` | the side the flange goes to, as in `sheet_flange` |
 
 ## Contour flanges
@@ -169,7 +169,7 @@ A refused contour flange also records these values:
 | `path` | the profile `sketch` ID and its `curves` in path order |
 | `thickness_side` | `left`, `right`, or `centered`; [exact definition](inventor-contour-flange.md#thickness-side) |
 | `width_extent` | the width of the whole feature |
-| `edge_width_extents` | the width at each edge, in the order of `edges`; `override` says whether it differs from the whole feature's |
+| `edge_width_extents` | the width at each edge, in the order of `edges`; `override` says whether it differs from the whole feature's, and is unread where Inventor keeps edges in sets |
 | `relief` | the bend relief that applies, with the sheet style's values where the flange says "default" |
 
 `bend_relief_shape`, `relief_width`, `relief_depth`, and `relief_remnant` stay what

@@ -52,7 +52,7 @@ namespace Dutchman.Export.Inv
             if (storedKind == null) WalkFeatures(def);
             else
             {
-                string name = doc.DisplayName + " (" + storedKind + ")";
+                string name = DesignFiles.DocumentName(typeof(PartDocument), doc, "Part", null) + " (" + storedKind + ")";
                 try
                 {
                     if (storedKind == "derived/member detection")
@@ -73,7 +73,7 @@ namespace Dutchman.Export.Inv
             string version = "";
             try { version = _app.SoftwareVersion.DisplayVersion; } catch (Exception) { }
             string document = "";
-            try { document = doc.DisplayName; } catch (Exception) { }
+            try { document = DesignFiles.DocumentName(typeof(PartDocument), doc, "", _ctx.Warn); } catch (Exception) { }
             return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work);
         }
 
@@ -724,6 +724,12 @@ namespace Dutchman.Export.Inv
             return sketch;
         }
 
+        // A length in cm: a parameter, a number, or a number as text (FlangeDefinition_BendRadius.htm: Variant).
+        private static double LengthMm(object value)
+        {
+            return Units.CmToMm(value is IConvertible ? Units.Number(value) : ParameterValue(value));
+        }
+
         // A length setting of a bend or style: a parameter, a number in cm, or an expression.
         private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
         {
@@ -894,12 +900,11 @@ namespace Dutchman.Export.Inv
             Action<string, string, string> field = delegate(string key, string path, string unit) {
                 values.Read(key, delegate {
                     object value = SourceField(definition, path);
-                    if (unit == "mm") return (object)Units.CmToMm(value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value));
+                    if (unit == "mm") return (object)LengthMm(value);
                     if (unit == "deg") return (object)(ParameterValue(value) * 180 / Math.PI);
                     if (unit != "name") return value;
                     string enumType = path == "Operation" ? "PartFeatureOperationEnum"
                         : path == "ExtentDirection" ? "PartFeatureExtentDirectionEnum"
-                        : path == "BendPosition" ? "BendPositionEnum"
                         : path.EndsWith("HeightDatumType") ? "HeightDatumTypeEnum"
                         : path.EndsWith("CornerReliefShape") ? "CornerReliefShapeEnum"
                         : "BendReliefShapeEnum";
@@ -928,13 +933,19 @@ namespace Dutchman.Export.Inv
             {
                 field("height_mm", "HeightExtent.Distance", "mm");
                 field("angle_deg", "FlangeAngle", "deg");
-                values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
+                values.Read("position", delegate { return FlangeCompatibility.BendPosition(typeof(FlangeDefinition), ((FlangeFeature)feature).Definition); });
                 values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
                 values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
             }
             else
             {
-                field("distance_mm", "DefaultWidthExtent.Distance", "mm");
+                // Up to 2025 as before, through the late-bound path. AttachmentEdges.ContourWidth names the pages.
+                if (InteropMember.Has(typeof(ContourFlangeDefinition), "DefaultWidthExtent"))
+                    field("distance_mm", "DefaultWidthExtent.Distance", "mm");
+                else
+                    values.Read("distance_mm", delegate {
+                        return LengthMm(SourceField(ContourWidth(definition, "DefaultWidthExtent", "WidthExtent"), "Distance"));
+                    });
                 field("width_direction", "ExtentDirection", "name");
                 values.Read("normal_flipped", delegate { return InventorNormalFlipped(ContourSketch(SourceField(definition, "Path"))); });
                 JObj path = null;
@@ -948,8 +959,8 @@ namespace Dutchman.Export.Inv
                 });
                 values.Read("width_extent", delegate {
                     ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
-                    return ContourWidthExtent(new SourceValues(), delegate { return contour.DefaultWidthExtentType; },
-                        delegate { return contour.DefaultWidthExtent; }, contour);
+                    return ContourWidthExtent(new SourceValues(), delegate { return ContourWidth(contour, "DefaultWidthExtentType", "WidthExtentType"); },
+                        delegate { return ContourWidth(contour, "DefaultWidthExtent", "WidthExtent"); }, contour);
                 });
             }
             // Never move the end of part for these values: it belongs to the person's open part.
@@ -960,36 +971,39 @@ namespace Dutchman.Export.Inv
                 });
             else
                 values.Read("edges", delegate {
-                    object edges = ((ContourFlangeFeature)feature).Definition.Edges;
+                    AttachmentEdges edges = ContourEdges(((ContourFlangeFeature)feature).Definition);
                     if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
-                    return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeValues((Edge)Indexed(edges, i)); });
+                    return ContourFlangeCompatibility.Each(edges.Count, delegate(int i) { return EdgeValues((Edge)edges.Edge(i)); });
                 });
             if (type == "ContourFlangeFeature")
                 values.Read("edge_width_extents", delegate {
-                    ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
-                    object edges = contour.Edges;
+                    AttachmentEdges edges = ContourEdges(((ContourFlangeFeature)feature).Definition);
                     if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
-                    return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeWidthExtent(contour, (Edge)Indexed(edges, i)); });
+                    return ContourFlangeCompatibility.Each(edges.Count, delegate(int i) { return EdgeWidthExtent(edges, i); });
                 });
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
             return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
         }
 
         // One attachment edge's width extent, in the same form as the whole feature's.
-        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtentType.htm
-        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtent.htm
-        private static JObj EdgeWidthExtent(ContourFlangeDefinition contour, Edge edge)
+        // AttachmentEdges names the reference page of each read.
+        private static JObj EdgeWidthExtent(AttachmentEdges edges, int index)
         {
+            Edge edge = (Edge)edges.Edge(index);
             SourceValues values = new SourceValues();
-            values.Read("override", delegate {
-                bool hasOverride;
-                contour.GetWidthExtentType(edge, out hasOverride);
-                return hasOverride;
-            });
-            return ContourWidthExtent(values, delegate {
-                bool hasOverride;
-                return contour.GetWidthExtentType(edge, out hasOverride);
-            }, delegate { return contour.GetWidthExtent(edge); }, null);
+            values.Read("override", delegate { return edges.HasOverride(index, edge); });
+            return ContourWidthExtent(values, delegate { return edges.WidthType(index, edge); },
+                delegate { return edges.WidthExtent(index, edge); }, null);
+        }
+
+        private static AttachmentEdges ContourEdges(ContourFlangeDefinition contour)
+        {
+            return AttachmentEdges.OfContour(typeof(ContourFlangeDefinition), contour);
+        }
+
+        private static object ContourWidth(object contour, string oldName, string newName)
+        {
+            return AttachmentEdges.ContourWidth(typeof(ContourFlangeDefinition), contour, oldName, newName);
         }
 
         private static JObj ContourWidthExtent(SourceValues values, Func<object> kind, Func<object> extent, object definition)
@@ -1057,8 +1071,8 @@ namespace Dutchman.Export.Inv
                 delegate(string field) { return Property(style, field); },
                 delegate(object value) {
                     string expression = value as string;
-                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
-                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                    return expression == null ? (value is IConvertible ? Units.Number(value) : ParameterValue(value)) :
+                        Units.Number(sheet.Parameters.GetValueFromExpression(expression, "cm"));
                 });
         }
 
@@ -1115,7 +1129,7 @@ namespace Dutchman.Export.Inv
             // The feature list answers this without moving the end of part.
             // With no active feature before it, there is no earlier body and no edge to attach to.
             string earlier = ActiveFeatureBefore(f);
-            int attachmentCount = d.Edges == null ? 0 : d.Edges.Count;
+            int attachmentCount = AttachmentEdges.ContourAttachments(typeof(ContourFlangeDefinition), d);
             if (earlier != null && attachmentCount == 0)
                 throw new UnsupportedException("ContourFlange_attached: " + earlier
                     + " comes before it, so it may be attached to that body; Inventor lists no attachment edges");
@@ -1126,9 +1140,10 @@ namespace Dutchman.Export.Inv
             if (_hasBody || (d.Operation != PartFeatureOperationEnum.kNewBodyOperation &&
                 d.Operation != PartFeatureOperationEnum.kJoinOperation))
                 throw new UnsupportedException("ContourFlange_operation: only standalone sheet bodies are supported");
-            if (d.DefaultWidthExtentType != PartFeatureExtentEnum.kDistanceExtent)
-                throw new UnsupportedException("ContourFlange_extent: no exact equivalent for " + d.DefaultWidthExtentType);
-            DistanceExtent extent = (DistanceExtent)d.DefaultWidthExtent;
+            PartFeatureExtentEnum widthType = (PartFeatureExtentEnum)ContourWidth(d, "DefaultWidthExtentType", "WidthExtentType");
+            if (widthType != PartFeatureExtentEnum.kDistanceExtent)
+                throw new UnsupportedException("ContourFlange_extent: no exact equivalent for " + widthType);
+            DistanceExtent extent = (DistanceExtent)ContourWidth(d, "DefaultWidthExtent", "WidthExtent");
             if (extent == null) throw new UnsupportedException("ContourFlange_extent: DefaultWidthExtent is null");
             if (extent.Distance == null) throw new UnsupportedException("ContourFlange_distance: Distance is null");
             string direction = Direction(d.ExtentDirection);
@@ -1180,6 +1195,27 @@ namespace Dutchman.Export.Inv
             return item;
         }
 
+        // An edge flange's attachment edges, with the end of part before the flange. AttachmentEdges names the pages.
+        private static AttachmentEdges FlangeEdges(FlangeDefinition definition)
+        {
+            Type type = typeof(FlangeDefinition);
+            if (AttachmentEdges.FlangeHasOnlySets(type))
+            {
+                try { return AttachmentEdges.OfFlangeSets(type, definition); }
+                catch (Exception ex) { throw new UnsupportedException("flange edge sets could not be read: " + ex.Message); }
+            }
+            object edges = null;
+            string typedEdges = null;
+            try { edges = InteropMember.Read(type, definition, "Edges"); }
+            catch (Exception ex) { typedEdges = ex.GetType().Name + ": " + ex.Message; }
+            if (edges == null)
+            {
+                try { edges = ReadFlangeField(definition, "edges", "Edges", "EdgeCollection", "FlangeEdges"); }
+                catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges before the flange: " + (typedEdges ?? "null")); }
+            }
+            return AttachmentEdges.OfCollection(type, definition, edges);
+        }
+
         private JObj ReadFlangeCore(PartFeature f, string name, bool suppressed, bool contour)
         {
             object d = FlangeProperty(f, "Definition");
@@ -1199,6 +1235,9 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             double radius = Convert.ToDouble(ReadFlangeField(d, "bend radius", "BendRadius.Value", "BendRadius"), System.Globalization.CultureInfo.InvariantCulture);
             JObj parameters;
+            // Set when the library has no bend position. The flange is refused then, but only after its edges are read,
+            // so that its source values list them.
+            string noPosition = null;
             try
             {
                 double angleRad = Convert.ToDouble(ReadFlangeField(d, "angle", "FlangeAngle.Value", "Angle.Value", "FlangeAngle", "Angle"), System.Globalization.CultureInfo.InvariantCulture);
@@ -1206,10 +1245,11 @@ namespace Dutchman.Export.Inv
                 parameters = ModelBuilder.FlangeDimensions(height, angleRad, radius);
                 if (!contour)
                 {
-                    string position;
-                    try { position = fd.BendPosition.ToString(); }
+                    string position = null;
+                    try { position = FlangeCompatibility.BendPosition(typeof(FlangeDefinition), fd); }
+                    catch (MissingInteropMemberException ex) { noPosition = ex.Message; }
                     catch (Exception ex) { throw new UnsupportedException("flange bend position could not be read; not supported yet: " + ex.Message); }
-                    parameters.Add("position", ModelBuilder.FlangePosition(position, angleRad));
+                    if (noPosition == null) parameters.Add("position", ModelBuilder.FlangePosition(position, angleRad));
                     parameters.Add("height_from", ModelBuilder.FlangeOption("height datum", datum));
                 }
             }
@@ -1255,31 +1295,22 @@ namespace Dutchman.Export.Inv
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture))
                 .Add("unfold_method", "k_factor");
             // The flange consumes its attachment edges, so they exist only with the end of
-            // part rolled back to just before the flange. Typed first: the late-bound reads
-            // fail on Inventor 2016 even though FlangeDefinition.Edges exists in its interop.
+            // part rolled back to just before the flange. The library's own interface first: IDispatch
+            // reads fail on Inventor 2016 even though FlangeDefinition.Edges exists in its interop.
             List<double[]> flangeEnds = new List<double[]>();
             List<bool> partialWidths = new List<bool>();
             JArr points = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                    object edges = null;
-                    string typedEdges = null;
-                    try { edges = fd.Edges; }
-                    catch (Exception ex) { typedEdges = ex.GetType().Name + ": " + ex.Message; }
-                    if (edges == null)
-                    {
-                        try { edges = ReadFlangeField(d, "edges", "Edges", "EdgeCollection", "FlangeEdges"); }
-                        catch (UnsupportedException ex) { throw new UnsupportedException(ex.Message + "; typed FlangeDefinition.Edges before the flange: " + (typedEdges ?? "null")); }
-                    }
-                    int edgeCount = Convert.ToInt32(Property(edges, "Count"));
+                    AttachmentEdges edges = FlangeEdges(fd);
+                    int edgeCount = edges.Count;
                     if (edgeCount == 0) throw new UnsupportedException("flange Edges is empty");
                     JArr found = new JArr();
                     JArr seen = new JArr();
                     List<double[]> ends = new List<double[]>();
                     for (int i = 1; i <= edgeCount; i++)
                     {
-                        Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)Indexed(edges, i); });
-                        bool hasOverride;
-                        string widthKind = fd.GetWidthExtentType(edge, out hasOverride).ToString();
+                        Edge edge = EdgeRead("Flange", "selected edge[" + i + "]", delegate { return (Edge)edges.Edge(i); });
+                        string widthKind = edges.WidthType(i, edge).ToString();
                         try { partialWidths.Add(FlangeCompatibility.PartialWidth(widthKind)); }
                         catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
                         if (!(edge.Geometry is LineSegment)) throw new UnsupportedException("flange curved attachment edge");
@@ -1293,6 +1324,8 @@ namespace Dutchman.Export.Inv
                         seen.Add(EdgeValues(edge));
                     }
                     _flangeEdges = seen;
+                    if (noPosition != null)
+                        throw new UnsupportedException("flange bend position could not be read; not supported yet: " + noPosition);
                     if (edgeCount > 1)
                     {
                         double reliefReach = 0;

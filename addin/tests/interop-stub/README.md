@@ -16,7 +16,7 @@ Inventor 2025 or 2026 has them, or that a call works there.
 
 ## What it doesn't check
 
-- **Late-bound reads.** Calls by name (`Property(x, "Name")`) and through `dynamic` compile whatever the name is.
+- **Late-bound reads.** Calls by name (`Property(x, "Name")`, `InteropMember.Read`) and through `dynamic` compile whatever the name is.
   The loft, mirror, and cut members are declared although the code reads them this way, so that the code has them if
   it changes to typed reads.
 - **Conversions.** The reference says that an `ExtrudeFeature` is derived from `PartFeature`. The stand-in
@@ -25,17 +25,24 @@ Inventor 2025 or 2026 has them, or that a call works there.
 
 ## Members that newer references leave out
 
-The code uses these, and they are in the 2024 reference. If Inventor's own library no longer has them, **the add-in
-won't compile there and the installer installs nothing.** The reference can also leave out a member that the
-library still has, as with the table below.
+The 2024 reference has these 11 members, and newer ones don't. **They are left out of the stand-in on purpose**, so a
+green build shows that the code compiles without them. Don't add them back.
 
-| Member | Gone from | What the newer reference has |
+The code asks Inventor's library for each one by name (`InteropMember` in `addin/core`). It reads the old member where the
+library has it, and otherwise the new one. Only a member that the library doesn't have leads to the new one; an error
+from Inventor stays an error. The reference can also leave out a member that the library still has.
+
+| Member | Gone from | What the code reads instead |
 |---|---|---|
-| `FlangeDefinition`: `Edges`, `GetWidthExtentType` | 2025, 2026 | `EdgeSetCount` and `EdgeSetItem`, which gives a `FlangeEdgeSet` |
-| `FlangeDefinition.BendPosition` | 2025, 2026 | `FlangePlacementType` is new there; whether it takes over is not confirmed |
-| `ContourFlangeDefinition`: `Edges`, `GetWidthExtent`, `GetWidthExtentType` | 2026 | `ContourFlangeEdgeSetCount` and `ContourFlangeEdgeSetItem` |
-| `ContourFlangeDefinition`: `DefaultWidthExtent`, `DefaultWidthExtentType` | 2026 | `WidthExtent` and `WidthExtentType` |
-| `DisplayName` of `Document`, `PartDocument`, and `AssemblyDocument` | 2026 | `FullDisplayName` and `DisplayNameBasis` |
+| `FlangeDefinition.Edges` | 2025, 2026 | The `Edges` of every `EdgeSetItem`, up to `EdgeSetCount` |
+| `FlangeDefinition.GetWidthExtentType` | 2025, 2026 | `WidthExtentType` of the edge's `FlangeEdgeSet` |
+| `FlangeDefinition.BendPosition` | 2025, 2026 | Nothing: **the flange is refused by name.** `FlangePlacementType` is inward, outward, or both, and no page says which bend position each one is. |
+| `ContourFlangeDefinition.Edges` | 2026 | The `Edges` of every `ContourFlangeEdgeSetItem`. A flange with `BendEdges` counts as attached, and its edges are unread. |
+| `ContourFlangeDefinition`: `DefaultWidthExtent`, `DefaultWidthExtentType` | 2026 | `WidthExtent` and `WidthExtentType`, only when `WidthExtentsFromSketchPlane` is true. The pages say nothing about them otherwise, so then they are unread or the flange is refused. |
+| `ContourFlangeDefinition`: `GetWidthExtent`, `GetWidthExtentType` | 2026 | `WidthExtent` and `WidthExtentType` of the edge's `FlangeEdgeSet`. Whether the width is an override is unread: a set doesn't say. |
+| `DisplayName` of `Document`, `PartDocument`, and `AssemblyDocument` | 2026 | `FullDisplayName`, new in 2026.1. With neither, a general name and a warning. |
+
+The 2025 and 2026 references don't have `BendPositionEnum` either. The code doesn't name it, so the stand-in has none.
 
 ## Members without a page
 

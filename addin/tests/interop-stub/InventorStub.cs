@@ -11,6 +11,7 @@
 //   get_Units() stands for the Units property, as the code calls it.
 //   "Derived from" is left out: the code must cast, because the reference doesn't say what .NET converts by itself.
 //   A property has a setter only where the code sets it. Collections are IEnumerable, which has no page.
+// Members the code reads by name on purpose, because newer libraries may lack them, are left out. See README.md.
 // To add a member, read its page first. Don't write it from the call: that hides the mistake this check is for.
 using System.Collections;
 
@@ -92,27 +93,21 @@ namespace Inventor
         Document this[int index] { get; }
         int Count { get; }
     }
-    // Not in the 2026 reference: DisplayName. See README.md.
     public interface Document
     {
         DocumentsEnumerator AllReferencedDocuments { get; }
-        string DisplayName { get; }
         DocumentTypeEnum DocumentType { get; }
         string FullFileName { get; }
         void Close(bool skipSave);
     }
-    // Not in the 2026 reference: DisplayName. See README.md.
     public interface PartDocument
     {
         PartComponentDefinition ComponentDefinition { get; }
-        string DisplayName { get; }
         string FullDocumentName { get; }
     }
-    // Not in the 2026 reference: DisplayName. See README.md.
     public interface AssemblyDocument
     {
         AssemblyComponentDefinition ComponentDefinition { get; }
-        string DisplayName { get; }
     }
     public interface DocumentDescriptor { object ReferencedDocument { get; } }
     public interface ApplicationAddIns { StubIndexed<string, ApplicationAddIn> ItemById { get; } }
@@ -452,15 +447,11 @@ namespace Inventor
         Profile Profile { get; }
     }
     public interface FlangeFeature { FlangeDefinition Definition { get; } }
-    // Not in the 2025 and 2026 reference: BendPosition, Edges, GetWidthExtentType. See README.md.
     public interface FlangeDefinition
     {
         BendOptions BendOptions { get; }
-        BendPositionEnum BendPosition { get; }
-        EdgeCollection Edges { get; }
         PartFeatureExtent HeightExtent { get; }
         PartFeatureExtentEnum HeightExtentType { get; }
-        PartFeatureExtentEnum GetWidthExtentType(Edge edge, out bool hasOverride);
     }
     public interface DistanceHeightExtent
     {
@@ -469,22 +460,16 @@ namespace Inventor
         HeightDatumTypeEnum HeightDatumType { get; }
     }
     public interface ContourFlangeFeature { ContourFlangeDefinition Definition { get; } }
-    // Not in the 2026 reference: DefaultWidthExtent, DefaultWidthExtentType, Edges, GetWidthExtent, GetWidthExtentType. See README.md.
     public interface ContourFlangeDefinition
     {
         bool ApplyAutoMitering { get; }
         BendOptions BendOptions { get; }
         object BendRadius { get; }
-        PartFeatureExtent DefaultWidthExtent { get; }
-        PartFeatureExtentEnum DefaultWidthExtentType { get; }
-        EdgeCollection Edges { get; }
         PartFeatureExtentDirectionEnum ExtentDirection { get; }
         bool IsUnfoldMethodOverridden { get; }
         PartFeatureOperationEnum Operation { get; }
         Path Path { get; }
         UnfoldMethod UnfoldMethod { get; }
-        PartFeatureExtent GetWidthExtent(Edge edge);
-        PartFeatureExtentEnum GetWidthExtentType(Edge edge, out bool hasOverride);
     }
     public interface HemFeature
     {
@@ -862,13 +847,6 @@ namespace Inventor
     public enum BaseFeatureOutputTypeEnum
     {
         kSurfaceOutputType = 90113, kSolidOutputType = 90114, kCompositeOutputType = 90115
-    }
-    public enum BendPositionEnum
-    {
-        kBendPositionOutsideBaseFace = 75009, kBendPositionAdjacentFace = 75010,
-        kBendPositionInsideBendFace = 75011, kBendPositionTangentToSideFace = 75012,
-        kBendPositionInnerEdgeOffset = 75013, kBendPositionOuterEdgeOffset = 75014,
-        kBendPositionInsideReferencePlane = 75015, kBendPositionOutsideReferencePlane = 75016
     }
     public enum BendReliefShapeEnum
     {

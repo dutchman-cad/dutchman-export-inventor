@@ -29,20 +29,37 @@ No member here is confirmed for Inventor 2025 or 2026.
 **Typed members.** The [stand-in](../addin/tests/interop-stub/InventorStub.cs) lists every one, with its type from
 Autodesk's reference. Its [README](../addin/tests/interop-stub/README.md) lists the ones the reference doesn't have.
 
-**Check these first.** Autodesk's 2026 reference no longer has 11 members that the code uses, and the 2025 reference lacks
-three of them: the edges, bend position, and width extent type of a flange; the edges and width extents of a contour
-flange; and `DisplayName` of a document. The README names each one and what is there instead. One that is also missing
-from Inventor's library stops the compile, and then the installer installs nothing. The CI job can't show this, because
-the stand-in follows the 2024 reference.
+**Members that newer references leave out.** Autodesk's 2026 reference no longer has 11 members that the code uses, and the
+2025 reference lacks three of them: the edges, bend position, and width extent type of a flange; the edges and width extents
+of a contour flange; and `DisplayName` of a document. The code compiles with and without them: it asks Inventor's library
+for each one by name and reads the old member where there is one. The README's table says what it reads otherwise. The
+stand-in leaves all 11 out, so the CI job shows that the code compiles without them.
+
+Where the library has the member, the call is the same one the compiler wrote before: it goes through the library's own
+interface, not through `IDispatch`, where Inventor 2016 hides `FlangeDefinition.Edges`.
+
+**Check these first in Inventor 2026** (the first two in 2025 too):
+
+1. An edge flange. If the library has no `BendPosition`, every edge flange is refused, and the reason gives its
+   `FlangePlacementType`. Build one flange for each bend position the dialog offers and note the type of each. The
+   positions can't be mapped before that.
+2. A flange on several edges, with two edge sets of different widths. Its source values must list every edge once, in
+   order. The pages don't say that sets count from 1. If they count from 0, the flange is refused as unreadable.
+3. A contour flange that stands alone, made as the first feature. It exports only if `WidthExtentsFromSketchPlane` is true
+   for it, and the pages don't say that it is. If it's refused for that, note the value.
+4. A contour flange measured from its sketch that bends from an edge of an earlier sheet. It must be refused as attached.
+5. The names of a part and an assembly. Look before the first save and again after it. `FullDisplayName` may say more than
+   `DisplayName` did. In 2026.0, which came before `FullDisplayName`, `DisplayName` may still be there.
 
 **Late-bound members.** No compiler checks these, so a tester must. Several are other spellings that the code tries in turn.
 
 | File | Members read by name or through `dynamic` |
 |---|---|
-| `AssemblyExtractor.cs` | `IsiAssemblyMember`, `Document.DisplayName`, `SolutionType`, `EntityOne`, `EntityTwo`, `Joints`, `Definition`, `JointType`, `OriginOne`, `OriginTwo`, `Geometry`, `PointOnFace`, `PointOnEdge`, `Intent`, `IntentType`, `OccurrencePatternElements`, `PatternElements`, `Occurrences`, `ComponentOccurrences`, and the members of `ComponentOccurrence` in the stand-in |
+| `AssemblyExtractor.cs` | `IsiAssemblyMember`, `AssemblyComponentDefinition.Document`, `SolutionType`, `EntityOne`, `EntityTwo`, `Joints`, `Definition`, `JointType`, `OriginOne`, `OriginTwo`, `Geometry`, `PointOnFace`, `PointOnEdge`, `Intent`, `IntentType`, `OccurrencePatternElements`, `PatternElements`, `Occurrences`, `ComponentOccurrences`, and the members of `ComponentOccurrence` in the stand-in |
 | `FlexiblePlacement.cs` | `Transformation.Cell` |
 | `StoredShape.cs`, `StoredBodyTransfer.cs` | `IsiPartMember`, `ReferenceComponents.DerivedPartComponents`, `ReferenceComponents.DerivedAssemblyComponents`, `Features.NonParametricBaseFeatures.Add`, `TransientBRep.Copy`, `TransientObjects.CreateObjectCollection`, `ObjectCollection.Add` |
 | `Extractor.cs` | The names passed to `Property`, `SourceField`, `Need`, `Maybe`, and `EdgeRead`, and to the `Read`, `FeatureInput`, `RequiredInput`, and `FirstInput` methods in `addin/core` |
+| `AttachmentEdges.cs`, `FlangeCompatibility.cs`, `DesignFiles.cs` | The 11 members above and what replaces them, each with its page beside the read |
 | `LoftSourceValues.cs` | The members of `LoftDefinition`, `LoftRail`, and `MapPointCurve`, each with its page beside the read |
 
 Two late-bound names have no page either:

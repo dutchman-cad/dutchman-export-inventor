@@ -30,7 +30,9 @@ namespace Dutchman.Export.Inv
                     try { AssemblyVolume.Validate(documents, occurrences, Units.Cm3ToMm3(mass.Volume)); }
                     catch (InvalidOperationException ex) { refusals.Add("assembly volume: " + ex.Message); }
                 }
-                var body = ModelBuilder.Body(doc.DisplayName, mass.Volume, mass.Area, null);
+                var warnings = new List<string>();
+                string name = DesignFiles.DocumentName(typeof(AssemblyDocument), doc, "Assembly", warnings.Add);
+                var body = ModelBuilder.Body(name, mass.Volume, mass.Area, null);
                 try
                 {
                     var center = mass.CenterOfMass;
@@ -42,7 +44,7 @@ namespace Dutchman.Export.Inv
                 }
                 catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
                 var bodies = new JArr(body);
-                return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
+                return ModelBuilder.Root("", name, new JArr(), new JArr(), bodies, warnings, new JArr())
                     .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("joints", joints));
             }
             catch (Exception ex) { throw new InvalidOperationException("Assembly extraction: " + operation + ": " + ex.Message, ex); }
@@ -184,7 +186,7 @@ namespace Dutchman.Export.Inv
             }
             if (isMember)
             {
-                refusals.Add((string)memberDefinition.Document.DisplayName + ": iAssembly member: stored assembly BRep unavailable; tried IsiAssemblyMember; SurfaceBodies; occurrence traversal refused to avoid linked files");
+                refusals.Add(DesignFiles.DocumentName(typeof(AssemblyDocument), (object)memberDefinition.Document, "Assembly", null) + ": iAssembly member: stored assembly BRep unavailable; tried IsiAssemblyMember; SurfaceBodies; occurrence traversal refused to avoid linked files");
                 return new JArr();
             }
             if (depth > 60) throw new InvalidOperationException("assembly nesting exceeds 60");
