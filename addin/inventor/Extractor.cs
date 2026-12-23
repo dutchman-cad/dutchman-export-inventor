@@ -809,7 +809,8 @@ namespace Dutchman.Export.Inv
                 field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
                 field("relief_width", "BendOptions.BendReliefWidth", "mm");
                 field("relief_depth", "BendOptions.BendReliefDepth", "mm");
-                field("relief_remnant", "BendOptions.BendReliefRemnant", "mm");
+                // https://help.autodesk.com/cloudhelp/2018/ENU/Inventor-API/files/BendOptions_MinimumRemnant.htm
+                field("relief_remnant", "BendOptions.MinimumRemnant", "mm");
                 values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
                 values.Read("k_factor", delegate {
                     object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
@@ -830,7 +831,20 @@ namespace Dutchman.Export.Inv
                 {
                     field("distance_mm", "DefaultWidthExtent.Distance", "mm");
                     field("width_direction", "ExtentDirection", "name");
-                    values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
+                    JObj path = null;
+                    values.Read("path", delegate { return path = ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
+                    values.Read("thickness_side", delegate {
+                        if (path == null) throw new InvalidOperationException("the path is unread");
+                        return ContourThicknessSide(feature, path);
+                    });
+                    values.Read("relief", delegate {
+                        return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent);
+                    });
+                    values.Read("width_extent", delegate {
+                        ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
+                        return ContourWidthExtent(new SourceValues(), delegate { return contour.DefaultWidthExtentType; },
+                            delegate { return contour.DefaultWidthExtent; }, contour);
+                    });
                 }
                 // Never move the end of part for these values: it belongs to the person's open part.
                 if (type == "FlangeFeature")
@@ -842,13 +856,105 @@ namespace Dutchman.Export.Inv
                     values.Read("edges", delegate {
                         object edges = ((ContourFlangeFeature)feature).Definition.Edges;
                         if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
-                        JArr result = new JArr();
-                        for (int i = 1; i <= CountOf(edges); i++) result.Add(EdgeValues((Edge)Indexed(edges, i)));
-                        return result;
+                        return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeValues((Edge)Indexed(edges, i)); });
+                    });
+                if (type == "ContourFlangeFeature")
+                    values.Read("edge_width_extents", delegate {
+                        ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
+                        object edges = contour.Edges;
+                        if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
+                        return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeWidthExtent(contour, (Edge)Indexed(edges, i)); });
                     });
             }
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
             return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
+        }
+
+        // One attachment edge's width extent, in the same form as the whole feature's.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtentType.htm
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtent.htm
+        private static JObj EdgeWidthExtent(ContourFlangeDefinition contour, Edge edge)
+        {
+            SourceValues values = new SourceValues();
+            values.Read("override", delegate {
+                bool hasOverride;
+                contour.GetWidthExtentType(edge, out hasOverride);
+                return hasOverride;
+            });
+            return ContourWidthExtent(values, delegate {
+                bool hasOverride;
+                return contour.GetWidthExtentType(edge, out hasOverride);
+            }, delegate { return contour.GetWidthExtent(edge); }, null);
+        }
+
+        private static JObj ContourWidthExtent(SourceValues values, Func<object> kind, Func<object> extent, object definition)
+        {
+            return ContourFlangeCompatibility.WidthExtent(values, delegate { return EnumName(kind(), "PartFeatureExtentEnum"); },
+                extent, definition, delegate(object value) { return EnumName(value, "PartFeatureExtentDirectionEnum"); }, ExtentEntity);
+        }
+
+        // What an extent is measured from: a vertex, a work point, a flat face, or a work plane.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_SetWidthOffsetWidthExtent.htm
+        private static object ExtentEntity(object source)
+        {
+            Vertex vertex = source as Vertex;
+            WorkPoint workPoint = source as WorkPoint;
+            Point point = vertex != null ? vertex.Point : workPoint != null ? workPoint.Point : null;
+            if (point != null) return new JObj().Add("kind", "point").Add("point", Units.Point3Mm(point.X, point.Y, point.Z));
+            Face face = source as Face;
+            WorkPlane workPlane = source as WorkPlane;
+            Plane plane = face != null ? face.Geometry as Plane : workPlane != null ? workPlane.Plane : null;
+            if (plane == null) throw new InvalidOperationException("the entity is not a readable vertex, work point, flat face, or work plane");
+            return new JObj().Add("kind", "plane")
+                .Add("point", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
+                .Add("normal", Units.Vector3(plane.Normal.X, plane.Normal.Y, plane.Normal.Z));
+        }
+
+        // Measured from the feature's faces; ContourFlangeCompatibility.ThicknessSide says why and what the names mean.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeFeature_Faces.htm
+        private string ContourThicknessSide(PartFeature f, JObj path)
+        {
+            SketchBuilder sketch = null;
+            foreach (SketchBuilder candidate in _ctx.SketchesByName.Values)
+                if (candidate.Id == (string)path.Get("sketch")) sketch = candidate;
+            if (sketch == null) throw new InvalidOperationException("the path's sketch is unread");
+            List<JObj> curves = new List<JObj>();
+            foreach (string id in (JArr)path.Get("curves"))
+            {
+                JObj curve = sketch.LineOrArc(id);
+                if (curve == null) throw new InvalidOperationException("path curve " + id + " is not a line or arc");
+                curves.Add(curve);
+            }
+            List<double[][]> planes = new List<double[][]>(), cylinders = new List<double[][]>();
+            foreach (Face face in f.Faces)
+            {
+                object geometry = face.Geometry;
+                Plane plane = geometry as Plane;
+                Cylinder cylinder = geometry as Cylinder;
+                if (plane != null) planes.Add(new[] { Coordinates(plane.RootPoint), Coordinates(plane.Normal) });
+                else if (cylinder != null) cylinders.Add(new[] { Coordinates(cylinder.BasePoint),
+                    Coordinates(cylinder.AxisVector), new[] { cylinder.Radius } });
+            }
+            double thickness = Units.CmToMm(ParameterValue(Property(f.Parent, "Thickness")));
+            return ContourFlangeCompatibility.ThicknessSide(sketch.Plane, curves, thickness, planes, cylinders);
+        }
+
+        // The relief that applies: the sheet style's value wherever the flange says "default".
+        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet)
+        {
+            object bend = d.BendOptions;
+            if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
+            object style = sheet.ActiveSheetMetalStyle;
+            if (style == null) throw new UnsupportedException("ContourFlange_style: ActiveSheetMetalStyle is null");
+            return FlangeCompatibility.ResolveRelief(
+                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
+                delegate(string field) { return Property(bend, field); },
+                delegate(string field) { return Property(style, field); },
+                delegate(object value) {
+                    string expression = value as string;
+                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
+                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                });
         }
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
@@ -922,19 +1028,7 @@ namespace Dutchman.Export.Inv
             if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
-            object bend = d.BendOptions;
-            if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
-            object style = sheet.ActiveSheetMetalStyle;
-            if (style == null) throw new UnsupportedException("ContourFlange_style: ActiveSheetMetalStyle is null");
-            JObj rule = FlangeCompatibility.ResolveRelief(
-                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
-                delegate(string field) { return Property(bend, field); },
-                delegate(string field) { return Property(style, field); },
-                delegate(object value) {
-                    string expression = value as string;
-                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
-                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
-                });
+            JObj rule = ContourRelief(d, sheet);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))
@@ -945,6 +1039,10 @@ namespace Dutchman.Export.Inv
                 .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
                 .Add("symmetric", direction == "symmetric")
                 .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
+            // An observation beside the replay: the emitter and the script don't use it.
+            SourceValues observed = SourceValues.OnReplayedFeature();
+            observed.Read("thickness_side", delegate { return ContourThicknessSide(f, item); });
+            item.Add("source_values", observed.Build());
             if (!suppressed) _hasBody = true;
             return item;
         }

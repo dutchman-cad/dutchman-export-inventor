@@ -139,6 +139,15 @@ namespace Dutchman.Export
             return _keys.TryGetValue(key, out id) ? id : null;
         }
 
+        /// <summary>The exported line or arc with this id, or null.</summary>
+        public JObj LineOrArc(string id)
+        {
+            foreach (JArr curves in new[] { _lines, _arcs })
+                foreach (JObj curve in curves)
+                    if ((string)curve.Get("id") == id) return curve;
+            return null;
+        }
+
         public void AddConstraint(string type, IEnumerable<string> entityIds)
         {
             JArr ids = new JArr();

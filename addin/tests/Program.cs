@@ -1423,6 +1423,7 @@ namespace Dutchman.Export.Tests
             CompatibilityTests();
             HoleTests();
             FeatureInputTests();
+            ContourFlangeTests();
             PatternTests();
             UnitTests();
             JsonTests();
@@ -1849,6 +1850,161 @@ namespace Dutchman.Export.Tests
                 Check((string)item.Get("reason") == ModelBuilder.UnsupportedReason(type),
                     "flange refusal retains named missing options");
             }
+        }
+
+        // Stand-ins with the members the API reference gives each width extent.
+        public sealed class DistanceStandIn { public object Distance { get; set; } public object Direction { get; set; } }
+        public sealed class CenteredStandIn { public object Width { get; set; } }
+        public sealed class OffsetStandIn
+        {
+            public object OffsetDistanceOne { get; set; }
+            public object OffsetEntityOne { get; set; }
+            public object OffsetDistanceTwo { get; set; }
+            public object OffsetEntityTwo { get; set; }
+        }
+        public sealed class WidthOffsetStandIn
+        {
+            public object Width { get; set; }
+            public object OffsetDistance { get; set; }
+            public object OffsetEntity { get; set; }
+            public object PositiveDirection { get; set; }
+        }
+        public sealed class FromToStandIn { public object FromEntity { get; set; } public object ToEntity { get; set; } }
+        public sealed class AsymmetricStandIn
+        {
+            public bool IsDistanceWidthExtentAsymmetric { get; set; }
+            public object DistanceWidthExtentTwo { get; set; }
+        }
+
+        private static JObj Extent(string kind, object extent, object definition)
+        {
+            return ContourFlangeCompatibility.WidthExtent(new SourceValues(), delegate { return kind; },
+                delegate { return extent; }, definition, Convert.ToString,
+                delegate(object entity) { return "entity " + entity; });
+        }
+
+        private static double[][] Flat(double x, double y, double nx, double ny)
+        {
+            return new[] { new[] { x, y, 0.0 }, new[] { nx, ny, 0.0 } };
+        }
+
+        private static void ContourFlangeTests()
+        {
+            // An L in the XY plane: 40 mm along +X, then 30 mm along +Y. Thickness 2 mm. Faces are in cm.
+            SketchBuilder sketch = new SketchBuilder("s1", "Profile", false);
+            sketch.Plane = ModelBuilder.Plane(new double[3], new[] { 1.0, 0, 0 }, new[] { 0.0, 1, 0 });
+            JObj along = sketch.LineOrArc(sketch.AddLine(0, 0, 4, 0, false));
+            JObj up = sketch.LineOrArc(sketch.AddLine(4, 0, 4, 3, false));
+            Check(along != null && up != null && sketch.LineOrArc("l9") == null, "path curves found by id");
+            var path = new List<JObj> { along, up };
+            var none = new List<double[][]>();
+            double[][] endFace = Flat(0, 0, -1, 0), sideFace = new[] { new double[3], new[] { 0.0, 0, 1 } };
+            var left = new List<double[][]> { Flat(1, 0, 0, -1), Flat(1, 0.2, 0, 1), endFace, sideFace };
+            var right = new List<double[][]> { Flat(1, 0, 0, 1), Flat(1, -0.2, 0, -1), endFace, sideFace };
+            Func<IList<JObj>, IList<double[][]>, string> side = delegate(IList<JObj> curves, IList<double[][]> faces) {
+                return ContourFlangeCompatibility.ThicknessSide(sketch.Plane, curves, 2, faces, none);
+            };
+            Check(side(path, left) == "left", "thickness left of the path");
+            Check(side(path, right) == "right", "thickness right of the path");
+            Check(side(new List<JObj> { up, along }, new List<double[][]> { Flat(1, 0, 0, -1), Flat(1, 0.2, 0, 1) }) == "right",
+                "the other travel direction turns the side around");
+            Check(side(path, new List<double[][]> { Flat(4, 1, 1, 0), Flat(3.8, 1, -1, 0) }) == "left",
+                "a later curve alone shows the side");
+            Check(side(new List<JObj> { along }, left) == "left", "a single line runs from its start to its end");
+            Check(side(path, new List<double[][]> { Flat(1, 0.1, 0, 1), Flat(1, -0.1, 0, -1) }) == "centered", "thickness on both sides");
+
+            // The same L on a plane whose normal points along -Y, away from the origin.
+            JObj turned = ModelBuilder.Plane(new[] { 0.0, 7, 0 }, new[] { 1.0, 0, 0 }, new[] { 0.0, 0, 1 });
+            Check(ContourFlangeCompatibility.ThicknessSide(turned, path, 2, new List<double[][]> {
+                new[] { new[] { 1.0, 0, 0 }, new[] { 0.0, 0, -1 } }, new[] { new[] { 1.0, 0, 0.2 }, new[] { 0.0, 0, 1 } } }, none) == "left",
+                "the side follows the sketch axes on a turned plane");
+
+            // A quarter arc around the origin, radius 10 mm; the exported arc runs counterclockwise.
+            JObj arc = sketch.LineOrArc(sketch.AddArc(0, 0, 1, 0, 0, 1, 1, Math.PI / 2, false));
+            Func<double, double[][]> round = delegate(double radius) {
+                return new[] { new[] { 0.0, 0, 5 }, new[] { 0.0, 0, -1 }, new[] { radius } };
+            };
+            Check(ContourFlangeCompatibility.ThicknessSide(sketch.Plane, new List<JObj> { arc }, 2, none,
+                new List<double[][]> { round(1), round(0.8) }) == "left", "thickness toward the arc center is left");
+            Check(ContourFlangeCompatibility.ThicknessSide(sketch.Plane, new List<JObj> { arc }, 2, none,
+                new List<double[][]> { round(1), round(1.2) }) == "right", "thickness away from the arc center is right");
+
+            // Sides that can't be told are unread, never guessed, and don't take another value with them.
+            foreach (var faces in new[] { none,
+                new List<double[][]> { Flat(1, 0, 0, 1) },
+                new List<double[][]> { Flat(1, 0, 0, 1), Flat(1, 0.3, 0, 1) },
+                new List<double[][]> { Flat(1, 0, 0, 1), Flat(1, 0.2, 0, 1), Flat(1, -0.2, 0, 1) },
+                new List<double[][]> { Flat(1, 0, 0, 1), Flat(1, 0.2, 0, 1), Flat(4, 1, 1, 0), Flat(4.2, 1, 1, 0) } })
+            {
+                List<double[][]> given = faces;
+                SourceValues values = SourceValues.OnReplayedFeature();
+                values.Read("thickness_side", delegate { return side(path, given); });
+                values.Read("later", delegate { return 1.0; });
+                JObj unread = values.Build();
+                Check(!unread.Has("thickness_side") && unread.Has("later"), "an unclear side is absent, later values stay");
+                Check(((string)((JArr)unread.Get("unread"))[0]).StartsWith("thickness_side: "), "an unclear side says why");
+                Check(!unread.Has("replayable"), "a replayed feature's observations say nothing about replay");
+            }
+            Check(Refusal(delegate { side(new List<JObj> { along, arc }, left); }).Contains("do not meet"), "a broken path has no direction");
+            JObj back = sketch.LineOrArc(sketch.AddLine(4, 0, 0, 0, false));
+            Check(Refusal(delegate { side(new List<JObj> { along, back }, left); }).Contains("ambiguous"), "a path closed by two curves has no direction");
+            Check(Refusal(delegate { ContourFlangeCompatibility.ThicknessSide(sketch.Plane, path, 0, left, none); }).Contains("thickness"), "no thickness, no side");
+
+            // Every width extent type of an attached flange.
+            Func<double, LimitParameter> cm = delegate(double value) { return new LimitParameter { Value = value }; };
+            Check(W(Extent("kEdgeWidthExtent", null, null)) == "{\"replayable\":false,\"type\":\"kEdgeWidthExtent\",\"unread\":[]}", "edge width has a type only");
+            Check(W(Extent("kCenteredWidthExtent", new CenteredStandIn { Width = cm(1.2) }, null))
+                == "{\"replayable\":false,\"type\":\"kCenteredWidthExtent\",\"width_mm\":12,\"unread\":[]}", "centered width");
+            Check(W(Extent("kOffsetWidthExtent", new OffsetStandIn { OffsetDistanceOne = cm(0.3), OffsetEntityOne = "a",
+                OffsetDistanceTwo = cm(0.5), OffsetEntityTwo = "b" }, null))
+                == "{\"replayable\":false,\"type\":\"kOffsetWidthExtent\",\"offset_one_mm\":3,\"offset_one_from\":\"entity a\","
+                + "\"offset_two_mm\":5,\"offset_two_from\":\"entity b\",\"unread\":[]}", "offset width");
+            Check(W(Extent("kWidthOffsetWidthExtent", new WidthOffsetStandIn { Width = cm(2), OffsetDistance = cm(0),
+                OffsetEntity = "a", PositiveDirection = false }, null))
+                == "{\"replayable\":false,\"type\":\"kWidthOffsetWidthExtent\",\"width_mm\":20,\"offset_mm\":0,"
+                + "\"offset_from\":\"entity a\",\"positive_direction\":false,\"unread\":[]}", "width and offset; zero and false are values");
+            Check(W(Extent("kFromToWidthExtent", new FromToStandIn { FromEntity = "a", ToEntity = "b" }, null))
+                == "{\"replayable\":false,\"type\":\"kFromToWidthExtent\",\"from\":\"entity a\",\"to\":\"entity b\",\"unread\":[]}", "from-to width");
+            var distance = new DistanceStandIn { Distance = cm(4), Direction = "kNegativeExtentDirection" };
+            JObj two = Extent("kDistanceExtent", distance, new AsymmetricStandIn { IsDistanceWidthExtentAsymmetric = true,
+                DistanceWidthExtentTwo = new DistanceStandIn { Distance = cm(1) } });
+            Check((double)two.Get("distance_mm") == 40 && (string)two.Get("direction") == "kNegativeExtentDirection"
+                && (double)two.Get("distance_two_mm") == 10, "distance width with a second distance");
+            JObj symmetric = Extent("kDistanceExtent", distance, new AsymmetricStandIn());
+            Check((bool)symmetric.Get("asymmetric") == false && !symmetric.Has("distance_two_mm"), "one distance has no second");
+            JObj older = Extent("kDistanceExtent", distance, new object());
+            Check((double)older.Get("distance_mm") == 40 && !older.Has("asymmetric") && ((JArr)older.Get("unread")).Count == 1,
+                "an Inventor without the second distance lists it as unread and keeps the first");
+
+            // One failure keeps the rest.
+            JObj partial = Extent("kOffsetWidthExtent", new OffsetStandIn { OffsetDistanceOne = cm(0.3), OffsetEntityOne = "a",
+                OffsetEntityTwo = "b" }, null);
+            Check((double)partial.Get("offset_one_mm") == 3 && partial.Has("offset_two_from") && !partial.Has("offset_two_mm"), "other extent values stay");
+            Check((string)((JArr)partial.Get("unread"))[0] == "offset_two_mm: OffsetDistanceTwo is null", "unread extent value says why");
+            Check(((string)((JArr)Extent("kFutureExtent", null, null).Get("unread"))[0]).Contains("kFutureExtent"), "an unknown extent type is named");
+            JObj untyped = ContourFlangeCompatibility.WidthExtent(new SourceValues(), delegate { throw new InvalidOperationException("gone"); },
+                delegate { return null; }, null, Convert.ToString, delegate(object entity) { return entity; });
+            Check(((JArr)untyped.Get("unread")).Count == 2 && !untyped.Has("type"), "an unread type gets no default");
+            JArr edges = ContourFlangeCompatibility.Each(3, delegate(int i) {
+                if (i == 2) throw new InvalidOperationException("an attachment edge is not straight");
+                return new JObj().Add("start", i);
+            });
+            Check(W(edges) == "[{\"start\":1},{\"unread\":[\"edge: an attachment edge is not straight\"]},{\"start\":3}]",
+                "an unread edge keeps its place and the others");
+
+            // An auto-mitered attached flange stays refused and keeps its miter, side, edges, and extents.
+            SourceValues mitered = new SourceValues();
+            mitered.Read("auto_miter", delegate { return true; });
+            mitered.Read("miter_gap", delegate { return 0.5; });
+            mitered.Read("thickness_side", delegate { return side(path, right); });
+            mitered.Read("width_extent", delegate { return Extent("kEdgeWidthExtent", null, null); });
+            mitered.Read("edges", delegate { return edges; });
+            JObj refused = ModelBuilder.Unsupported("t9", "Mitered", false, "ContourFlangeFeature",
+                "ContourFlange_auto_miter_edges: auto-mitering across attachment edges").Add("source_values", mitered.Build());
+            JObj kept = (JObj)refused.Get("source_values");
+            Check((string)refused.Get("kind") == "unsupported" && !(bool)kept.Get("replayable"), "auto-mitered flange stays refused");
+            Check((bool)kept.Get("auto_miter") && (double)kept.Get("miter_gap") == 0.5 && (string)kept.Get("thickness_side") == "right"
+                && ((JArr)kept.Get("edges")).Count == 3 && kept.Has("width_extent"), "auto-mitered flange keeps its values");
         }
 
         private static void PatternTests()

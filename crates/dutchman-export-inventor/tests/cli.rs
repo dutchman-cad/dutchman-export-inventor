@@ -214,6 +214,29 @@ fn unsupported_source_values_do_not_change_emission() {
 }
 
 #[test]
+fn a_contour_flange_thickness_side_does_not_change_emission() {
+    for name in ["positive", "negative", "symmetric"] {
+        let path = repo_root().join(format!("tests/models/sheet_contour_{name}.json"));
+        let mut model: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("model")).expect("json");
+        let plain = solidcraft_emit::emit(&model).expect("plain");
+        for values in [
+            serde_json::json!({"thickness_side": "left", "unread": []}),
+            serde_json::json!({"thickness_side": "right", "unread": []}),
+            serde_json::json!({"unread": ["thickness_side: no faces"]}),
+        ] {
+            let contour = &mut model["timeline"][1];
+            assert_eq!(contour["kind"], "sheet_contour");
+            contour["source_values"] = values;
+            let observed = solidcraft_emit::emit(&model).expect("observed");
+            assert_eq!(plain.script.to_string(), observed.script.to_string());
+            assert_eq!(plain.warnings, observed.warnings);
+            assert_eq!(plain.infos, observed.infos);
+        }
+    }
+}
+
+#[test]
 fn a_refused_loft_keeps_its_sketch_in_the_script() {
     let mut model: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
