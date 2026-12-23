@@ -5,6 +5,8 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
+- Write a spline or ellipse that several features use once. When one feature ran along it backward and another used it again, the sketch got a second copy on top of the first, and a third use could turn that copy around. A profile now says in `reversed` which splines it runs along backward. See docs/inventor-sketch-nurbs.md.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.
 - Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
 - Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.
@@ -17,6 +19,8 @@ All notable changes to this project are listed here.
 - Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
 - Compile the add-in again: two names in the code for refused features clashed, and the C# compiler stops at that.
 - Keep the bends and the stationary face point of a refused unfold, as for a refold. Both now record where each bend is, its angle, and its inner radius, so a bend can be found without its name. See docs/source-values.md.
+- Say which regions of its sketch a refused sheet-metal cut uses, and which way a refused cut or contour flange goes in the model. A sketch with several regions left the cut region to a guess. See docs/source-values.md.
+- Keep the mirror plane, the compute type, and the mirrored features of a refused mirror in the export, such as the mirror of a sheet-metal flange. The mirror is still refused. See docs/inventor-mirrors.md.
 - Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
@@ -26,7 +30,9 @@ All notable changes to this project are listed here.
 - Keep independent plain source values on refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds without changing replay support.
 - Say which bend relief and corner relief a refused flange has when Inventor only says "default": the export adds the sheet-metal style's own shape and sizes next to it. See docs/source-values.md.
 - Name an empty unfold or refold bend list once and refuse it.
-- List the sketches a refused loft, contour flange, or sheet-metal cut uses, so its values have something to refer to. SolidCraft then shows those sketches too.
+- List the section and rail sketches of a refused loft, and the sketch of a refused contour flange or sheet-metal cut, so its values have something to refer to. SolidCraft then shows those sketches too.
+- Say on which side of its profile a contour flange puts its thickness. The side is measured from the faces of replayed and refused flanges alike. A refused one also keeps its width extent, the width at each attachment edge, and the relief that applies. See docs/source-values.md.
+- Keep the sketch, profiles, thickness, side, and bend settings of a refused sheet-metal face that joins an existing sheet. The edge it bends from is named as unread. See docs/source-values.md.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.
 - `validate` compares every body of an assembly where it stands. It compared the assembly's total with the single bodies, so it called every correct assembly a mismatch. It also says when a model lists no bodies to compare (`"compared": false`).
 

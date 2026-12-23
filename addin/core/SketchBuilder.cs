@@ -12,7 +12,18 @@ namespace Dutchman.Export
         public readonly bool Suppressed;
         public JObj Plane;
 
+        // What a spline is found by, and which way its record runs.
+        private sealed class SplineState
+        {
+            public JObj Record;
+            public string Natural; // the key of the curve as the sketch has it
+            public bool Turned;    // the record runs against the sketch
+        }
+
         private readonly JArr _splines = new JArr();
+        private readonly List<SplineState> _splineStates = new List<SplineState>();
+        private readonly List<KeyValuePair<Loop, Action<JArr>>> _splineUses = new List<KeyValuePair<Loop, Action<JArr>>>();
+        private SketchBuilder _exported;
         private readonly JArr _lines = new JArr();
         private readonly JArr _arcs = new JArr();
         private readonly JArr _circles = new JArr();
@@ -58,25 +69,112 @@ namespace Dutchman.Export
             return "A:" + PointKey(cx, cy) + ":" + R(r) + ":" + ends;
         }
 
+        /// <summary>
+        /// The id of a profile's spline. <paramref name="natural"/> is the curve as the sketch has it, and
+        /// <paramref name="directed"/> the way the profile runs along it. A curve has one record, however often it is
+        /// read. The first profile that runs against the sketch turns that record, and it never turns back.
+        /// </summary>
         public string AddProfileSpline(JObj natural, JObj directed)
         {
-            foreach (JObj existing in _splines)
+            string key = SplineKey(natural);
+            bool opposed = SplineKey(directed) != key;
+            foreach (SplineState state in _splineStates)
             {
-                bool same = true;
-                foreach (string field in new[] { "degree", "points", "knots", "weights" })
-                    if (Json.Write(existing.Get(field), false) != Json.Write(natural.Get(field), false)) same = false;
-                if (!same) continue;
-                foreach (var field in directed.Items) existing.Add(field.Key, field.Value);
-                return (string)existing.Get("id");
+                // Not the record's own points: those no longer match the sketch once the record is turned.
+                if (state.Natural != key) continue;
+                if (opposed && !state.Turned)
+                {
+                    foreach (var field in directed.Items) state.Record.Add(field.Key, field.Value);
+                    state.Turned = true;
+                    // Profiles written before the turn now run against the record.
+                    foreach (KeyValuePair<Loop, Action<JArr>> use in _splineUses) WriteReversed(use.Key, use.Value);
+                }
+                return (string)state.Record.Get("id");
             }
-            return AddSpline(directed);
+            return AddSpline(directed, key, opposed);
         }
 
-        public string AddSpline(JObj curve)
+        /// <summary>Add a profile's spline to a loop, which keeps the way it runs along the curve.</summary>
+        public void AddProfileSpline(Loop loop, JObj natural, JObj directed)
+        {
+            string id = AddProfileSpline(natural, directed);
+            loop.Curves.Add(id);
+            loop.Sketch = this;
+            loop.Opposed[id] = SplineKey(directed) != SplineKey(natural);
+        }
+
+        /// <summary>
+        /// Give <paramref name="write"/> the loop's splines that run against their record. It isn't called when there
+        /// are none. It is called again when a later profile turns a record.
+        /// </summary>
+        public void StateReversed(Loop loop, Action<JArr> write)
+        {
+            if (_exported != null) { _exported.StateReversed(loop, write); return; }
+            _splineUses.Add(new KeyValuePair<Loop, Action<JArr>>(loop, write));
+            WriteReversed(loop, write);
+        }
+
+        private void WriteReversed(Loop loop, Action<JArr> write)
+        {
+            JArr reversed = new JArr();
+            foreach (string id in loop.Curves)
+            {
+                bool opposed;
+                if (!loop.Opposed.TryGetValue(id, out opposed)) continue;
+                foreach (SplineState state in _splineStates)
+                    if ((string)state.Record.Get("id") == id && state.Turned != opposed) reversed.Add(id);
+            }
+            if (reversed.Count > 0) write(reversed);
+        }
+
+        /// <summary>
+        /// Let the exported sketch stand for this one, which was read aside and has the same record. Profiles that
+        /// refer to it then follow the exported sketch's splines when a later feature turns one.
+        /// </summary>
+        public void ReferTo(SketchBuilder exported)
+        {
+            _exported = exported;
+            foreach (KeyValuePair<Loop, Action<JArr>> use in _splineUses) exported.StateReversed(use.Key, use.Value);
+            _splineUses.Clear();
+        }
+
+        private static string SplineKey(JObj curve)
+        {
+            JArr key = new JArr();
+            foreach (string field in new[] { "degree", "points", "knots", "weights" }) key.Add(curve.Get(field));
+            return "S:" + Json.Write(key, false);
+        }
+
+        /// <summary>The id of the spline with exactly this geometry, in the direction it was read or is written in, or null.</summary>
+        public string FindSpline(JObj curve)
+        {
+            string key = SplineKey(curve);
+            foreach (JObj existing in _splines)
+                if (SplineKey(existing) == key) return (string)existing.Get("id");
+            return Find(key);
+        }
+
+        /// <summary>True when these are all the sketch's curves, each named once. Construction curves don't count.</summary>
+        public bool HasExactly(IList<string> curves)
+        {
+            HashSet<string> left = new HashSet<string>();
+            foreach (JArr list in new[] { _lines, _arcs, _circles, _splines })
+                foreach (JObj curve in list)
+                    if (!Equals(curve.Get("construction"), true)) left.Add((string)curve.Get("id"));
+            foreach (string id in curves)
+                if (!left.Remove(id)) return false;
+            return curves.Count > 0 && left.Count == 0;
+        }
+
+        public string AddSpline(JObj curve) { return AddSpline(curve, SplineKey(curve), false); }
+
+        private string AddSpline(JObj curve, string natural, bool turned)
         {
             string id = "s" + (_splines.Count + 1);
+            _keys[SplineKey(curve)] = id;
             curve.Add("id", id);
             _splines.Add(curve);
+            _splineStates.Add(new SplineState { Record = curve, Natural = natural, Turned = turned });
             return id;
         }
 
@@ -139,6 +237,15 @@ namespace Dutchman.Export
             return _keys.TryGetValue(key, out id) ? id : null;
         }
 
+        /// <summary>The exported line or arc with this id, or null.</summary>
+        public JObj LineOrArc(string id)
+        {
+            foreach (JArr curves in new[] { _lines, _arcs })
+                foreach (JObj curve in curves)
+                    if ((string)curve.Get("id") == id) return curve;
+            return null;
+        }
+
         public void AddConstraint(string type, IEnumerable<string> entityIds)
         {
             JArr ids = new JArr();
@@ -160,6 +267,12 @@ namespace Dutchman.Export
         }
 
         public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
+
+        /// <summary>Whether both write the same record apart from its id, so that one can stand for the other.</summary>
+        public bool SameRecord(SketchBuilder other)
+        {
+            return Json.Write(Build().Add("id", ""), false) == Json.Write(other.Build().Add("id", ""), false);
+        }
 
         public JObj Build()
         {

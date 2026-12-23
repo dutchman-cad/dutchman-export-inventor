@@ -8,12 +8,22 @@ namespace Dutchman.Export
     public sealed class Loop
     {
         public bool Outer;
+        public bool Trimmed; // a piece of an arc or circle keeps the whole curve's id
         public List<string> Curves = new List<string>();
         public List<double[]> Boundary = new List<double[]>();
         public double BoundaryError;
         public List<BoundaryPiece> Pieces = new List<BoundaryPiece>();
+        public SketchBuilder Sketch; // the sketch of the loop's splines; null when it has none
+        // For each spline id, whether the loop runs against the curve as the sketch has it.
+        public Dictionary<string, bool> Opposed = new Dictionary<string, bool>();
 
         public Loop(bool outer) { Outer = outer; }
+
+        /// <summary>See <see cref="SketchBuilder.StateReversed"/>.</summary>
+        public void StateReversed(Action<JArr> write)
+        {
+            if (Sketch != null) Sketch.StateReversed(this, write);
+        }
     }
 
     // Internal topology only; never serialized into the neutral model.
@@ -42,15 +52,79 @@ namespace Dutchman.Export
         {
             SourceValues values = new SourceValues();
             string[] fields = fold ? new[] { "bends", "stationary_face" }
-                : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
-            foreach (string field in fields)
-            {
-                string key = field;
-                values.Read(key, delegate { return read(key); });
-            }
+                : new[] { "profile_sketch_name", "profile_sketch", "profiles", "extent_kind", "distance_mm", "direction",
+                    "normal_flipped", "across_bends" };
+            ReadEach(values, read, "", fields);
             return values.Build();
         }
 
+        private static void ReadEach(SourceValues values, Func<string, object> read, string prefix, params string[] fields)
+        {
+            foreach (string field in fields)
+            {
+                string key = field;
+                values.Read(key, delegate { return read(prefix + key); });
+            }
+        }
+
+        // Only the refusal of a face on an existing sheet keeps source values. A first face doesn't.
+        public static bool KeepsJoinedFaceValues(string type, bool hasBody)
+        {
+            return type == "FaceFeature" && hasBody;
+        }
+
+        // read("bend") is null when Inventor made no bend. read("bend.<field>") gives the bend's own
+        // setting, and read("style.<field>") the active style's, asked for only when the bend says "default".
+        public static JObj JoinedFaceSourceValues(Func<string, object> read)
+        {
+            SourceValues face = new SourceValues();
+            // The profiles come before the sketch: reading them can set the direction of a sketch spline.
+            ReadEach(face, read, "", "operation", "profiles", "sketch");
+            face.ReadIfPresent("sketch_record", delegate { return read("sketch_record"); });
+            ReadEach(face, read, "", "thickness_mm", "flip");
+            face.ReadIfPresent("bend", delegate {
+                if (read("bend") == null) return null;
+                SourceValues bend = new SourceValues();
+                ReadEach(bend, read, "bend.", "feature", "radius_mm", "k_factor");
+                // BendDefinition_Edges doesn't say which state of the sheet its edges belong to. As with a flange,
+                // the edge before the face is looked for only with the end of part before the face
+                // (FaceFeature_SetEndOfPart), and these values never move it.
+                bend.Unread("edge", "Inventor gives BendDefinition.Edges here only after this face;"
+                    + " the end of part isn't moved to look at the sheet before it");
+                JArr fromStyle = new JArr();
+                foreach (string field in new[] { "relief_shape", "relief_width_mm", "relief_depth_mm" })
+                {
+                    string key = field;
+                    bend.Read(key, delegate {
+                        object value = read("bend." + key);
+                        if (!IsStyleDefault(value)) return value;
+                        value = read("style." + key);
+                        if (value == null || IsStyleDefault(value))
+                            throw new InvalidOperationException("the bend uses the style's value, and the active style has none");
+                        fromStyle.Add(key);
+                        return value;
+                    });
+                }
+                if (fromStyle.Count > 0) bend.Read("from_active_style", delegate { return fromStyle; });
+                return bend.Build();
+            });
+            return face.Build();
+        }
+
+        private static bool IsStyleDefault(object value)
+        {
+            return FlangeCompatibility.UsesStyle(value) || (value as string) == "kDefaultBendReliefShape";
+        }
+
+        // A bend table or a custom equation has no single K-factor to record.
+        public static double LinearKFactor(string method, Func<object> read)
+        {
+            if (method != "kLinearUnfoldMethod")
+                throw new InvalidOperationException("the unfold rule is not linear: " + method);
+            double k = Convert.ToDouble(read(), System.Globalization.CultureInfo.InvariantCulture);
+            if (!(k >= 0 && k <= 1)) throw new InvalidOperationException("the K-factor is not between 0 and 1");
+            return k;
+        }
 
         // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
         // The caller supplies the CAD property accessor so this diagnostic contract can
@@ -455,7 +529,9 @@ namespace Dutchman.Export
                 {
                     JArr curves = new JArr();
                     foreach (string c in l.Curves) curves.Add(c);
-                    loops.Add(new JObj().Add("outer", l.Outer).Add("curves", curves));
+                    JObj loop = new JObj().Add("outer", l.Outer).Add("curves", curves);
+                    l.StateReversed(delegate(JArr reversed) { loop.Add("reversed", reversed); });
+                    loops.Add(loop);
                 }
                 result.Add(new JObj().Add("loops", loops));
             }
@@ -954,6 +1030,86 @@ namespace Dutchman.Export
             foreach (string type in parentTypes)
                 if (Array.IndexOf(MirrorReplayable, type) < 0)
                     throw new InvalidOperationException("Mirror_features: mirrored " + type + " is not supported yet: no exact replay path");
+        }
+
+        /// <summary>
+        /// What was read of a refused mirror, for every refusal alike. It never decides replay support.
+        /// <paramref name="read"/> gives "origin" and "normal" (three numbers in Inventor's units), "compute_type",
+        /// and "count"; <paramref name="parent"/> gives "name" and "type" of a mirrored feature, counted from 1.
+        /// </summary>
+        public static JObj MirrorSourceValues(Func<string, object> read, Func<int, string, object> parent, JArr timeline)
+        {
+            SourceValues values = new SourceValues();
+            // MirrorPlane writes both halves; each is read alone, so one failure keeps the other.
+            JObj plane = new JObj();
+            object origin = values.Observe("plane.origin", delegate {
+                return MirrorPlane((double[])read("origin"), new[] { 0.0, 0, 1 }).Get("origin"); });
+            if (origin != null) plane.Add("origin", origin);
+            object normal = values.Observe("plane.normal", delegate {
+                double[] vector = (double[])read("normal");
+                JObj mapped = MirrorPlane(new double[3], vector);
+                // Also false for a normal that isn't a number.
+                double[] unit = Geo.Normalize(vector);
+                if (!(Math.Abs(Geo.Dot(unit, unit) - 1) < 1e-9))
+                    throw new InvalidOperationException("the normal has no direction");
+                return mapped.Get("normal"); });
+            if (normal != null) plane.Add("normal", normal);
+            if (plane.Items.Count > 0) values.Read("plane", delegate { return plane; });
+
+            values.Read("compute_type", delegate { return InventorName(read("compute_type")); });
+
+            object count = values.Observe("features", delegate {
+                int n = Convert.ToInt32(read("count"));
+                if (n < 1) throw new InvalidOperationException("the list of mirrored features is empty");
+                return n; });
+            if (count == null) return values.Build();
+            JArr features = new JArr();
+            for (int i = 1; i <= (int)count; i++)
+            {
+                int index = i;
+                string at = "features[" + i + "].";
+                // An entry stays in the list even when nothing of it could be read: the order counts.
+                JObj feature = new JObj();
+                object name = values.Observe(at + "name", delegate { return parent(index, "name"); });
+                object type = values.Observe(at + "type", delegate { return InventorName(parent(index, "type")); });
+                object id = values.Observe(at + "id", delegate {
+                    if (name == null) throw new InvalidOperationException("the name could not be read");
+                    if (object.Equals(type, "SurfaceBody"))
+                        throw new InvalidOperationException(name + " is a body, not a feature");
+                    return MirrorSourceId((string)name, timeline); });
+                if (id != null) feature.Add("id", id);
+                if (name != null) feature.Add("name", name);
+                if (type != null) feature.Add("type", type);
+                features.Add(feature);
+            }
+            values.Read("features", delegate { return features; });
+            return values.Build();
+        }
+
+        // A refused or suppressed source has an entry too, so it has an id here.
+        private static object MirrorSourceId(string name, JArr timeline)
+        {
+            object id = null;
+            int matches = 0;
+            foreach (object entry in timeline)
+            {
+                JObj item = entry as JObj;
+                if (item == null || Convert.ToString(item.Get("name")) != name) continue;
+                id = item.Get("id");
+                matches++;
+            }
+            if (matches == 0) throw new InvalidOperationException(name + " has no exported timeline entry");
+            if (matches > 1) throw new InvalidOperationException(name + " has " + matches + " timeline entries");
+            return id;
+        }
+
+        // Enum.ToString gives the bare number of a value it has no name for.
+        private static object InventorName(object value)
+        {
+            string name = (string)value;
+            if (!string.IsNullOrEmpty(name) && !char.IsLetter(name[0]))
+                throw new InvalidOperationException("Inventor has no name for the value " + name);
+            return string.IsNullOrEmpty(name) ? null : name;
         }
 
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)

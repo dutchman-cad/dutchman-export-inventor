@@ -9,8 +9,11 @@ namespace Dutchman.Export.Inv
     {
         private readonly Inventor.Application _app;
         private readonly TransientGeometry _tg;
-        private readonly ExportContext _ctx = new ExportContext();
-        private readonly JArr _timeline = new JArr();
+        // Ids, sketches, warnings, and the timeline. Source values are read into a state of their own.
+        private readonly ExportState _state = new ExportState();
+        private ExportContext _ctx { get { return _state.Context; } }
+        private JArr _timeline { get { return _state.Timeline; } }
+        private HashSet<string> _partialSketches { get { return _state.PartialSketches; } }
         private readonly string _snapshotFolder;
         private bool _hasBody;
         private int _newBodyOperations;
@@ -20,7 +23,6 @@ namespace Dutchman.Export.Inv
         private List<string> _extrudeTargets;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
-        private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app, string snapshotFolder = null)
         {
@@ -161,7 +163,8 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     return typeName == "RibFeature" ? ReadRib(f, name, suppressed)
-                        : typeName == "EmbossFeature" ? ReadEmboss(f, name, suppressed) : ReadLoft(f, name, suppressed);
+                        : typeName == "EmbossFeature" ? ReadEmboss(f, name, suppressed)
+                        : ReadLoft(f, name, suppressed).Add("source_values", LoftValues(f, suppressed));
                 }
                 catch (Exception ex)
                 {
@@ -329,7 +332,7 @@ namespace Dutchman.Export.Inv
             try
             {
                 UnitVector n = sk.PlanarEntityGeometry.Normal;
-                return Geo.Dot(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk)) < 0;
+                return Geo.NormalFlipped(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk));
             }
             catch (Exception ex) { throw new UnsupportedException("the sketch normal could not be read: " + ex.Message); }
         }
@@ -429,9 +432,9 @@ namespace Dutchman.Export.Inv
                     {
                         try
                         {
-                            loop.Curves.Add(sketch.AddProfileSpline(
+                            sketch.AddProfileSpline(loop,
                                 SketchCurveCompatibility.ReadProfile(curve, curveCode, false),
-                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity)));
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity));
                             ModelBuilder.AddNurbsBoundary(loop, SketchCurveCompatibility.ReadProfileData(curve, curveCode), 0);
                             straight = false;
                         }
@@ -479,6 +482,7 @@ namespace Dutchman.Export.Inv
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
+                                loop.Trimmed = true;
                                 needsPoints = true;
                             }
                         }
@@ -703,8 +707,126 @@ namespace Dutchman.Export.Inv
         // InternalName isn't on the documented Bend page; where Inventor has none, the name stays unread.
         private object BendName(object bend) { return SourceField(bend, "InternalName"); }
 
+        // The one planar sketch a contour flange's path is drawn on.
+        // ContourFlangeDefinition_Path.htm, Path_Item.htm, PathEntity_SketchEntity.htm, SketchEntity_Parent.htm.
+        private PlanarSketch ContourSketch(object path)
+        {
+            PlanarSketch sketch = null;
+            for (int i = 1; i <= CountOf(path); i++)
+            {
+                SketchEntity entity = SourceField(Indexed(path, i), "SketchEntity") as SketchEntity;
+                PlanarSketch plane = entity == null ? null : entity.Parent as PlanarSketch;
+                if (plane == null) throw new InvalidOperationException("Path item " + i + " is not on a planar sketch");
+                if (sketch != null && plane.Name != sketch.Name) throw new InvalidOperationException("the path spans several sketches");
+                sketch = plane;
+            }
+            if (sketch == null) throw new InvalidOperationException("the path is empty");
+            return sketch;
+        }
+
+        // A length setting of a bend or style: a parameter, a number in cm, or an expression.
+        private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
+        {
+            if (value == null) throw new InvalidOperationException("value is null");
+            string expression = value as string;
+            if (expression != null)
+                return FlangeCompatibility.ExpressionLengthMm("the size", expression,
+                    delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
+            return Units.CmToMm(value is IConvertible
+                ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : ParameterValue(value));
+        }
+
+        // The relief settings have the same names on BendOptions and on the sheet-metal style.
+        private static object ReliefSetting(SheetMetalComponentDefinition sheet, object source, string field)
+        {
+            if (field == "relief_shape") return EnumName(SheetSetting(source, "BendReliefShape"), "BendReliefShapeEnum");
+            object value = SheetSetting(source, field == "relief_width_mm" ? "BendReliefWidth" : "BendReliefDepth");
+            return FlangeCompatibility.UsesStyle(value) ? value : SheetLengthMm(sheet, value);
+        }
+
+        private static object SheetSetting(object source, string member)
+        {
+            object value = Property(source, member);
+            if (value == null) throw new InvalidOperationException(member + " is null");
+            return value;
+        }
+
+        // What Inventor says about a face that joins an existing sheet. Documented members only, from
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/<page>.htm:
+        // FaceFeature_BendFeature (Nothing when there is no bend), FaceFeatureDefinition (Profile, Direction,
+        // Operation, BendDefinition), BendDefinition (BendRadius, BendOptions, IsUnfoldMethodOverridden,
+        // UnfoldMethod, Edges), BendOptions (BendReliefShape, BendReliefWidth, BendReliefDepth),
+        // UnfoldMethod (UnfoldMethodType, kFactor), and SheetMetalComponentDefinition (Thickness,
+        // UnfoldMethod, ActiveSheetMetalStyle).
+        private JObj JoinedFaceValues(PartFeature feature, string id)
+        {
+            ExportContext aside = new ExportContext(id + "_sketch");
+            JObj record = null;
+            Func<FaceFeatureDefinition> face = delegate { return (FaceFeatureDefinition)((FaceFeature)feature).Definition; };
+            Func<BendDefinition> bend = delegate { return (BendDefinition)face().BendDefinition; };
+            Func<SheetMetalComponentDefinition> sheet = delegate { return (SheetMetalComponentDefinition)feature.Parent; };
+            JObj values = ModelBuilder.JoinedFaceSourceValues(delegate(string field) {
+                switch (field)
+                {
+                    case "operation": return EnumName(face().Operation, "PartFeatureOperationEnum");
+                    case "profiles":
+                        return _state.Aside<object>(aside, delegate {
+                            SketchBuilder sb; PlanarSketch sk;
+                            return ModelBuilder.Profiles(ReadProfile(face().Profile, out sb, out sk));
+                        });
+                    case "sketch":
+                        SketchBuilder read = _state.Aside<SketchBuilder>(aside, delegate {
+                            return SketchFor((PlanarSketch)face().Profile.Parent); });
+                        SketchBuilder exported;
+                        // An earlier feature may have put the very same record in the timeline.
+                        if (_ctx.SketchesByName.TryGetValue(read.Name, out exported) && read.SameRecord(exported))
+                        {
+                            read.ReferTo(exported);
+                            return exported.Id;
+                        }
+                        record = read.Build();
+                        return read.Id;
+                    case "sketch_record": return record;
+                    case "thickness_mm": return Units.CmToMm(ParameterValue(sheet().Thickness));
+                    case "flip":
+                        // As ReadSheetFace has it.
+                        string direction = Direction(face().Direction);
+                        if (direction == "symmetric") throw new InvalidOperationException("the face is symmetric about its sketch");
+                        return (direction == "negative") != InventorNormalFlipped((PlanarSketch)face().Profile.Parent);
+                    case "bend": return ((FaceFeature)feature).BendFeature;
+                    case "bend.feature": return ((FaceFeature)feature).BendFeature.Name;
+                    case "bend.radius_mm": return SheetLengthMm(sheet(), bend().BendRadius);
+                    case "bend.k_factor":
+                        object unfold = bend().IsUnfoldMethodOverridden
+                            ? (object)bend().UnfoldMethod : SheetSetting(sheet(), "UnfoldMethod");
+                        return ModelBuilder.LinearKFactor(
+                            EnumName(SheetSetting(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum"),
+                            delegate { return SheetSetting(unfold, "kFactor"); });
+                    case "bend.relief_shape":
+                    case "bend.relief_width_mm":
+                    case "bend.relief_depth_mm":
+                        return ReliefSetting(sheet(), bend().BendOptions, field.Substring("bend.".Length));
+                    case "style.relief_shape":
+                    case "style.relief_width_mm":
+                    case "style.relief_depth_mm":
+                        return ReliefSetting(sheet(), sheet().ActiveSheetMetalStyle, field.Substring("style.".Length));
+                    default: throw new InvalidOperationException("unknown source field " + field);
+                }
+            });
+            // The timeline's own copy of a sketch has these among the warnings already.
+            if (record != null)
+                foreach (string warning in aside.Warnings) ((JArr)values.Get("unread")).Add("sketch_record: " + warning);
+            return values;
+        }
+
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
+            if (ModelBuilder.KeepsJoinedFaceValues(type, _hasBody))
+            {
+                string id = _ctx.NextId();
+                return ModelBuilder.Unsupported(id, name, suppressed, type, reason)
+                    .Add("source_values", JoinedFaceValues(feature, id));
+            }
             if (type == "CutFeature" || type == "RefoldFeature" || type == "UnfoldFeature")
             {
                 JObj source = ModelBuilder.SheetSourceValues(type != "CutFeature", delegate(string key) {
@@ -729,6 +851,20 @@ namespace Dutchman.Export.Inv
                         SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(cut, "Profile.Parent"));
                         return sketch.Id;
                     }
+                    if (key == "profiles")
+                    {
+                        // CutDefinition_Profile.htm: the cut's own profile. Read and written as for an extrusion.
+                        // Profile_Item.htm, ProfilePath_AddsMaterial.htm. That it holds only the chosen regions, as an
+                        // extrusion's does, has not been tried in Inventor.
+                        // Read aside: it can turn or add a spline of the sketch that profile_sketch put in the export.
+                        return _state.SourceProfiles(delegate(out SketchBuilder read) {
+                            PlanarSketch planar;
+                            return ReadProfile((Profile)SourceField(cut, "Profile"), out read, out planar);
+                        });
+                    }
+                    // Profile_Parent.htm; the helper reads PlanarSketch_PlanarEntityGeometry.htm, Plane_Normal.htm,
+                    // and PlanarSketch_SketchToModelSpace.htm.
+                    if (key == "normal_flipped") return InventorNormalFlipped((PlanarSketch)SourceField(cut, "Profile.Parent"));
                     if (key == "extent_kind") return EnumName(SourceField(cut, "ExtentType"), "PartFeatureExtentEnum");
                     if (key == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(cut, "Extent.Distance")));
                     if (key == "direction") return EnumName(SourceField(cut, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
@@ -737,7 +873,25 @@ namespace Dutchman.Export.Inv
                 });
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
             }
-            if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature")
+            if (type == "MirrorFeature")
+            {
+                JObj source = MirrorValues(feature);
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
+            }
+            if (type == "LoftFeature")
+            {
+                // The section and rail sketches take their ids first, then this entry. The values add nothing.
+                LoftSourceValues.ExportSketches(feature,
+                    delegate(object section) { SketchBuilder sb; ReadSelectedProfile(section as Profile, out sb); },
+                    delegate(object rail) {
+                        // Only the sketch is wanted here; a rail given as a profile lists its curves one level down.
+                        Profile profile = rail as Profile;
+                        ReadLoftPath(profile != null && profile.Count == 1 ? (object)profile[1] : rail, "source rail");
+                    });
+                JObj loft = LoftValues(feature, suppressed);
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", loft);
+            }
+            if (type != "FlangeFeature" && type != "ContourFlangeFeature")
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
             SourceValues values = new SourceValues();
             object definition = null;
@@ -757,117 +911,206 @@ namespace Dutchman.Export.Inv
                         : path == "BendPosition" ? "BendPositionEnum"
                         : path.EndsWith("HeightDatumType") ? "HeightDatumTypeEnum"
                         : path.EndsWith("CornerReliefShape") ? "CornerReliefShapeEnum"
-                        : path.EndsWith("BendReliefShape") ? "BendReliefShapeEnum"
-                        : "LoftConditionEnum";
+                        : "BendReliefShapeEnum";
                     return EnumName(value, enumType);
                 });
             };
-            if (type == "LoftFeature")
+            // Beside a setting that only says "default": the active sheet-metal style's own value.
+            Action<string, string, string> resolved = delegate(string key, string path, string enumType) {
+                FlangeCompatibility.ReadStyleDefault(values, key, definition, path,
+                    delegate { return feature.Parent; },
+                    enumType == null ? (Func<object, string>)null : delegate(object value) { return EnumName(value, enumType); },
+                    delegate(string expression, string unit) {
+                        return ((SheetMetalComponentDefinition)feature.Parent).Parameters.GetValueFromExpression(expression, unit);
+                    });
+            };
+            field("bend_radius", "BendRadius", "mm");
+            field("auto_miter", "ApplyAutoMitering", "");
+            field("miter_gap", "MiterGap", "mm");
+            field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
+            resolved("corner_relief_shape", "CornerOptions.CornerReliefShape", "CornerReliefShapeEnum");
+            field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
+            resolved("corner_relief_size", "CornerOptions.CornerReliefSize", null);
+            field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
+            resolved("bend_relief_shape", "BendOptions.BendReliefShape", "BendReliefShapeEnum");
+            field("relief_width", "BendOptions.BendReliefWidth", "mm");
+            resolved("relief_width", "BendOptions.BendReliefWidth", null);
+            field("relief_depth", "BendOptions.BendReliefDepth", "mm");
+            resolved("relief_depth", "BendOptions.BendReliefDepth", null);
+            // https://help.autodesk.com/cloudhelp/2018/ENU/Inventor-API/files/BendOptions_MinimumRemnant.htm
+            field("relief_remnant", "BendOptions.MinimumRemnant", "mm");
+            resolved("relief_remnant", "BendOptions.MinimumRemnant", null);
+            values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
+            values.Read("k_factor", delegate {
+                object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
+                    ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
+                if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                    throw new InvalidOperationException("UnfoldMethod is not linear");
+                return Convert.ToDouble(Property(unfold, "kFactor"));
+            });
+            if (type == "FlangeFeature")
             {
-                field("closed", "Closed", "");
-                field("operation", "Operation", "name");
-                field("first_condition", "FirstSectionCondition", "name");
-                field("last_condition", "LastSectionCondition", "name");
-                values.Read("sections", delegate {
-                    object sections = SourceField(definition, "Sections");
-                    JArr result = new JArr();
-                    for (int i = 1; i <= CountOf(sections); i++)
-                    {
-                        SourceValues section = new SourceValues();
-                        Profile profile = Indexed(sections, i) as Profile;
-                        section.Read("profile", delegate {
-                            SketchBuilder sb;
-                            IList<Region> regions = ReadSelectedProfile(profile, out sb);
-                            JArr curves = new JArr();
-                            foreach (Region region in regions)
-                                foreach (Loop loop in region.Loops)
-                                    foreach (string curve in loop.Curves) curves.Add(curve);
-                            return new JObj().Add("sketch", sb.Id).Add("curves", curves);
-                        });
-                        result.Add(section.Build());
-                    }
-                    return result;
-                });
-                values.Read("rails", delegate {
-                    object rails = SourceField(definition, "LoftRails");
-                    JArr result = new JArr();
-                    for (int i = 1; i <= CountOf(rails); i++)
-                    {
-                        SourceValues rail = new SourceValues();
-                        int index = i;
-                        rail.Read("path", delegate { return ReadLoftPath(Property(Indexed(rails, index), "Rail"), "source rail " + index); });
-                        result.Add(rail.Build());
-                    }
-                    return result;
-                });
+                field("height_mm", "HeightExtent.Distance", "mm");
+                field("angle_deg", "FlangeAngle", "deg");
+                values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
+                values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
+                values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
             }
             else
             {
-                // Beside a setting that only says "default": the active sheet-metal style's own value.
-                Action<string, string, string> resolved = delegate(string key, string path, string enumType) {
-                    FlangeCompatibility.ReadStyleDefault(values, key, definition, path,
-                        delegate { return feature.Parent; },
-                        enumType == null ? (Func<object, string>)null : delegate(object value) { return EnumName(value, enumType); },
-                        delegate(string expression, string unit) {
-                            return ((SheetMetalComponentDefinition)feature.Parent).Parameters.GetValueFromExpression(expression, unit);
-                        });
-                };
-                field("bend_radius", "BendRadius", "mm");
-                field("auto_miter", "ApplyAutoMitering", "");
-                field("miter_gap", "MiterGap", "mm");
-                field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
-                resolved("corner_relief_shape", "CornerOptions.CornerReliefShape", "CornerReliefShapeEnum");
-                field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
-                resolved("corner_relief_size", "CornerOptions.CornerReliefSize", null);
-                field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
-                resolved("bend_relief_shape", "BendOptions.BendReliefShape", "BendReliefShapeEnum");
-                field("relief_width", "BendOptions.BendReliefWidth", "mm");
-                resolved("relief_width", "BendOptions.BendReliefWidth", null);
-                field("relief_depth", "BendOptions.BendReliefDepth", "mm");
-                resolved("relief_depth", "BendOptions.BendReliefDepth", null);
-                field("relief_remnant", "BendOptions.BendReliefRemnant", "mm");
-                // The documented name is MinimumRemnant:
-                // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/BendOptions_MinimumRemnant.htm
-                resolved("relief_remnant", "BendOptions.MinimumRemnant", null);
-                values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
-                values.Read("k_factor", delegate {
-                    object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
-                        ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
-                    if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
-                        throw new InvalidOperationException("UnfoldMethod is not linear");
-                    return Convert.ToDouble(Property(unfold, "kFactor"));
+                field("distance_mm", "DefaultWidthExtent.Distance", "mm");
+                field("width_direction", "ExtentDirection", "name");
+                values.Read("normal_flipped", delegate { return InventorNormalFlipped(ContourSketch(SourceField(definition, "Path"))); });
+                JObj path = null;
+                values.Read("path", delegate { return path = ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
+                values.Read("thickness_side", delegate {
+                    if (path == null) throw new InvalidOperationException("the path is unread");
+                    return ContourThicknessSide(feature, path);
                 });
-                if (type == "FlangeFeature")
-                {
-                    field("height_mm", "HeightExtent.Distance", "mm");
-                    field("angle_deg", "FlangeAngle", "deg");
-                    values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
-                    values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
-                    values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
-                }
-                else
-                {
-                    field("distance_mm", "DefaultWidthExtent.Distance", "mm");
-                    field("width_direction", "ExtentDirection", "name");
-                    values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
-                }
-                // Never move the end of part for these values: it belongs to the person's open part.
-                if (type == "FlangeFeature")
-                    values.Read("edges", delegate {
-                        if (_flangeEdges == null) throw new InvalidOperationException("the flange was refused before its edges were read");
-                        return _flangeEdges;
-                    });
-                else
-                    values.Read("edges", delegate {
-                        object edges = ((ContourFlangeFeature)feature).Definition.Edges;
-                        if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
-                        JArr result = new JArr();
-                        for (int i = 1; i <= CountOf(edges); i++) result.Add(EdgeValues((Edge)Indexed(edges, i)));
-                        return result;
-                    });
+                values.Read("relief", delegate {
+                    return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent);
+                });
+                values.Read("width_extent", delegate {
+                    ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
+                    return ContourWidthExtent(new SourceValues(), delegate { return contour.DefaultWidthExtentType; },
+                        delegate { return contour.DefaultWidthExtent; }, contour);
+                });
             }
+            // Never move the end of part for these values: it belongs to the person's open part.
+            if (type == "FlangeFeature")
+                values.Read("edges", delegate {
+                    if (_flangeEdges == null) throw new InvalidOperationException("the flange was refused before its edges were read");
+                    return _flangeEdges;
+                });
+            else
+                values.Read("edges", delegate {
+                    object edges = ((ContourFlangeFeature)feature).Definition.Edges;
+                    if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
+                    return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeValues((Edge)Indexed(edges, i)); });
+                });
+            if (type == "ContourFlangeFeature")
+                values.Read("edge_width_extents", delegate {
+                    ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
+                    object edges = contour.Edges;
+                    if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
+                    return ContourFlangeCompatibility.Each(CountOf(edges), delegate(int i) { return EdgeWidthExtent(contour, (Edge)Indexed(edges, i)); });
+                });
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
             return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
+        }
+
+        // One attachment edge's width extent, in the same form as the whole feature's.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtentType.htm
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_GetWidthExtent.htm
+        private static JObj EdgeWidthExtent(ContourFlangeDefinition contour, Edge edge)
+        {
+            SourceValues values = new SourceValues();
+            values.Read("override", delegate {
+                bool hasOverride;
+                contour.GetWidthExtentType(edge, out hasOverride);
+                return hasOverride;
+            });
+            return ContourWidthExtent(values, delegate {
+                bool hasOverride;
+                return contour.GetWidthExtentType(edge, out hasOverride);
+            }, delegate { return contour.GetWidthExtent(edge); }, null);
+        }
+
+        private static JObj ContourWidthExtent(SourceValues values, Func<object> kind, Func<object> extent, object definition)
+        {
+            return ContourFlangeCompatibility.WidthExtent(values, delegate { return EnumName(kind(), "PartFeatureExtentEnum"); },
+                extent, definition, delegate(object value) { return EnumName(value, "PartFeatureExtentDirectionEnum"); }, ExtentEntity);
+        }
+
+        // What an extent is measured from: a vertex, a work point, a flat face, or a work plane.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeDefinition_SetWidthOffsetWidthExtent.htm
+        private static object ExtentEntity(object source)
+        {
+            Vertex vertex = source as Vertex;
+            WorkPoint workPoint = source as WorkPoint;
+            Point point = vertex != null ? vertex.Point : workPoint != null ? workPoint.Point : null;
+            if (point != null) return new JObj().Add("kind", "point").Add("point", Units.Point3Mm(point.X, point.Y, point.Z));
+            Face face = source as Face;
+            WorkPlane workPlane = source as WorkPlane;
+            Plane plane = face != null ? face.Geometry as Plane : workPlane != null ? workPlane.Plane : null;
+            if (plane == null) throw new InvalidOperationException("the entity is not a readable vertex, work point, flat face, or work plane");
+            return new JObj().Add("kind", "plane")
+                .Add("point", Units.Point3Mm(plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z))
+                .Add("normal", Units.Vector3(plane.Normal.X, plane.Normal.Y, plane.Normal.Z));
+        }
+
+        // Measured from the feature's faces; ContourFlangeCompatibility.ThicknessSide says why and what the names mean.
+        // https://help.autodesk.com/cloudhelp/2022/ENU/Inventor-API/files/ContourFlangeFeature_Faces.htm
+        private string ContourThicknessSide(PartFeature f, JObj path)
+        {
+            SketchBuilder sketch = null;
+            foreach (SketchBuilder candidate in _ctx.SketchesByName.Values)
+                if (candidate.Id == (string)path.Get("sketch")) sketch = candidate;
+            if (sketch == null) throw new InvalidOperationException("the path's sketch is unread");
+            List<JObj> curves = new List<JObj>();
+            foreach (string id in (JArr)path.Get("curves"))
+            {
+                JObj curve = sketch.LineOrArc(id);
+                if (curve == null) throw new InvalidOperationException("path curve " + id + " is not a line or arc");
+                curves.Add(curve);
+            }
+            List<double[][]> planes = new List<double[][]>(), cylinders = new List<double[][]>();
+            foreach (Face face in f.Faces)
+            {
+                object geometry = face.Geometry;
+                Plane plane = geometry as Plane;
+                Cylinder cylinder = geometry as Cylinder;
+                if (plane != null) planes.Add(new[] { Coordinates(plane.RootPoint), Coordinates(plane.Normal) });
+                else if (cylinder != null) cylinders.Add(new[] { Coordinates(cylinder.BasePoint),
+                    Coordinates(cylinder.AxisVector), new[] { cylinder.Radius } });
+            }
+            double thickness = Units.CmToMm(ParameterValue(Property(f.Parent, "Thickness")));
+            return ContourFlangeCompatibility.ThicknessSide(sketch.Plane, curves, thickness, planes, cylinders);
+        }
+
+        // The relief that applies: the sheet style's value wherever the flange says "default".
+        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet)
+        {
+            object bend = d.BendOptions;
+            if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
+            object style = sheet.ActiveSheetMetalStyle;
+            if (style == null) throw new UnsupportedException("ContourFlange_style: ActiveSheetMetalStyle is null");
+            return FlangeCompatibility.ResolveRelief(
+                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
+                delegate(string field) { return Property(bend, field); },
+                delegate(string field) { return Property(style, field); },
+                delegate(object value) {
+                    string expression = value as string;
+                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
+                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                });
+        }
+
+        // Members as documented in the Inventor API reference, https://help.autodesk.com/cloudhelp/2025/ENU/Inventor-API/files/:
+        //   MirrorFeatureDefinition.htm: MirrorPlaneEntity (a planar face or a work plane), ParentFeatures, ComputeType
+        //   PatternComputeTypeEnum.htm, WorkPlane_Plane.htm, Plane.htm (RootPoint, Normal)
+        // MirrorFeatureDefinition came with Inventor 2017. FeatureInput also looks on the feature itself, as ReadMirror
+        // does for Inventor 2016.
+        private JObj MirrorValues(PartFeature feature)
+        {
+            return ModelBuilder.MirrorSourceValues(delegate(string field) {
+                if (field == "compute_type")
+                    return EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
+                if (field == "count") return CountOf(EdgeCompatibility.FeatureInput(feature, "ParentFeatures"));
+                if (field != "origin" && field != "normal") throw new InvalidOperationException("unknown source field " + field);
+                object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
+                Face face = entity as Face;
+                // Not WorkPlaneGeometry: it gives up on the whole plane when one half can't be read.
+                Plane plane = (entity is WorkPlane ? Property(entity, "Plane") : face == null ? null : face.Geometry) as Plane;
+                if (plane == null) throw new InvalidOperationException("expected a work plane or planar face");
+                return field == "origin" ? Coordinates(plane.RootPoint) : Coordinates(plane.Normal);
+            }, delegate(int index, string field) {
+                object parent = Indexed(EdgeCompatibility.FeatureInput(feature, "ParentFeatures"), index);
+                if (field == "name") return Convert.ToString(Property(parent, "Name"));
+                if (field != "type") throw new InvalidOperationException("unknown source field " + field);
+                return parent is SurfaceBody ? "SurfaceBody"
+                    : TypeName((ObjectTypeEnum)Enum.ToObject(typeof(ObjectTypeEnum), Property(parent, "Type")));
+            }, _timeline);
         }
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)
@@ -941,19 +1184,7 @@ namespace Dutchman.Export.Inv
             if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
-            object bend = d.BendOptions;
-            if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
-            object style = sheet.ActiveSheetMetalStyle;
-            if (style == null) throw new UnsupportedException("ContourFlange_style: ActiveSheetMetalStyle is null");
-            JObj rule = FlangeCompatibility.ResolveRelief(
-                EnumName(Property(bend, "BendReliefShape"), "BendReliefShapeEnum"),
-                delegate(string field) { return Property(bend, field); },
-                delegate(string field) { return Property(style, field); },
-                delegate(object value) {
-                    string expression = value as string;
-                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
-                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
-                });
+            JObj rule = ContourRelief(d, sheet);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))
@@ -964,6 +1195,10 @@ namespace Dutchman.Export.Inv
                 .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
                 .Add("symmetric", direction == "symmetric")
                 .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
+            // An observation beside the replay: the emitter and the script don't use it.
+            SourceValues observed = SourceValues.OnReplayedFeature();
+            observed.Read("thickness_side", delegate { return ContourThicknessSide(f, item); });
+            item.Add("source_values", observed.Build());
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2354,6 +2589,127 @@ namespace Dutchman.Export.Inv
             return LoftWallCompatibility.Rail(builder.Id, curves);
         }
 
+        // What the documented API gives about a loft, whether or not the loft can be exported.
+        private JObj LoftValues(PartFeature feature, bool suppressed)
+        {
+            return LoftSourceValues.Read(feature, new LoftSourceHost {
+                EnumName = EnumName,
+                Profile = delegate(object section) {
+                    return _state.SourceSection(delegate(out SketchBuilder sb) {
+                        return ReadSelectedProfile((Profile)section, out sb);
+                    });
+                },
+                Path = ReadSourcePath,
+                Curve = delegate(object entity) {
+                    SketchEntity curve = entity as SketchEntity;
+                    if (curve == null) throw new InvalidOperationException("the map point is not on a planar sketch curve");
+                    return _state.SourceCurve(delegate { return SourceSketch(curve); },
+                        delegate(SketchBuilder sb) { return SourceCurve(sb, curve); });
+                },
+                ResultNote = delegate {
+                    if (suppressed) return "the loft is suppressed, so it has no result";
+                    string later = ActiveFeatureAfter(feature);
+                    return later == null ? null : later + " comes after the loft and may have changed its result;"
+                        + " the end of part isn't moved to measure before it";
+                }
+            });
+        }
+
+        // The name of the first unsuppressed feature after this one, or null when there is none.
+        private string ActiveFeatureAfter(PartFeature feature)
+        {
+            bool found = false;
+            for (int i = 1; i <= _partDefinition.Features.Count; i++)
+            {
+                PartFeature other = _partDefinition.Features[i];
+                if (found && !other.Suppressed) return other.Name;
+                if (other.Name == feature.Name) found = true;
+            }
+            if (!found) throw new InvalidOperationException("the loft is not in the part's feature list");
+            return null;
+        }
+
+        // A sketch with curves that can't be exported still gives the ones that can.
+        private SketchBuilder SourceSketch(SketchEntity curve)
+        {
+            PlanarSketch planar = curve.Parent as PlanarSketch;
+            if (planar == null) throw new InvalidOperationException("the curve is not on a planar sketch");
+            bool before = _profileOnly;
+            _profileOnly = true;
+            try { return SketchFor(planar); }
+            finally { _profileOnly = before; }
+        }
+
+        private static string SourceCurve(SketchBuilder sb, SketchEntity curve)
+        {
+            string key = KeyOf(curve);
+            string id = key != null ? sb.Find(key)
+                : sb.FindSpline(SketchCurveCompatibility.Read(curve, TypeName(curve.Type)));
+            if (id == null) throw new InvalidOperationException("the curve is not in the exported sketch " + sb.Name);
+            return id;
+        }
+
+        // LoftRails_Add.htm: a rail can be a Profile. Its entities may be pieces of longer sketch curves.
+        private static string SourceCurve(SketchBuilder sb, ProfileEntity entity)
+        {
+            object curve = entity.Curve;
+            if (curve == null) throw new InvalidOperationException("ProfileEntity.Curve is null");
+            int code = (int)entity.CurveType;
+            string id;
+            if (code == 5254 || code == 5255 || code == 5256)
+                id = sb.FindSpline(SketchCurveCompatibility.ReadProfile(curve, code, false));
+            else
+            {
+                string type = EnumName(entity.CurveType, "Curve2dTypeEnum"), key;
+                if (type == "kLineSegmentCurve2d")
+                {
+                    LineSegment2d line = (LineSegment2d)curve;
+                    key = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
+                }
+                else if (type == "kCircularArcCurve2d")
+                {
+                    Arc2d arc = (Arc2d)curve;
+                    key = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius,
+                        arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                }
+                else if (type == "kCircleCurve2d")
+                {
+                    Circle2d circle = (Circle2d)curve;
+                    key = SketchBuilder.CircleKey(circle.Center.X, circle.Center.Y, circle.Radius);
+                }
+                else throw new InvalidOperationException("ProfileEntity.CurveType: " + type);
+                id = sb.Find(key);
+            }
+            if (id == null) throw new InvalidOperationException("the path uses only a piece of a curve of " + sb.Name);
+            return id;
+        }
+
+        private JObj ReadSourcePath(object item)
+        {
+            return _state.SourcePath(delegate(IList<string> curves) { return ReadSourceCurves(item, curves); });
+        }
+
+        private SketchBuilder ReadSourceCurves(object item, IList<string> curves)
+        {
+            SketchBuilder sb = null;
+            Profile profile = item as Profile;
+            if (profile != null && profile.Count != 1)
+                throw new InvalidOperationException("the path has " + profile.Count + " separate parts");
+            object entities = profile != null ? (object)profile[1] : item;
+            int count = CountOf(entities);
+            for (int i = 1; i <= count; i++)
+            {
+                object entry = Indexed(entities, i);
+                SketchEntity entity = Property(entry, "SketchEntity") as SketchEntity;
+                if (entity == null) throw new InvalidOperationException("the path has a curve that is not on a planar sketch");
+                SketchBuilder current = SourceSketch(entity);
+                if (sb != null && current != sb) throw new InvalidOperationException("the path uses more than one sketch");
+                sb = current;
+                curves.Add(profile != null ? SourceCurve(sb, (ProfileEntity)entry) : SourceCurve(sb, entity));
+            }
+            return sb;
+        }
+
         private IList<Region> ReadSelectedProfile(Profile profile, out SketchBuilder sb)
         {
             PlanarSketch sk;
@@ -2522,6 +2878,7 @@ namespace Dutchman.Export.Inv
                 profiles.Add(region.Loops[0].Curves);
             }
             JObj item = LoftWallCompatibility.Emboss(_ctx.NextId(), name, suppressed, sb.Id, profiles, faceCm, depth, mode);
+            LoftWallCompatibility.EmbossReversed(item, regions);
             if (!suppressed) _hasBody = true;
             return item;
         }
