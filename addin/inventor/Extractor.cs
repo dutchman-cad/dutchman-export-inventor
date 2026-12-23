@@ -87,6 +87,7 @@ namespace Dutchman.Export.Inv
                 string name = "feature" + i;
                 string typeName = "Unknown";
                 _flangeEdges = null; // never list an earlier flange's edges
+                _foldBends = null;
                 bool suppressed = false;
                 try
                 {
@@ -655,6 +656,8 @@ namespace Dutchman.Export.Inv
         // All attachment edges of the flange being read, or null until every one has been read.
         // A refused flange lists them in its source values without another rollback.
         private JArr _flangeEdges;
+        // The bends of the refused unfold or refold, seen while its own read had the end of part moved.
+        private List<FoldBendReading> _foldBends;
 
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
         {
@@ -697,41 +700,40 @@ namespace Dutchman.Export.Inv
                 .Add("end", Units.Point3Mm(end[0], end[1], end[2]));
         }
 
+        // InternalName isn't on the documented Bend page; where Inventor has none, the name stays unread.
+        private object BendName(object bend) { return SourceField(bend, "InternalName"); }
+
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
-            if (type == "CutFeature" || type == "RefoldFeature")
+            if (type == "CutFeature" || type == "RefoldFeature" || type == "UnfoldFeature")
             {
-                JObj source = ModelBuilder.SheetSourceValues(type == "RefoldFeature", delegate(string field) {
-                    if (field == "bends")
+                JObj source = ModelBuilder.SheetSourceValues(type != "CutFeature", delegate(string key) {
+                    if (key == "bends")
                     {
-                        object bends = SourceField(feature, "Bends");
-                        JArr result = new JArr();
-                        for (int i = 1; i <= CountOf(bends); i++)
-                        {
-                            SourceValues bend = new SourceValues();
-                            int index = i;
-                            bend.Read("name", delegate { return SourceField(Indexed(bends, index), "InternalName"); });
-                            result.Add(bend.Build());
-                        }
-                        return result;
+                        // UnfoldFeature_Bends.htm, RefoldFeature_Bends.htm: the bends this feature unfolded or refolded.
+                        object bends = null;
+                        return FoldBendValues.Values(
+                            delegate { bends = SourceField(feature, "Bends"); return CountOf(bends); },
+                            delegate(int i) { return BendName(Indexed(bends, i)); },
+                            delegate(int i) { return FoldBendReader.Source((Bend)Indexed(bends, i)); }, _foldBends);
                     }
-                    if (field == "stationary_face")
+                    if (key == "stationary_face")
                     {
                         Point point = (Point)SourceField(feature, "StationaryFace.PointOnFace");
                         return Units.Point3Mm(point.X, point.Y, point.Z);
                     }
-                    object definition = SourceField(feature, "Definition");
-                    if (field == "profile_sketch_name") return SourceField(definition, "Profile.Parent.Name");
-                    if (field == "profile_sketch")
+                    object cut = SourceField(feature, "Definition");
+                    if (key == "profile_sketch_name") return SourceField(cut, "Profile.Parent.Name");
+                    if (key == "profile_sketch")
                     {
-                        SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(definition, "Profile.Parent"));
+                        SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(cut, "Profile.Parent"));
                         return sketch.Id;
                     }
-                    if (field == "extent_kind") return EnumName(SourceField(definition, "ExtentType"), "PartFeatureExtentEnum");
-                    if (field == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(definition, "Extent.Distance")));
-                    if (field == "direction") return EnumName(SourceField(definition, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
-                    if (field == "across_bends") return (bool)SourceField(definition, "CutAcrossBends");
-                    throw new InvalidOperationException("unknown source field " + field);
+                    if (key == "extent_kind") return EnumName(SourceField(cut, "ExtentType"), "PartFeatureExtentEnum");
+                    if (key == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(cut, "Extent.Distance")));
+                    if (key == "direction") return EnumName(SourceField(cut, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
+                    if (key == "across_bends") return (bool)SourceField(cut, "CutAcrossBends");
+                    throw new InvalidOperationException("unknown source field " + key);
                 });
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
             }
@@ -1179,6 +1181,7 @@ namespace Dutchman.Export.Inv
             Face stationary;
             List<Bend> selected = null;
             List<int> selectedIds = null;
+            List<Bend> unfoldBends = new List<Bend>();
             try
             {
                 if (refold)
@@ -1202,21 +1205,25 @@ namespace Dutchman.Export.Inv
                     SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)feature.Parent;
                     selectedIds = SheetFoldCompatibility.ReadUnfold<Bend>(
                         delegate { return unfold.Bends.Count; },
-                        delegate(int i) { return unfold.Bends[i]; },
+                        delegate(int i) { Bend bend = unfold.Bends[i]; unfoldBends.Add(bend); return bend; },
                         delegate {
                             List<Bend> bends = new List<Bend>();
                             foreach (Bend bend in sheet.Bends) bends.Add(bend);
                             return bends;
                         }, laterRefold, delegate { feature.SetEndOfPart(false); },
-                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); });
+                        delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
+                        delegate {
+                            _foldBends = FoldBendValues.See<Bend>(FoldBendReading.AfterFeature,
+                                delegate { return unfold.Bends.Count; }, delegate(int i) { return unfold.Bends[i]; },
+                                BendName, FoldBendReader.Source, null);
+                        });
                 }
             }
             catch (Exception ex)
             {
                 throw new UnsupportedException(name + ": " + ex.Message);
             }
-            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
-                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+            Func<JObj> read = delegate {
                     if (stationary == null || stationary.SurfaceType != SurfaceTypeEnum.kPlaneSurface)
                         throw new UnsupportedException("unfold/refold requires a planar stationary face");
                     SurfaceBody body = stationary.SurfaceBody;
@@ -1245,7 +1252,32 @@ namespace Dutchman.Export.Inv
                         .Add("all_bends", true).Add("body", body.Name)
                         .Add("fixed", new JArr(Units.CmToMm(point.X),
                             Units.CmToMm(point.Y), Units.CmToMm(point.Z)));
+                };
+            return EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    try { return read(); }
+                    catch (Exception)
+                    {
+                        // The end of part is before the feature right now, so its bends stand as it finds them.
+                        _foldBends = refold
+                            ? FoldBendValues.See<Bend>(FoldBendReading.BeforeFeature, delegate { return selected.Count; },
+                                delegate(int i) { return selected[i - 1]; }, BendName, FoldBendReader.Source, null)
+                            : SeeBendsBeforeUnfold((SheetMetalComponentDefinition)feature.Parent, unfoldBends, selectedIds);
+                        throw;
+                    }
                 });
+        }
+
+        private List<FoldBendReading> SeeBendsBeforeUnfold(SheetMetalComponentDefinition sheet, List<Bend> picked, List<int> ids)
+        {
+            List<Bend> part = new List<Bend>();
+            try { foreach (Bend bend in sheet.Bends) part.Add(bend); }
+            catch (Exception) { part.Clear(); } // then each selected bend answers for itself
+            bool byPosition;
+            return FoldBendValues.See<Bend>(FoldBendReading.BeforeFeature, delegate { return picked.Count; },
+                delegate(int i) { return FoldBendValues.BendBefore<Bend>(picked[i - 1], ids[i - 1], part, out byPosition); },
+                BendName, FoldBendReader.Source,
+                delegate(int i) { FoldBendValues.BendBefore<Bend>(picked[i - 1], ids[i - 1], part, out byPosition); return byPosition; });
         }
 
         private JObj ReadHem(HemFeature feature, string name, bool suppressed)

@@ -1275,8 +1275,191 @@ namespace Dutchman.Export.Tests
             { return new object[0].GetEnumerator(); }
         }
 
+        // A bend about the X axis through (0, 1, 2) cm: inner radius 0.1, outer 0.3, 4 cm long.
+        // Flat, it lies in the plane z = 2 with its bend lines at y = 1 and y = 1.5.
+        private sealed class FakeBend
+        {
+            public string Name;
+            public double Degrees = 90, Shift;
+            public bool Flat, Dead, NoBack, NoFrontEdges, CutSlot, Kinked;
+
+            private static double[] On(double x, double radius, double angle)
+            { return new[] { x, 1 + radius * Math.Cos(angle), 2 + radius * Math.Sin(angle) }; }
+
+            private static FoldBendEdge Line(double[] a, double[] b, double[] normal)
+            { return new FoldBendEdge { Start = a, End = b, NeighborNormal = normal }; }
+
+            private FoldBendFace Face(double radius, bool noEdges)
+            {
+                double end = Degrees * Math.PI / 180;
+                return new FoldBendFace
+                {
+                    Surface = delegate {
+                        if (Flat) return new FoldBendSurface { Flat = true, Direction = new[] { 0.0, 0.0, 1.0 } };
+                        return new FoldBendSurface { Point = new[] { 7.0, 1.0, 2.0 }, Direction = new[] { 1.0, 0.0, 0.0 }, Radius = radius };
+                    },
+                    PointOnFace = delegate { return On(Shift + 1, radius, end * 0.4); },
+                    StraightEdges = delegate {
+                        if (noEdges) throw new InvalidOperationException("Edges failed");
+                        List<FoldBendEdge> edges = new List<FoldBendEdge>();
+                        double[] up = new[] { 0.0, 0.0, 1.0 };
+                        if (Flat)
+                        {
+                            edges.Add(Line(new[] { Shift, 1.0, 2.0 }, new[] { Shift + 4, 1.0, 2.0 }, up));
+                            edges.Add(Line(new[] { Shift, 1.5, 2.0 }, new[] { Shift + 4, 1.5, 2.0 }, up));
+                            edges.Add(Line(new[] { Shift, 1.0, 2.0 }, new[] { Shift, 1.5, 2.0 }, new[] { 1.0, 0.0, 0.0 }));
+                            return edges;
+                        }
+                        edges.Add(Line(On(Shift, radius, 0), On(Shift + 4, radius, 0), new[] { 0.0, 1.0, 0.0 }));
+                        double[] far = new[] { 0.0, Math.Cos(end), Math.Sin(end) };
+                        edges.Add(Line(On(Shift, radius, end), On(Shift + 4, radius, end), Kinked ? new[] { 1.0, 0.0, 0.0 } : far));
+                        edges.Add(Line(On(Shift, radius, end), On(Shift + 4, radius, end), null)); // goes on curved
+                        // The wall of a slot cut in the bend runs along the axis too, but square to the sheet.
+                        double half = end / 2;
+                        if (CutSlot) edges.Add(Line(On(Shift + 1, radius, half), On(Shift + 2, radius, half),
+                            new[] { 0.0, -Math.Sin(half), Math.Cos(half) }));
+                        return edges;
+                    }
+                };
+            }
+
+            public FoldBendSource Source()
+            {
+                if (Dead) throw new InvalidOperationException("the bend is gone");
+                return new FoldBendSource
+                {
+                    Flat = delegate { return Flat; },
+                    Front = delegate { return new[] { Face(0.3, NoFrontEdges) }; },
+                    Back = delegate {
+                        if (NoBack) throw new InvalidOperationException("BackFaces failed");
+                        return new[] { Face(0.1, false) };
+                    }
+                };
+            }
+        }
+
+        private static object FakeName(FakeBend bend)
+        {
+            if (bend.Dead) throw new InvalidOperationException("the bend is gone");
+            return bend.Name;
+        }
+
+        private static List<FoldBendReading> SeeFakes(string state, params FakeBend[] bends)
+        {
+            return FoldBendValues.See<FakeBend>(state, delegate { return bends.Length; }, delegate(int i) { return bends[i - 1]; },
+                FakeName, delegate(FakeBend b) { return b.Source(); }, null);
+        }
+
+        // What the add-in builds for a refused unfold or refold, with stand-ins for Inventor's bends.
+        private static JObj FoldSource(FakeBend[] finished, IList<FoldBendReading> seen, Func<object> stationary)
+        {
+            return ModelBuilder.SheetSourceValues(true, delegate(string field) {
+                if (field == "stationary_face") return stationary();
+                return FoldBendValues.Values(delegate { return finished.Length; }, delegate(int i) { return FakeName(finished[i - 1]); },
+                    delegate(int i) { return finished[i - 1].Source(); }, seen);
+            });
+        }
+
+        private static JObj BendOf(JObj source, int index) { return (JObj)((JArr)source.Get("bends"))[index]; }
+        private static string Unread(JObj values) { return W(values.Get("unread")); }
+
+        private static void FoldBendTests()
+        {
+            Func<object> face = delegate { return Units.Point3Mm(1, 2, 3); };
+
+            // All bends: a later refusal still lists each one, in Inventor's order.
+            FakeBend first = new FakeBend { Name = "B1" }, second = new FakeBend { Name = "B2", Degrees = 60, Shift = 10 };
+            JObj all = FoldSource(new[] { second, first }, SeeFakes(FoldBendReading.BeforeFeature, second, first), face);
+            Check(((JArr)all.Get("bends")).Count == 2 && Unread(all) == "[]", "all bends are listed");
+            Check((string)BendOf(all, 0).Get("name") == "B2" && (string)BendOf(all, 1).Get("name") == "B1", "Inventor's bend order stays");
+            Check(W(all.Get("stationary_face")) == "[10,20,30]", "stationary face in millimeters");
+            JObj bend = BendOf(all, 1);
+            Check(W(bend) == "{\"replayable\":false,\"name\":\"B1\",\"positions_from\":\"before_feature\",\"flat\":false,"
+                + "\"axis\":{\"point\":[70,10,20],\"direction\":[1,0,0]},"
+                + "\"front_edges\":[{\"start\":[0,13,20],\"end\":[40,13,20]},{\"start\":[0,10,23],\"end\":[40,10,23]}],"
+                + "\"back_edges\":[{\"start\":[0,11,20],\"end\":[40,11,20]},{\"start\":[0,10,21],\"end\":[40,10,21]}],"
+                + "\"angle_deg\":90,\"inner_radius_mm\":1,\"unread\":[]}", "a folded bend keeps its geometry: " + W(bend));
+            Near((double)BendOf(all, 0).Get("angle_deg"), 60, "second bend angle");
+            foreach (double degrees in new[] { 5.0, 135.0, 180.0, 270.0 })
+                Near((double)BendOf(FoldSource(new[] { new FakeBend { Name = "B", Degrees = degrees } }, null, face), 0).Get("angle_deg"),
+                    degrees, "bend angle " + degrees);
+
+            // Selected bends: only those, and an unfold whose list a later refold emptied.
+            JObj picked = FoldSource(new FakeBend[0], SeeFakes(FoldBendReading.BeforeFeature, second), face);
+            Check(((JArr)picked.Get("bends")).Count == 1 && (string)BendOf(picked, 0).Get("name") == "B2"
+                && Unread(BendOf(picked, 0)) == "[]", "a consumed selection is kept from before the feature");
+            Check(W(FoldSource(new FakeBend[0], null, face).Get("bends")) == "[]", "an empty list isn't filled with every bend");
+
+            // The selection itself couldn't be read: the readable bends still come from the finished part.
+            FakeBend dead = new FakeBend { Name = "B3", Dead = true };
+            JObj broken = FoldSource(new[] { first, dead, second }, null, face);
+            Check(((JArr)broken.Get("bends")).Count == 3 && Unread(broken) == "[]", "an unreadable bend keeps its place");
+            JObj lost = BendOf(broken, 1);
+            foreach (string key in new[] { "name", "flat", "axis", "front_edges", "back_edges", "angle_deg", "inner_radius_mm" })
+                Check(!lost.Has(key) && Unread(lost).Contains("\"" + key + ": the bend is gone\""), "unread bend names " + key);
+            foreach (int i in new[] { 0, 2 })
+                Check(Unread(BendOf(broken, i)) == "[]" && (string)BendOf(broken, i).Get("positions_from") == "finished_part", "other bends survive");
+
+            // No stationary face.
+            JObj faceless = FoldSource(new[] { first }, null, delegate { return EdgeCompatibility.Property(null, "PointOnFace"); });
+            Check(!faceless.Has("stationary_face") && Unread(faceless).Contains("stationary_face: cannot read PointOnFace from a null object")
+                && Unread(BendOf(faceless, 0)) == "[]", "no stationary face keeps the bends");
+
+            // A refold keeps its names and face. Its bends are flat before it, and fold in the finished part.
+            JObj refold = FoldSource(new[] { first }, SeeFakes(FoldBendReading.BeforeFeature, new FakeBend { Name = "other", Flat = true }), face);
+            JObj flat = BendOf(refold, 0);
+            Check((string)flat.Get("name") == "B1" && W(refold.Get("stationary_face")) == "[10,20,30]", "refold name and face stay");
+            Check((bool)flat.Get("flat") && !flat.Has("axis") && Unread(flat) == "[\"axis: the bend is flat here\"]", "a flat bend has no axis");
+            Check(W(flat.Get("front_edges")) == "[{\"start\":[0,10,20],\"end\":[40,10,20]},{\"start\":[0,15,20],\"end\":[40,15,20]}]",
+                "flat bend lines without the bend's ends: " + W(flat.Get("front_edges")));
+            Near((double)flat.Get("angle_deg"), 90, "a flat bend's angle comes from the finished part");
+            Near((double)flat.Get("inner_radius_mm"), 1, "a flat bend's radius comes from the finished part");
+            JObj stillFlat = BendOf(FoldSource(new[] { new FakeBend { Name = "B1", Flat = true } }, null, face), 0);
+            Check(!stillFlat.Has("angle_deg") && !stillFlat.Has("inner_radius_mm"), "flat everywhere: no angle or radius is made up");
+
+            // Each value on its own.
+            JObj oneSide = BendOf(FoldSource(new[] { new FakeBend { Name = "B", NoBack = true } }, null, face), 0);
+            Check(oneSide.Has("axis") && oneSide.Has("angle_deg") && oneSide.Has("front_edges")
+                && Unread(oneSide) == "[\"back_edges: BackFaces failed\",\"inner_radius_mm: BackFaces failed\"]",
+                "one readable side gives no inner radius: " + Unread(oneSide));
+            JObj noEdges = BendOf(FoldSource(new[] { new FakeBend { Name = "B", NoFrontEdges = true } }, null, face), 0);
+            Check(Unread(noEdges) == "[\"front_edges: Edges failed\"]" && noEdges.Has("angle_deg"), "the back side gives the angle");
+            JObj slot = BendOf(FoldSource(new[] { new FakeBend { Name = "B", CutSlot = true } }, null, face), 0);
+            Near((double)slot.Get("angle_deg"), 90, "a slot's wall is no bend line");
+            Check(((JArr)slot.Get("front_edges")).Count == 2, "a slot's wall isn't listed");
+            JObj kinked = BendOf(FoldSource(new[] { new FakeBend { Name = "B", Kinked = true } }, null, face), 0);
+            Check(!kinked.Has("angle_deg") && Unread(kinked).Contains("angle_deg: front faces: a bend face has 1 bend lines, not two")
+                || Unread(kinked).Contains("angle_deg: a bend face has 1 bend lines, not two"), "one bend line gives no angle: " + Unread(kinked));
+
+            // Which bend is read before an unfold.
+            bool byPosition;
+            Check(FoldBendValues.BendBefore<FakeBend>(second, 1, new[] { first, second }, out byPosition) == second && !byPosition, "the selected bend itself");
+            Check(FoldBendValues.BendBefore<FakeBend>(dead, 2, new[] { first, second }, out byPosition) == second && byPosition, "the bend at its place");
+            Check(FoldBendValues.BendBefore<FakeBend>(dead, 3, new[] { first, second }, out byPosition) == dead && !byPosition, "no such place");
+            List<FoldBendReading> placed = FoldBendValues.See<FakeBend>(FoldBendReading.BeforeFeature, delegate { return 1; },
+                delegate(int i) { return first; }, FakeName, delegate(FakeBend b) { return b.Source(); }, delegate(int i) { return true; });
+            Check((bool)BendOf(FoldSource(new[] { first }, placed, face), 0).Get("matched_by_position"), "a match by position is stated");
+            Check(FoldBendValues.See<FakeBend>("x", delegate { throw new InvalidOperationException("no count"); }, null, null, null, null) == null,
+                "uncountable bends are not seen");
+
+            // The refusal is recorded before history is restored, and only when history had moved.
+            foreach (bool consumed in new[] { true, false })
+            {
+                bool rolled = false; string seenWhile = "";
+                string why = Refusal(delegate {
+                    SheetFoldCompatibility.ReadUnfold<object>(delegate { return consumed && !rolled ? 0 : 1; },
+                        delegate(int i) { throw new InvalidOperationException("COM Item failed"); },
+                        delegate { return new object[0]; }, true, delegate { rolled = true; }, delegate { rolled = false; },
+                        delegate { seenWhile += rolled ? "rolled" : "restored"; });
+                });
+                Check(why == "UnfoldFeature Bends selection not supported yet: COM Item failed", "selection refusal text stays: " + why);
+                Check(seenWhile == (consumed ? "rolled" : "") && !rolled, "refused bends are seen while history is moved: " + seenWhile);
+            }
+        }
+
         public static int Main()
         {
+            FoldBendTests();
             object firstBend = new object(), secondBend = new object();
             bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
             Func<List<int>> readUnfold = delegate {
