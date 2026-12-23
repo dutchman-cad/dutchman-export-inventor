@@ -724,12 +724,14 @@ namespace Dutchman.Export.Inv
             return sketch;
         }
 
-        // A length setting of a bend or style: a parameter, a number in cm, or an expression.
+        // A length setting of a bend or style: a parameter, a number in cm, or an expression with its unit.
         private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
         {
             if (value == null) throw new InvalidOperationException("value is null");
             string expression = value as string;
-            if (expression != null) value = sheet.Parameters.GetValueFromExpression(expression, "cm");
+            if (expression != null)
+                return FlangeCompatibility.ExpressionMm(expression, "the size",
+                    delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
             return Units.CmToMm(value is IConvertible
                 ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : ParameterValue(value));
         }
@@ -959,7 +961,7 @@ namespace Dutchman.Export.Inv
                     return ContourThicknessSide(feature, path);
                 });
                 values.Read("relief", delegate {
-                    return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent);
+                    return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent, true);
                 });
                 values.Read("width_extent", delegate {
                     ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
@@ -1060,7 +1062,8 @@ namespace Dutchman.Export.Inv
         }
 
         // The relief that applies: the sheet style's value wherever the flange says "default".
-        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet)
+        // A source value needs a size with its unit; a replayed flange still takes a bare number as centimeters.
+        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet, bool needsUnit)
         {
             object bend = d.BendOptions;
             if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
@@ -1072,6 +1075,9 @@ namespace Dutchman.Export.Inv
                 delegate(string field) { return Property(style, field); },
                 delegate(object value) {
                     string expression = value as string;
+                    if (expression != null && needsUnit)
+                        return FlangeCompatibility.ExpressionMm(expression, "the relief size",
+                            delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); }) / 10;
                     return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
                         Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
                 });
@@ -1175,7 +1181,7 @@ namespace Dutchman.Export.Inv
             if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
-            JObj rule = ContourRelief(d, sheet);
+            JObj rule = ContourRelief(d, sheet, false);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))

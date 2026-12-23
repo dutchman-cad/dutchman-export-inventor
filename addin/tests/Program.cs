@@ -2139,6 +2139,15 @@ namespace Dutchman.Export.Tests
 
         private static void JoinedFaceTests()
         {
+            // Inventor's evaluator answers in cm; the unit passed in counts only for a number without one.
+            Func<string, string, object> evaluate = delegate(string text, string unit) {
+                return text == "2 mm" ? 0.2 : text == "2" ? (unit == "cm" ? 2.0 : 0.2) : Double.NaN; };
+            Check(Math.Abs(FlangeCompatibility.ExpressionMm("2 mm", "the size", evaluate) - 2) < 1e-9, "a size with its unit is read");
+            Check(Refusal(delegate { FlangeCompatibility.ExpressionMm("2", "the size", evaluate); })
+                == "the size \"2\" doesn't state its unit", "a size without a unit is not guessed");
+            Check(Refusal(delegate { FlangeCompatibility.ExpressionMm("x", "the size", evaluate); })
+                == "the size \"x\" is not a finite length", "a size that isn't a number is refused");
+
             // An unchanged first face: it keeps no source values, whether it replays or is refused.
             Check(ModelBuilder.KeepsJoinedFaceValues("FaceFeature", true), "a face on an existing sheet keeps source values");
             Check(!ModelBuilder.KeepsJoinedFaceValues("FaceFeature", false), "a first face keeps none");

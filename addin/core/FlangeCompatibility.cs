@@ -188,12 +188,18 @@ namespace Dutchman.Export
             string expression = value as string;
             if (String.IsNullOrWhiteSpace(expression))
                 throw new InvalidOperationException("the active sheet-metal style's size is not an expression");
+            return ExpressionMm(expression, "the active sheet-metal style's size", evaluate);
+        }
+
+        // A length in millimeters from an expression that states its unit. `what` names it in the message otherwise.
+        public static double ExpressionMm(string expression, string what, Func<string, string, object> evaluate)
+        {
             double cm = Convert.ToDouble(evaluate(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);
             double mm = Convert.ToDouble(evaluate(expression, "mm"), System.Globalization.CultureInfo.InvariantCulture);
             if (Double.IsNaN(cm) || Double.IsInfinity(cm) || Double.IsNaN(mm) || Double.IsInfinity(mm))
-                throw new InvalidOperationException("the active sheet-metal style's size \"" + expression + "\" is not a finite length");
+                throw new InvalidOperationException(what + " \"" + expression + "\" is not a finite length");
             if (Math.Abs(cm - mm) > 1e-9)
-                throw new InvalidOperationException("the active sheet-metal style's size \"" + expression + "\" doesn't state its unit");
+                throw new InvalidOperationException(what + " \"" + expression + "\" doesn't state its unit");
             return Units.CmToMm(cm);
         }
 

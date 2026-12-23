@@ -208,6 +208,7 @@ A refused contour flange also records these values:
 
 `bend_relief_shape`, `relief_width`, `relief_depth`, and `relief_remnant` stay what
 the flange itself says, so a size left at "default" is unread there.
+`relief` is unread when a size it needs doesn't state its unit.
 
 A width extent has a `type`, which is Inventor's name, and that type's values:
 
@@ -264,6 +265,9 @@ says it has no bend feature. `bend` has its own `unread` and these keys:
 state of the sheet its edges belong to. The sheet as it was before the face can only
 be seen by moving the end of part, and reading these values never does that. No other
 edge is recorded in its place.
+
+A radius or relief size that Inventor gives as an expression without a unit goes to
+`unread`: the documentation doesn't say which unit it means.
 
 The API pages are named next to the code, in `JoinedFaceValues`. None of this has been
 tried in Inventor. A live check must answer three questions: does a flat tab have no `BendFeature`, can
