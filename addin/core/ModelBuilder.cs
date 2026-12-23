@@ -43,14 +43,72 @@ namespace Dutchman.Export
             SourceValues values = new SourceValues();
             string[] fields = refold ? new[] { "bends", "stationary_face" }
                 : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
-            foreach (string field in fields)
-            {
-                string key = field;
-                values.Read(key, delegate { return read(key); });
-            }
+            ReadEach(values, read, "", fields);
             return values.Build();
         }
 
+        private static void ReadEach(SourceValues values, Func<string, object> read, string prefix, params string[] fields)
+        {
+            foreach (string field in fields)
+            {
+                string key = field;
+                values.Read(key, delegate { return read(prefix + key); });
+            }
+        }
+
+        // Only the refusal of a face on an existing sheet keeps source values. A first face doesn't.
+        public static bool KeepsJoinedFaceValues(string type, bool hasBody)
+        {
+            return type == "FaceFeature" && hasBody;
+        }
+
+        // read("bend") is null when Inventor made no bend. read("bend.<field>") gives the bend's own
+        // setting, and read("style.<field>") the active style's, asked for only when the bend says "default".
+        public static JObj JoinedFaceSourceValues(Func<string, object> read)
+        {
+            SourceValues face = new SourceValues();
+            // The profiles come before the sketch: reading them can set the direction of a sketch spline.
+            ReadEach(face, read, "", "operation", "profiles", "sketch");
+            face.ReadIfPresent("sketch_record", delegate { return read("sketch_record"); });
+            ReadEach(face, read, "", "thickness_mm", "flip");
+            face.ReadIfPresent("bend", delegate {
+                if (read("bend") == null) return null;
+                SourceValues bend = new SourceValues();
+                ReadEach(bend, read, "bend.", "feature", "radius_mm", "k_factor", "edge");
+                JArr fromStyle = new JArr();
+                foreach (string field in new[] { "relief_shape", "relief_width_mm", "relief_depth_mm" })
+                {
+                    string key = field;
+                    bend.Read(key, delegate {
+                        object value = read("bend." + key);
+                        if (!IsStyleDefault(value)) return value;
+                        value = read("style." + key);
+                        if (value == null || IsStyleDefault(value))
+                            throw new InvalidOperationException("the bend uses the style's value, and the active style has none");
+                        fromStyle.Add(key);
+                        return value;
+                    });
+                }
+                if (fromStyle.Count > 0) bend.Read("from_active_style", delegate { return fromStyle; });
+                return bend.Build();
+            });
+            return face.Build();
+        }
+
+        private static bool IsStyleDefault(object value)
+        {
+            return FlangeCompatibility.UsesStyle(value) || (value as string) == "kDefaultBendReliefShape";
+        }
+
+        // A bend table or a custom equation has no single K-factor to record.
+        public static double LinearKFactor(string method, Func<object> read)
+        {
+            if (method != "kLinearUnfoldMethod")
+                throw new InvalidOperationException("the unfold rule is not linear: " + method);
+            double k = Convert.ToDouble(read(), System.Globalization.CultureInfo.InvariantCulture);
+            if (!(k >= 0 && k <= 1)) throw new InvalidOperationException("the K-factor is not between 0 and 1");
+            return k;
+        }
 
         // Deliberately closed mappings: new Inventor enum members must never acquire defaults.
         // The caller supplies the CAD property accessor so this diagnostic contract can

@@ -161,6 +161,12 @@ namespace Dutchman.Export
 
         public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
 
+        /// <summary>Whether both write the same record apart from its id, so that one can stand for the other.</summary>
+        public bool SameRecord(SketchBuilder other)
+        {
+            return Json.Write(Build().Add("id", ""), false) == Json.Write(other.Build().Add("id", ""), false);
+        }
+
         public JObj Build()
         {
             JArr points = new JArr();

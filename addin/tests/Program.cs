@@ -1275,8 +1275,147 @@ namespace Dutchman.Export.Tests
             { return new object[0].GetEnumerator(); }
         }
 
+        // Stands in for a face on an existing sheet: a missing key throws, as an unreadable member does.
+        private static JObj JoinedFace(IDictionary<string, object> inventor)
+        {
+            return ModelBuilder.JoinedFaceSourceValues(delegate(string field) {
+                object value;
+                if (!inventor.TryGetValue(field, out value)) throw new InvalidOperationException("cannot read " + field);
+                Func<object> member = value as Func<object>;
+                return member == null ? value : member();
+            });
+        }
+
+        private static Dictionary<string, object> FlatTab()
+        {
+            return new Dictionary<string, object> {
+                { "operation", "kJoinOperation" },
+                { "profiles", new JArr(new JObj().Add("loops", new JArr())) }, { "sketch", "t5_sketch1" },
+                { "sketch_record", new JObj().Add("id", "t5_sketch1") },
+                { "thickness_mm", 2.0 }, { "flip", false }, { "bend", null } };
+        }
+
+        private static Dictionary<string, object> BentFace()
+        {
+            Dictionary<string, object> face = FlatTab();
+            face["bend"] = new object();
+            face["bend.feature"] = "Bend1";
+            face["bend.radius_mm"] = 3.0;
+            face["bend.k_factor"] = ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return "0.44"; });
+            face["bend.edge"] = new JObj().Add("start", Units.Point3Mm(0, 1, 0)).Add("end", Units.Point3Mm(4, 1, 0));
+            face["bend.relief_shape"] = "kRoundBendReliefShape";
+            face["bend.relief_width_mm"] = 1.5;
+            face["bend.relief_depth_mm"] = 2.5;
+            return face;
+        }
+
+        private static string UnreadOf(JObj values)
+        {
+            return String.Join("|", ((JArr)values.Get("unread")).ConvertAll(delegate(object line) { return (string)line; }).ToArray());
+        }
+
+        private static void JoinedFaceTests()
+        {
+            // An unchanged first face: it keeps no source values, whether it replays or is refused.
+            Check(ModelBuilder.KeepsJoinedFaceValues("FaceFeature", true), "a face on an existing sheet keeps source values");
+            Check(!ModelBuilder.KeepsJoinedFaceValues("FaceFeature", false), "a first face keeps none");
+            Check(!ModelBuilder.KeepsJoinedFaceValues("CutFeature", true), "other features aren't joined faces");
+            Check(new ExportContext().NextId() == "t1", "timeline ids are unchanged");
+            Check(new ExportContext("t5_sketch").NextId() == "t5_sketch1", "a sketch read aside has an id of its own");
+
+            // A flat tab.
+            JObj flat = JoinedFace(FlatTab());
+            Check(!(bool)flat.Get("replayable"), "a joined face stays refused");
+            Check((string)flat.Get("sketch") == "t5_sketch1" && (double)flat.Get("thickness_mm") == 2
+                && !(bool)flat.Get("flip") && ((JArr)flat.Get("profiles")).Count == 1, "flat tab values");
+            Check(((JObj)flat.Get("sketch_record")).Get("id").Equals(flat.Get("sketch")), "the sketch id names the record beside it");
+            Check(!flat.Has("bend") && UnreadOf(flat) == "", "a flat tab has no bend, and nothing is unread");
+            Dictionary<string, object> shared = FlatTab();
+            shared["sketch"] = "t1"; shared["sketch_record"] = null;
+            JObj reused = JoinedFace(shared);
+            Check((string)reused.Get("sketch") == "t1" && !reused.Has("sketch_record") && UnreadOf(reused) == "",
+                "a sketch already in the timeline is not written twice");
+            Dictionary<string, object> unknownBend = FlatTab();
+            unknownBend.Remove("bend");
+            Check(UnreadOf(JoinedFace(unknownBend)) == "bend: cannot read bend", "an unreadable bend is not a flat tab");
+
+            // A bent face.
+            JObj complete = JoinedFace(BentFace());
+            JObj bend = (JObj)complete.Get("bend");
+            Check(UnreadOf(complete) == "" && UnreadOf(bend) == "", "bent face is complete");
+            Check((string)bend.Get("feature") == "Bend1" && (double)bend.Get("radius_mm") == 3
+                && (double)bend.Get("k_factor") == 0.44, "bend name, radius, and K-factor");
+            Check(Json.Write(bend.Get("edge"), false) == "{\"start\":[0,10,0],\"end\":[40,10,0]}", "bend edge in millimeters");
+            Check((string)bend.Get("relief_shape") == "kRoundBendReliefShape" && (double)bend.Get("relief_width_mm") == 1.5
+                && (double)bend.Get("relief_depth_mm") == 2.5 && !bend.Has("from_active_style"), "the bend's own relief");
+
+            // Every value fails on its own.
+            foreach (string failed in new[] { "operation", "profiles", "sketch", "sketch_record", "thickness_mm", "flip" })
+            {
+                Dictionary<string, object> face = BentFace();
+                face.Remove(failed);
+                JObj partial = JoinedFace(face);
+                Check(!partial.Has(failed) && UnreadOf(partial) == failed + ": cannot read " + failed, "only " + failed + " is lost");
+                Check(partial.Items.Count == complete.Items.Count - 1, "the other face values survive " + failed);
+            }
+            foreach (string failed in new[] { "feature", "radius_mm", "k_factor", "edge", "relief_shape", "relief_width_mm", "relief_depth_mm" })
+            {
+                Dictionary<string, object> face = BentFace();
+                face.Remove("bend." + failed);
+                JObj partial = JoinedFace(face), partialBend = (JObj)partial.Get("bend");
+                Check(!partialBend.Has(failed) && UnreadOf(partialBend) == failed + ": cannot read bend." + failed,
+                    "only the bend's " + failed + " is lost");
+                Check(partialBend.Items.Count == bend.Items.Count - 1 && partial.Items.Count == complete.Items.Count,
+                    "the other values survive the bend's " + failed);
+            }
+
+            // An unfold rule that isn't linear.
+            bool readK = false;
+            Check(Refusal(delegate { ModelBuilder.LinearKFactor("kBendTableUnfoldMethod", delegate { readK = true; return 0.44; }); })
+                .Contains("not linear: kBendTableUnfoldMethod") && !readK, "a bend table has no K-factor");
+            Check(Refusal(delegate { ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return 44; }); })
+                .Contains("not between 0 and 1"), "an impossible K-factor is not recorded");
+
+            Dictionary<string, object> table = BentFace();
+            table["bend.k_factor"] = new Func<object>(delegate {
+                return ModelBuilder.LinearKFactor("kBendTableUnfoldMethod", delegate { return 0.44; }); });
+            JObj tableBend = (JObj)JoinedFace(table).Get("bend");
+            Check(!tableBend.Has("k_factor") && (double)tableBend.Get("radius_mm") == 3
+                && UnreadOf(tableBend) == "k_factor: the unfold rule is not linear: kBendTableUnfoldMethod",
+                "a bend table leaves only the K-factor unread");
+
+            // Relief settings left to the style are named as such.
+            Dictionary<string, object> styled = BentFace();
+            styled["bend.relief_shape"] = "kDefaultBendReliefShape";
+            styled["bend.relief_width_mm"] = "Default";
+            styled["style.relief_shape"] = "kStraightBendReliefShape";
+            styled["style.relief_width_mm"] = 4.0;
+            JObj relief = (JObj)JoinedFace(styled).Get("bend");
+            Check((string)relief.Get("relief_shape") == "kStraightBendReliefShape" && (double)relief.Get("relief_width_mm") == 4
+                && (double)relief.Get("relief_depth_mm") == 2.5, "style relief fills only the defaults");
+            Check(Json.Write(relief.Get("from_active_style"), false) == "[\"relief_shape\",\"relief_width_mm\"]", "values from the style are named");
+            styled["style.relief_shape"] = "kDefaultBendReliefShape";
+            styled.Remove("style.relief_width_mm");
+            relief = (JObj)JoinedFace(styled).Get("bend");
+            Check(!relief.Has("relief_shape") && !relief.Has("relief_width_mm") && !relief.Has("from_active_style")
+                && ((JArr)relief.Get("unread")).Count == 2, "an unresolved default is unread");
+
+            SourceValues odd = new SourceValues();
+            odd.Read("radius_mm", delegate { return Double.NaN; });
+            Check(UnreadOf(odd.Build()).Contains("not a finite number"), "a number that can't be written is unread");
+
+            // A sketch read again stands for the exported one only when both records are the same.
+            SketchBuilder first = new SketchBuilder("t1", "Sketch1", false), again = new SketchBuilder("t5_sketch1", "Sketch1", false);
+            first.AddLine(0, 0, 1, 0, false);
+            again.AddLine(0, 0, 1, 0, false);
+            Check(again.SameRecord(first) && first.Id == "t1" && (string)first.Build().Get("id") == "t1", "the same sketch under another id");
+            again.AddLine(1, 0, 1, 1, false);
+            Check(!again.SameRecord(first), "a different sketch record");
+        }
+
         public static int Main()
         {
+            JoinedFaceTests();
             object firstBend = new object(), secondBend = new object();
             bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
             Func<List<int>> readUnfold = delegate {
