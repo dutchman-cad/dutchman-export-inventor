@@ -288,6 +288,52 @@ namespace Dutchman.Export.Tests
                 "an unreadable shape keeps the history and says why");
         }
 
+        public sealed class Shell { public bool IsVoid { get; set; } }
+        public sealed class Shells
+        {
+            public readonly List<Shell> Items = new List<Shell>();
+            public int Count { get { return Items.Count; } }
+            public Shell this[int i] { get { return Items[i - 1]; } }
+        }
+        public sealed class LumpedBody { public readonly Shells Lumps = new Shells(); public Shells FaceShells { get { return Lumps; } } }
+
+        private static void LumpTests()
+        {
+            var body = new LumpedBody();
+            body.Lumps.Items.Add(new Shell());
+            body.Lumps.Items.Add(new Shell { IsVoid = true });
+            var one = Dutchman.Export.Inv.LumpSplit.Pieces(new TransientBRep(), body);
+            Check(one.Count == 1 && Object.ReferenceEquals(one[0], body), "one lump with a void stays the body");
+
+            body.Lumps.Items.Add(new Shell());
+            bool refused = false;
+            try { Dutchman.Export.Inv.LumpSplit.Pieces(new TransientBRep(), body); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "several lumps with a void refuse");
+
+            body.Lumps.Items.RemoveAt(1);
+            var brep = new TransientBRep();
+            var two = Dutchman.Export.Inv.LumpSplit.Pieces(brep, body);
+            Check(two.Count == 2 && Object.ReferenceEquals(brep.Source, body.Lumps.Items[1]), "each lump is copied");
+
+            Func<string, JObj> snapshot = delegate(string bodyName) {
+                return StoredShapeCompatibility.Snapshot("t1", "P", bodyName,
+                    "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('',#2);\nEND-ISO-10303-21;");
+            };
+            JObj stored = StoredShapeCompatibility.Combine("t1", "P", new[] { snapshot("Solid1"), snapshot("Solid1 (2)") });
+            Check(((JArr)stored.Get("step_bodies")).Count == 2, "one stored entry for each solid");
+            refused = false;
+            try { StoredShapeCompatibility.Combine("t1", "P", new[] { snapshot("Solid1"), snapshot("Solid1") }); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "two solids of one name refuse");
+
+            StoredShapeCompatibility.CheckPieces("Solid1", 2.0, new[] { 1.0, 1.0 });
+            refused = false;
+            try { StoredShapeCompatibility.CheckPieces("Solid1", 2.0, new[] { 2.0, 2.0 }); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "lumps that don't add up refuse");
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -2426,6 +2472,7 @@ namespace Dutchman.Export.Tests
             StoredBodyTransferTests();
             StoredShapeTests();
             StoredFallbackTests();
+            LumpTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");

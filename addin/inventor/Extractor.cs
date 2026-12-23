@@ -42,6 +42,7 @@ namespace Dutchman.Export.Inv
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
 
+            JArr storedBodies = new JArr();
             string storedKind = null;
             try { storedKind = StoredShape.Kind(def); }
             catch (Exception ex)
@@ -55,7 +56,7 @@ namespace Dutchman.Export.Inv
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
                 StoredFallback.Apply(part, _timeline, _ctx.Warnings, delegate {
-                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder);
+                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies);
                 });
             }
             else
@@ -65,7 +66,7 @@ namespace Dutchman.Export.Inv
                 {
                     if (storedKind == "derived/member detection")
                         throw new InvalidOperationException(name + ": cannot identify stored shape; tried IsiPartMember; ReferenceComponents.DerivedPartComponents; ReferenceComponents.DerivedAssemblyComponents");
-                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder));
+                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder, storedBodies));
                 }
                 catch (Exception ex) { _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, false, storedKind, ex.Message)); }
             }
@@ -73,6 +74,8 @@ namespace Dutchman.Export.Inv
             JArr bodies = new JArr();
             try { ReadBodies(def, bodies); }
             catch (Exception ex) { _ctx.Warn("body properties could not be read: " + ex.Message); }
+            // Several stored solids are listed one by one, as they arrive; a lump has no body of its own in Inventor.
+            if (storedBodies.Count > 1) bodies = storedBodies;
 
             JArr work = new JArr();
             try { ReadWorkGeometry(def, work); }

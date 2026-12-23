@@ -396,3 +396,41 @@ fn emit_keeps_the_stored_shape_and_names_the_refused_step() {
     let script = std::fs::read_to_string(&script).expect("script");
     assert!(script.contains("file.insert_step"));
 }
+
+/// Several stored solids arrive as one entry each, and each is compared with its own listed body.
+#[test]
+fn emit_inserts_every_stored_solid() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let text =
+        std::fs::read_to_string(repo_root().join("tests/models/base_step.json")).expect("model");
+    let mut model: Value = serde_json::from_str(&text).expect("json");
+    let first = model["timeline"][0]["step_bodies"][0].clone();
+    let payload = first["step_text"].as_str().expect("step");
+    let mut second = first.clone();
+    second["name"] = serde_json::json!("Seed (2)");
+    second["step_text"] = serde_json::json!(payload.replace(
+        "MANIFOLD_SOLID_BREP('Seed',",
+        "MANIFOLD_SOLID_BREP('Seed (2)',"
+    ));
+    model["timeline"][0]["step_bodies"] = serde_json::json!([first, second]);
+    let source = dir.path().join("two.model.json");
+    std::fs::write(&source, model.to_string()).expect("write");
+    let script = dir.path().join("two.solidcraft.json");
+    let status = bin()
+        .arg("emit")
+        .arg(&source)
+        .arg("-o")
+        .arg(&script)
+        .status()
+        .expect("run");
+    assert!(status.success());
+    let script: Value =
+        serde_json::from_str(&std::fs::read_to_string(&script).expect("script")).expect("json");
+    let inserted = script["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .filter(|command| command["command"] == "file.insert_step")
+        .count();
+    assert_eq!(inserted, 2);
+}

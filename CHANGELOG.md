@@ -6,6 +6,7 @@ All notable changes to this project are listed here.
 
 ### Fixed
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
+- Keep every solid of a stored shape, including each lump of a body that has several. A part with more than one solid had no shape to fall back on.
 - Keep the finished shape of a part when a step that shapes its body is refused. The part arrived without that shape; the refused step is still named in the notes.
 - Report an assembly whose volume differs from Inventor's, even when each of its parts matches. `validate` and the rebuild check called an assembly with a missing hole correct.
 - Save the finished shape of an iPart member or derived part. Inventor 2016 refused the copy of its solid, so the part arrived empty.
