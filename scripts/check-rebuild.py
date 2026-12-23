@@ -271,7 +271,8 @@ def only_numbers_missing(model, report):
     if all(body.get(key) is not None for body in model_bodies(model) for key in keys):
         return False
     # A wrong body count, or an assembly with a part out of place, is a difference all the same.
-    if any(sign in str(problem) for problem in report["problems"] for sign in ("SolidCraft built", "out of place")):
+    signs = ("SolidCraft built", "out of place", "assembly's volume")
+    if any(sign in str(problem) for problem in report["problems"] for sign in signs):
         return False
     return bool(report["bodies"]) and all(
         body[key]["rel_error"] <= report["tolerance"] for body in report["bodies"] for key in keys if key in body)
