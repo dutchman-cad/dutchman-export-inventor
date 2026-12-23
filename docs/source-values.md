@@ -9,11 +9,14 @@ names. Sketch references use the model's sketch and curve IDs in source order.
 Edges record a point on the edge and straight edge endpoints in millimeters.
 Sections and rails retain their order. Each read is independent; missing values
 appear in `unread` as `field: why`. No value is guessed. Nested
-collections can have their own unread fields.
+collections can have their own unread fields, except in a loft.
 
 The schema allows this extra property. The emitter and validator use the existing
 unsupported entry and ignore these observations. Shared schema and emitter files
 are unchanged. Source values never turn a refused feature into a supported one.
+
+A loft has these values even when it is exported, and lists every gap in its one
+top-level `unread`. See [Inventor loft section mapping](inventor-loft-mapping.md#source-values).
 
 A refused loft or contour flange also puts the sketches it uses in the timeline,
 just before its own entry. The IDs in its values then point to something. The

@@ -160,7 +160,8 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     return typeName == "RibFeature" ? ReadRib(f, name, suppressed)
-                        : typeName == "EmbossFeature" ? ReadEmboss(f, name, suppressed) : ReadLoft(f, name, suppressed);
+                        : typeName == "EmbossFeature" ? ReadEmboss(f, name, suppressed)
+                        : ReadLoft(f, name, suppressed).Add("source_values", LoftValues(f, suppressed));
                 }
                 catch (Exception ex)
                 {
@@ -478,6 +479,7 @@ namespace Dutchman.Export.Inv
                             if (trimmed == null) throw new InvalidOperationException("unsupported profile curve");
                             if (trimmed != key)
                             {
+                                loop.Trimmed = true;
                                 needsPoints = true;
                             }
                         }
@@ -735,7 +737,13 @@ namespace Dutchman.Export.Inv
                 });
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
             }
-            if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature")
+            if (type == "LoftFeature")
+            {
+                // Reading the values can export a sketch they refer to, so this entry takes its id last.
+                JObj loft = LoftValues(feature, suppressed);
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", loft);
+            }
+            if (type != "FlangeFeature" && type != "ContourFlangeFeature")
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
             SourceValues values = new SourceValues();
             object definition = null;
@@ -755,98 +763,55 @@ namespace Dutchman.Export.Inv
                         : path == "BendPosition" ? "BendPositionEnum"
                         : path.EndsWith("HeightDatumType") ? "HeightDatumTypeEnum"
                         : path.EndsWith("CornerReliefShape") ? "CornerReliefShapeEnum"
-                        : path.EndsWith("BendReliefShape") ? "BendReliefShapeEnum"
-                        : "LoftConditionEnum";
+                        : "BendReliefShapeEnum";
                     return EnumName(value, enumType);
                 });
             };
-            if (type == "LoftFeature")
+            field("bend_radius", "BendRadius", "mm");
+            field("auto_miter", "ApplyAutoMitering", "");
+            field("miter_gap", "MiterGap", "mm");
+            field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
+            field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
+            field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
+            field("relief_width", "BendOptions.BendReliefWidth", "mm");
+            field("relief_depth", "BendOptions.BendReliefDepth", "mm");
+            field("relief_remnant", "BendOptions.BendReliefRemnant", "mm");
+            values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
+            values.Read("k_factor", delegate {
+                object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
+                    ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
+                if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+                    throw new InvalidOperationException("UnfoldMethod is not linear");
+                return Convert.ToDouble(Property(unfold, "kFactor"));
+            });
+            if (type == "FlangeFeature")
             {
-                field("closed", "Closed", "");
-                field("operation", "Operation", "name");
-                field("first_condition", "FirstSectionCondition", "name");
-                field("last_condition", "LastSectionCondition", "name");
-                values.Read("sections", delegate {
-                    object sections = SourceField(definition, "Sections");
-                    JArr result = new JArr();
-                    for (int i = 1; i <= CountOf(sections); i++)
-                    {
-                        SourceValues section = new SourceValues();
-                        Profile profile = Indexed(sections, i) as Profile;
-                        section.Read("profile", delegate {
-                            SketchBuilder sb;
-                            IList<Region> regions = ReadSelectedProfile(profile, out sb);
-                            JArr curves = new JArr();
-                            foreach (Region region in regions)
-                                foreach (Loop loop in region.Loops)
-                                    foreach (string curve in loop.Curves) curves.Add(curve);
-                            return new JObj().Add("sketch", sb.Id).Add("curves", curves);
-                        });
-                        result.Add(section.Build());
-                    }
-                    return result;
-                });
-                values.Read("rails", delegate {
-                    object rails = SourceField(definition, "LoftRails");
-                    JArr result = new JArr();
-                    for (int i = 1; i <= CountOf(rails); i++)
-                    {
-                        SourceValues rail = new SourceValues();
-                        int index = i;
-                        rail.Read("path", delegate { return ReadLoftPath(Property(Indexed(rails, index), "Rail"), "source rail " + index); });
-                        result.Add(rail.Build());
-                    }
-                    return result;
-                });
+                field("height_mm", "HeightExtent.Distance", "mm");
+                field("angle_deg", "FlangeAngle", "deg");
+                values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
+                values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
+                values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
             }
             else
             {
-                field("bend_radius", "BendRadius", "mm");
-                field("auto_miter", "ApplyAutoMitering", "");
-                field("miter_gap", "MiterGap", "mm");
-                field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
-                field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
-                field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
-                field("relief_width", "BendOptions.BendReliefWidth", "mm");
-                field("relief_depth", "BendOptions.BendReliefDepth", "mm");
-                field("relief_remnant", "BendOptions.BendReliefRemnant", "mm");
-                values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
-                values.Read("k_factor", delegate {
-                    object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
-                        ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
-                    if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
-                        throw new InvalidOperationException("UnfoldMethod is not linear");
-                    return Convert.ToDouble(Property(unfold, "kFactor"));
-                });
-                if (type == "FlangeFeature")
-                {
-                    field("height_mm", "HeightExtent.Distance", "mm");
-                    field("angle_deg", "FlangeAngle", "deg");
-                    values.Read("position", delegate { return ((FlangeFeature)feature).Definition.BendPosition.ToString(); });
-                    values.Read("height_from", delegate { return ((DistanceHeightExtent)((FlangeFeature)feature).Definition.HeightExtent).HeightDatumType.ToString(); });
-                    values.Read("flip", delegate { return FlangeCompatibility.FlipFromDirection(Convert.ToInt64(SourceField(definition, "HeightExtent.FlangeDirection"))); });
-                }
-                else
-                {
-                    field("distance_mm", "DefaultWidthExtent.Distance", "mm");
-                    field("width_direction", "ExtentDirection", "name");
-                    values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
-                }
-                // Never move the end of part for these values: it belongs to the person's open part.
-                if (type == "FlangeFeature")
-                    values.Read("edges", delegate {
-                        if (_flangeEdges == null) throw new InvalidOperationException("the flange was refused before its edges were read");
-                        return _flangeEdges;
-                    });
-                else
-                    values.Read("edges", delegate {
-                        object edges = ((ContourFlangeFeature)feature).Definition.Edges;
-                        if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
-                        JArr result = new JArr();
-                        for (int i = 1; i <= CountOf(edges); i++) result.Add(EdgeValues((Edge)Indexed(edges, i)));
-                        return result;
-                    });
+                field("distance_mm", "DefaultWidthExtent.Distance", "mm");
+                field("width_direction", "ExtentDirection", "name");
+                values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
             }
+            // Never move the end of part for these values: it belongs to the person's open part.
+            if (type == "FlangeFeature")
+                values.Read("edges", delegate {
+                    if (_flangeEdges == null) throw new InvalidOperationException("the flange was refused before its edges were read");
+                    return _flangeEdges;
+                });
+            else
+                values.Read("edges", delegate {
+                    object edges = ((ContourFlangeFeature)feature).Definition.Edges;
+                    if (edges == null) throw new InvalidOperationException("Edges is null, and the end of part isn't moved to look before the feature");
+                    JArr result = new JArr();
+                    for (int i = 1; i <= CountOf(edges); i++) result.Add(EdgeValues((Edge)Indexed(edges, i)));
+                    return result;
+                });
             // Reading the values can export a sketch they refer to, so this entry takes its id last.
             return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", values.Build());
         }
@@ -2303,6 +2268,124 @@ namespace Dutchman.Export.Inv
             }
             if (builder == null) throw new UnsupportedException("LoftFeature: " + what + " is empty");
             return LoftWallCompatibility.Rail(builder.Id, curves);
+        }
+
+        // What the documented API gives about a loft, whether or not the loft can be exported.
+        private JObj LoftValues(PartFeature feature, bool suppressed)
+        {
+            return LoftSourceValues.Read(feature, new LoftSourceHost {
+                EnumName = EnumName,
+                Profile = delegate(object section) {
+                    SketchBuilder sb;
+                    IList<Region> regions = ReadSelectedProfile((Profile)section, out sb);
+                    return LoftSourceValues.Profile(sb, regions, _partialSketches.Contains(sb.Name));
+                },
+                Path = ReadSourcePath,
+                Curve = delegate(object entity) {
+                    SketchEntity curve = entity as SketchEntity;
+                    if (curve == null) throw new InvalidOperationException("the map point is not on a planar sketch curve");
+                    SketchBuilder sb = SourceSketch(curve);
+                    return new JObj().Add("sketch", sb.Id).Add("curve", SourceCurve(sb, curve));
+                },
+                ResultNote = delegate {
+                    if (suppressed) return "the loft is suppressed, so it has no result";
+                    string later = ActiveFeatureAfter(feature);
+                    return later == null ? null : later + " comes after the loft and may have changed its result;"
+                        + " the end of part isn't moved to measure before it";
+                }
+            });
+        }
+
+        // The name of the first unsuppressed feature after this one, or null when there is none.
+        private string ActiveFeatureAfter(PartFeature feature)
+        {
+            bool found = false;
+            for (int i = 1; i <= _partDefinition.Features.Count; i++)
+            {
+                PartFeature other = _partDefinition.Features[i];
+                if (found && !other.Suppressed) return other.Name;
+                if (other.Name == feature.Name) found = true;
+            }
+            if (!found) throw new InvalidOperationException("the loft is not in the part's feature list");
+            return null;
+        }
+
+        // A sketch with curves that can't be exported still gives the ones that can.
+        private SketchBuilder SourceSketch(SketchEntity curve)
+        {
+            PlanarSketch planar = curve.Parent as PlanarSketch;
+            if (planar == null) throw new InvalidOperationException("the curve is not on a planar sketch");
+            bool before = _profileOnly;
+            _profileOnly = true;
+            try { return SketchFor(planar); }
+            finally { _profileOnly = before; }
+        }
+
+        private static string SourceCurve(SketchBuilder sb, SketchEntity curve)
+        {
+            string key = KeyOf(curve);
+            string id = key != null ? sb.Find(key)
+                : sb.FindSpline(SketchCurveCompatibility.Read(curve, TypeName(curve.Type)));
+            if (id == null) throw new InvalidOperationException("the curve is not in the exported sketch " + sb.Name);
+            return id;
+        }
+
+        // LoftRails_Add.htm: a rail can be a Profile. Its entities may be pieces of longer sketch curves.
+        private static string SourceCurve(SketchBuilder sb, ProfileEntity entity)
+        {
+            object curve = entity.Curve;
+            if (curve == null) throw new InvalidOperationException("ProfileEntity.Curve is null");
+            int code = (int)entity.CurveType;
+            string id;
+            if (code == 5254 || code == 5255 || code == 5256)
+                id = sb.FindSpline(SketchCurveCompatibility.ReadProfile(curve, code, false));
+            else
+            {
+                string type = EnumName(entity.CurveType, "Curve2dTypeEnum"), key;
+                if (type == "kLineSegmentCurve2d")
+                {
+                    LineSegment2d line = (LineSegment2d)curve;
+                    key = SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y);
+                }
+                else if (type == "kCircularArcCurve2d")
+                {
+                    Arc2d arc = (Arc2d)curve;
+                    key = SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius,
+                        arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y);
+                }
+                else if (type == "kCircleCurve2d")
+                {
+                    Circle2d circle = (Circle2d)curve;
+                    key = SketchBuilder.CircleKey(circle.Center.X, circle.Center.Y, circle.Radius);
+                }
+                else throw new InvalidOperationException("ProfileEntity.CurveType: " + type);
+                id = sb.Find(key);
+            }
+            if (id == null) throw new InvalidOperationException("the path uses only a piece of a curve of " + sb.Name);
+            return id;
+        }
+
+        private JObj ReadSourcePath(object item)
+        {
+            SketchBuilder sb = null;
+            List<string> curves = new List<string>();
+            Profile profile = item as Profile;
+            if (profile != null && profile.Count != 1)
+                throw new InvalidOperationException("the path has " + profile.Count + " separate parts");
+            object entities = profile != null ? (object)profile[1] : item;
+            int count = CountOf(entities);
+            for (int i = 1; i <= count; i++)
+            {
+                object entry = Indexed(entities, i);
+                SketchEntity entity = Property(entry, "SketchEntity") as SketchEntity;
+                if (entity == null) throw new InvalidOperationException("the path has a curve that is not on a planar sketch");
+                SketchBuilder current = SourceSketch(entity);
+                if (sb != null && current != sb) throw new InvalidOperationException("the path uses more than one sketch");
+                sb = current;
+                curves.Add(profile != null ? SourceCurve(sb, (ProfileEntity)entry) : SourceCurve(sb, entity));
+            }
+            if (sb == null) throw new InvalidOperationException("the path is empty");
+            return LoftSourceValues.Path(sb, curves, _partialSketches.Contains(sb.Name));
         }
 
         private IList<Region> ReadSelectedProfile(Profile profile, out SketchBuilder sb)

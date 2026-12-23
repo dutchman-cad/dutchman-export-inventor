@@ -8,6 +8,7 @@ namespace Dutchman.Export
     public sealed class Loop
     {
         public bool Outer;
+        public bool Trimmed; // a piece of an arc or circle keeps the whole curve's id
         public List<string> Curves = new List<string>();
         public List<double[]> Boundary = new List<double[]>();
         public double BoundaryError;
