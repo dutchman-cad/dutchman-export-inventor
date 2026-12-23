@@ -1233,9 +1233,9 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadHem(HemFeature feature, string name, bool suppressed)
         {
-            HemDefinition definition = feature.Definition;
             try
             {
+                HemDefinition definition = feature.Definition;
                 if ((long)definition.HemType != 75265)
                     throw new UnsupportedException(HemCompatibility.Refusal(name, feature));
                 HemCompatibility.RequireVerifiedPlacement(name);
@@ -1260,6 +1260,7 @@ namespace Dutchman.Export.Inv
                         }
                         return found;
                     });
+                HemCompatibility.AddSourceParameters(parameters, definition);
                 parameters.Add("edges", points).Add("name", name);
                 HemCompatibility.CorrectUprightFlange(
                     _timeline.Count == 0 ? null : _timeline[_timeline.Count - 1] as JObj,
