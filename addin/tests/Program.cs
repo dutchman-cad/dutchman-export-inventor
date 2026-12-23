@@ -1457,9 +1457,93 @@ namespace Dutchman.Export.Tests
             }
         }
 
+        // What the add-in builds for a refused sheet-metal cut, with stand-ins for Inventor's sketch and profile.
+        private static JObj CutSource(Func<IList<Region>> profile, Func<double[]> planeNormal)
+        {
+            return ModelBuilder.SheetSourceValues(false, delegate(string field) {
+                if (field == "profiles") return ModelBuilder.Profiles(profile());
+                if (field == "normal_flipped") return Geo.NormalFlipped(planeNormal(), Geo.Cross(new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 }));
+                if (field == "distance_mm") return 12.0;
+                if (field == "across_bends") return true;
+                if (field == "direction") return "kNegativeExtentDirection";
+                return field == "profile_sketch" ? "t1" : "synthetic";
+            });
+        }
+
+        // A sketch rectangle in centimeters: its region, with the ids of the lines around it.
+        private static Region SketchRectangle(SketchBuilder sketch, IDictionary<string, double[]> lines, double x1, double y1, double x2, double y2)
+        {
+            Loop loop = new Loop(true);
+            foreach (double[] e in new[] { new[] { x1, y1, x2, y1 }, new[] { x2, y1, x2, y2 }, new[] { x2, y2, x1, y2 }, new[] { x1, y2, x1, y1 } })
+            {
+                string id = sketch.AddLine(e[0], e[1], e[2], e[3], false);
+                lines.Add(id, e);
+                loop.Curves.Add(id);
+            }
+            Region region = new Region();
+            region.Loops.Add(loop);
+            return region;
+        }
+
+        private static IDictionary<string, double[]> LinesOf(Region region, IDictionary<string, double[]> lines)
+        {
+            Dictionary<string, double[]> boundary = new Dictionary<string, double[]>();
+            foreach (string id in region.Loops[0].Curves) boundary.Add(id, lines[id]);
+            return boundary;
+        }
+
+        private static void CutSourceTests()
+        {
+            Func<double[]> up = delegate { return new double[] { 0, 0, 1 }; }, down = delegate { return new double[] { 0, 0, -1 }; };
+
+            // Two separate regions in one sketch; the cut uses the second.
+            SketchBuilder sketch = new SketchBuilder("t1", "Sketch1", false);
+            Dictionary<string, double[]> lines = new Dictionary<string, double[]>();
+            SketchRectangle(sketch, lines, 0, 0, 2, 1);
+            Region second = SketchRectangle(sketch, lines, 5, 0, 7, 1);
+            IList<Region> chosen = ModelBuilder.SelectLineRegions(new[] { second }, new List<double[]>(lines.Values), LinesOf(second, lines), false);
+            JObj cut = CutSource(delegate { return chosen; }, up);
+            Check(W(cut.Get("profiles")) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"l5\",\"l6\",\"l7\",\"l8\"]}]}]",
+                "only the cut region is named: " + W(cut.Get("profiles")));
+            Check(Unread(cut) == "[]" && !(bool)cut.Get("replayable"), "a complete cut still can't replay");
+
+            // One rectangle split by a line; the cut uses its upper half, so the region is given by a point inside it.
+            sketch = new SketchBuilder("t1", "Sketch1", false);
+            lines = new Dictionary<string, double[]>();
+            SketchRectangle(sketch, lines, 0, 0, 4, 2);
+            Region upper = SketchRectangle(sketch, lines, 0, 2, 4, 4);
+            IList<Region> half = ModelBuilder.SelectLineRegions(new[] { upper }, new List<double[]>(lines.Values), LinesOf(upper, lines), true);
+            JObj split = CutSource(delegate { return half; }, up);
+            Check(W(split.Get("profiles")) == "[{\"point\":[20,30]}]", "a point in the upper half only: " + W(split.Get("profiles")));
+
+            // The same form as an extrusion of the same regions.
+            foreach (IList<Region> regions in new[] { chosen, half })
+            {
+                IList<Region> same = regions;
+                JObj extrude = ModelBuilder.Extrude("t2", "Extrusion1", false, "t1", same, "cut", ModelBuilder.DistanceExtent(1, "positive"), 0);
+                Check(W(CutSource(delegate { return same; }, up).Get("profiles")) == W(extrude.Get("profiles")), "a cut's regions read like an extrusion's");
+            }
+
+            // The raw direction stays beside the sign of the sketch.
+            JObj flipped = CutSource(delegate { return chosen; }, down);
+            Check(!(bool)cut.Get("normal_flipped") && (bool)flipped.Get("normal_flipped"), "flipped and unflipped sketches");
+            Check((string)cut.Get("direction") == "kNegativeExtentDirection" && (string)flipped.Get("direction") == "kNegativeExtentDirection",
+                "the raw direction name isn't corrected");
+
+            // Each on its own.
+            JObj noProfile = CutSource(delegate { throw new InvalidOperationException("open profile path"); }, down);
+            Check(!noProfile.Has("profiles") && Unread(noProfile) == "[\"profiles: open profile path\"]", "an unreadable profile says why");
+            foreach (string key in new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "normal_flipped", "across_bends" })
+                Check(W(noProfile.Get(key)) == W(flipped.Get(key)), "an unreadable profile keeps " + key);
+            JObj noNormal = CutSource(delegate { return chosen; }, delegate { throw new InvalidOperationException("no plane"); });
+            Check(!noNormal.Has("normal_flipped") && Unread(noNormal) == "[\"normal_flipped: no plane\"]"
+                && W(noNormal.Get("profiles")) == W(cut.Get("profiles")), "an unreadable normal isn't false, and keeps the regions");
+        }
+
         public static int Main()
         {
             FoldBendTests();
+            CutSourceTests();
             object firstBend = new object(), secondBend = new object();
             bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
             Func<List<int>> readUnfold = delegate {
@@ -1497,12 +1581,14 @@ namespace Dutchman.Export.Tests
             foreach (bool refoldSource in new[] { false, true })
             {
                 string[] keys = refoldSource ? new[] { "bends", "stationary_face" }
-                    : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+                    : new[] { "profile_sketch_name", "profile_sketch", "profiles", "extent_kind", "distance_mm", "direction",
+                        "normal_flipped", "across_bends" };
                 Func<string, object> fake = delegate(string key) {
                     if (key == "bends") { JArr bends = new JArr(); bends.Add(new JObj().Add("name", "bend1")); return bends; }
                     if (key == "stationary_face") return Units.Point3Mm(1, 2, 3);
                     if (key == "distance_mm") return 12.0;
-                    if (key == "across_bends") return false;
+                    if (key == "across_bends" || key == "normal_flipped") return false;
+                    if (key == "profiles") return new JArr();
                     return key == "profile_sketch" ? "s1" : "synthetic";
                 };
                 JObj complete = ModelBuilder.SheetSourceValues(refoldSource, fake);

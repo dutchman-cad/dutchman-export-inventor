@@ -329,7 +329,7 @@ namespace Dutchman.Export.Inv
             try
             {
                 UnitVector n = sk.PlanarEntityGeometry.Normal;
-                return Geo.Dot(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk)) < 0;
+                return Geo.NormalFlipped(new double[] { n.X, n.Y, n.Z }, SketchNormal(sk));
             }
             catch (Exception ex) { throw new UnsupportedException("the sketch normal could not be read: " + ex.Message); }
         }
@@ -703,6 +703,23 @@ namespace Dutchman.Export.Inv
         // InternalName isn't on the documented Bend page; where Inventor has none, the name stays unread.
         private object BendName(object bend) { return SourceField(bend, "InternalName"); }
 
+        // The one planar sketch a contour flange's path is drawn on.
+        // ContourFlangeDefinition_Path.htm, Path_Item.htm, PathEntity_SketchEntity.htm, SketchEntity_Parent.htm.
+        private PlanarSketch ContourSketch(object path)
+        {
+            PlanarSketch sketch = null;
+            for (int i = 1; i <= CountOf(path); i++)
+            {
+                SketchEntity entity = SourceField(Indexed(path, i), "SketchEntity") as SketchEntity;
+                PlanarSketch plane = entity == null ? null : entity.Parent as PlanarSketch;
+                if (plane == null) throw new InvalidOperationException("Path item " + i + " is not on a planar sketch");
+                if (sketch != null && plane.Name != sketch.Name) throw new InvalidOperationException("the path spans several sketches");
+                sketch = plane;
+            }
+            if (sketch == null) throw new InvalidOperationException("the path is empty");
+            return sketch;
+        }
+
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
             if (type == "CutFeature" || type == "RefoldFeature" || type == "UnfoldFeature")
@@ -729,6 +746,17 @@ namespace Dutchman.Export.Inv
                         SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(cut, "Profile.Parent"));
                         return sketch.Id;
                     }
+                    if (key == "profiles")
+                    {
+                        // CutDefinition_Profile.htm: the cut's own profile. Read and written as for an extrusion.
+                        // Profile_Item.htm, ProfilePath_AddsMaterial.htm. That it holds only the chosen regions, as an
+                        // extrusion's does, has not been tried in Inventor.
+                        SketchBuilder sketch; PlanarSketch planar;
+                        return ModelBuilder.Profiles(ReadProfile((Profile)SourceField(cut, "Profile"), out sketch, out planar));
+                    }
+                    // Profile_Parent.htm; the helper reads PlanarSketch_PlanarEntityGeometry.htm, Plane_Normal.htm,
+                    // and PlanarSketch_SketchToModelSpace.htm.
+                    if (key == "normal_flipped") return InventorNormalFlipped((PlanarSketch)SourceField(cut, "Profile.Parent"));
                     if (key == "extent_kind") return EnumName(SourceField(cut, "ExtentType"), "PartFeatureExtentEnum");
                     if (key == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(cut, "Extent.Distance")));
                     if (key == "direction") return EnumName(SourceField(cut, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
@@ -832,6 +860,7 @@ namespace Dutchman.Export.Inv
                 {
                     field("distance_mm", "DefaultWidthExtent.Distance", "mm");
                     field("width_direction", "ExtentDirection", "name");
+                    values.Read("normal_flipped", delegate { return InventorNormalFlipped(ContourSketch(SourceField(definition, "Path"))); });
                     values.Read("path", delegate { return ReadLoftPath(SourceField(definition, "Path"), "source contour path"); });
                 }
                 // Never move the end of part for these values: it belongs to the person's open part.
