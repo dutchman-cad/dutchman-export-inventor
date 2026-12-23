@@ -95,6 +95,9 @@ becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning 
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
 
+When a step that shapes a body is refused and the part is one solid, the part arrives as its finished shape
+instead of its history, and each refused step is named in the notes.
+
 This is an early version: expect gaps, and please report them.
 
 Coordinates are in millimeters, as Inventor reports them in its model space (Y up).

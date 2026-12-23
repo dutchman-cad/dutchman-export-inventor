@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+
+namespace Dutchman.Export
+{
+    /// <summary>A refused step must not cost the part its shape: when a step that shapes the body is refused,
+    /// the finished shape replaces the history, and each refused step stays named in the notes.</summary>
+    public static class StoredFallback
+    {
+        // Refused steps of these types leave every body as it is. The rebuild check keeps the same list.
+        private static readonly string[] NoShape = { "Sketch", "ConstructionPlane", "ConstructionAxis", "ConstructionPoint",
+            "Joint", "AsBuiltJoint", "JointOrigin", "Snapshot", "Occurrence", "AssemblyConstraintSet" };
+
+        private static List<JObj> Refused(JArr timeline)
+        {
+            List<JObj> found = new List<JObj>();
+            foreach (JObj item in timeline)
+                if (Object.Equals(item.Get("kind"), "unsupported") && !Object.Equals(item.Get("suppressed"), true)
+                    && Array.IndexOf(NoShape, (string)item.Get("source_type")) < 0)
+                    found.Add(item);
+            return found;
+        }
+
+        /// <summary>Replace the timeline with the stored shape. False leaves the timeline as it was: nothing
+        /// that shapes a body was refused, or the shape could not be read, which is noted.</summary>
+        public static bool Apply(string document, JArr timeline, IList<string> warnings, Func<JObj> readStored)
+        {
+            List<JObj> refused = Refused(timeline);
+            if (refused.Count == 0) return false;
+            JObj stored;
+            try { stored = readStored(); }
+            catch (Exception ex)
+            {
+                warnings.Add("the finished shape could not be kept: " + ex.Message);
+                return false;
+            }
+            timeline.Clear();
+            timeline.Add(stored);
+            // "part/step: type: reason; kept as stored geometry" is the form the rebuild check counts as named.
+            string part = (document ?? "").Replace(':', '_').Replace('/', '_');
+            foreach (JObj item in refused)
+            {
+                string name = (string)item.Get("name"), type = (string)item.Get("source_type");
+                string skipped = name + ": " + type + " ";
+                for (int i = warnings.Count - 1; i >= 0; i--)
+                    if (warnings[i].StartsWith(skipped, StringComparison.Ordinal)) warnings.RemoveAt(i);
+                warnings.Add(part + "/" + name + ": " + type + ": " + ((string)item.Get("reason") ?? "refused")
+                    + "; kept as stored geometry");
+            }
+            return true;
+        }
+    }
+}

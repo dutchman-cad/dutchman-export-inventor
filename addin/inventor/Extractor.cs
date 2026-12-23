@@ -49,7 +49,15 @@ namespace Dutchman.Export.Inv
                 storedKind = "derived/member detection";
                 _ctx.Warn("IsiPartMember; ReferenceComponents.DerivedPartComponents; DerivedAssemblyComponents: " + ex.Message);
             }
-            if (storedKind == null) WalkFeatures(def);
+            if (storedKind == null)
+            {
+                WalkFeatures(def);
+                string part = "part";
+                try { part = doc.DisplayName; } catch (Exception) { }
+                StoredFallback.Apply(part, _timeline, _ctx.Warnings, delegate {
+                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder);
+                });
+            }
             else
             {
                 string name = doc.DisplayName + " (" + storedKind + ")";

@@ -260,6 +260,34 @@ namespace Dutchman.Export.Tests
                 "collection contains only the transient copy");
         }
 
+        private static void StoredFallbackTests()
+        {
+            Func<JObj> shape = delegate { return new JObj().Add("id", "t9").Add("kind", "base_step"); };
+            Func<string, string, bool, JObj> refused = delegate(string name, string type, bool suppressed) {
+                return ModelBuilder.Unsupported("t2", name, suppressed, type, "not supported yet");
+            };
+            var timeline = new JArr(new JObj().Add("kind", "sketch"), new JObj().Add("kind", "extrude"),
+                refused("Loft1", "LoftFeature", false));
+            var warnings = new List<string> { "Loft1: LoftFeature skipped: not supported yet", "Loft10: LoftFeature skipped: x" };
+            Check(StoredFallback.Apply("P1.ipt", timeline, warnings, shape), "a refused shaping step keeps the shape");
+            Check(timeline.Count == 1 && Object.Equals(((JObj)timeline[0]).Get("kind"), "base_step"), "the shape replaces the history");
+            Check(warnings.Count == 2 && warnings[0] == "Loft10: LoftFeature skipped: x" &&
+                warnings[1] == "P1.ipt/Loft1: LoftFeature: not supported yet; kept as stored geometry", "the refused step is named once");
+
+            foreach (JObj harmless in new[] { refused("Loft1", "LoftFeature", true), refused("Plane1", "ConstructionPlane", false) })
+            {
+                var kept = new JArr(new JObj().Add("kind", "extrude"), harmless);
+                Check(!StoredFallback.Apply("P1.ipt", kept, new List<string>(), delegate { throw new Exception("not read"); })
+                    && kept.Count == 2, "a suppressed step or one without a shape keeps the history");
+            }
+
+            var unread = new JArr(refused("Loft1", "LoftFeature", false));
+            var notes = new List<string>();
+            Check(!StoredFallback.Apply("P1.ipt", unread, notes, delegate { throw new InvalidOperationException("two bodies"); })
+                && unread.Count == 1 && notes.Count == 1 && notes[0] == "the finished shape could not be kept: two bodies",
+                "an unreadable shape keeps the history and says why");
+        }
+
         private static void StoredShapeTests()
         {
             string step = "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('translator',#2);\nEND-ISO-10303-21;";
@@ -2397,6 +2425,7 @@ namespace Dutchman.Export.Tests
             AssemblyJointTests();
             StoredBodyTransferTests();
             StoredShapeTests();
+            StoredFallbackTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");

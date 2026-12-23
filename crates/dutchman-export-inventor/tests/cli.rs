@@ -370,3 +370,29 @@ fn release_exports_match_fusion_in_solidcraft() {
     }
     assert!(checked >= 6, "only {checked} exports in tests/release");
 }
+
+/// A part with a refused step arrives as its finished shape: the script inserts it, and the
+/// refused step stays in the report.
+#[test]
+fn emit_keeps_the_stored_shape_and_names_the_refused_step() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let text =
+        std::fs::read_to_string(repo_root().join("tests/models/base_step.json")).expect("model");
+    let mut model: Value = serde_json::from_str(&text).expect("json");
+    let note = "Part.ipt/Loft1: LoftFeature: not supported yet; kept as stored geometry";
+    model["warnings"] = serde_json::json!([note]);
+    let source = dir.path().join("kept.model.json");
+    std::fs::write(&source, model.to_string()).expect("write");
+    let script = dir.path().join("kept.solidcraft.json");
+    let out = bin()
+        .arg("emit")
+        .arg(&source)
+        .arg("-o")
+        .arg(&script)
+        .output()
+        .expect("run");
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(note));
+    let script = std::fs::read_to_string(&script).expect("script");
+    assert!(script.contains("file.insert_step"));
+}
