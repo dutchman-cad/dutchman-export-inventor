@@ -9,8 +9,9 @@ namespace Dutchman.Export.Inv
     {
         private readonly Inventor.Application _app;
         private readonly TransientGeometry _tg;
-        private readonly ExportContext _ctx = new ExportContext();
-        private readonly JArr _timeline = new JArr();
+        // Not readonly: ReadAside swaps them for a moment.
+        private ExportContext _ctx = new ExportContext();
+        private JArr _timeline = new JArr();
         private readonly string _snapshotFolder;
         private bool _hasBody;
         private int _newBodyOperations;
@@ -720,8 +721,121 @@ namespace Dutchman.Export.Inv
             return sketch;
         }
 
+        // Reads without adding to the timeline, its ids, its sketches, or the warnings.
+        private object ReadAside(ExportContext aside, Func<object> read)
+        {
+            ExportContext context = _ctx;
+            JArr timeline = _timeline;
+            _ctx = aside;
+            _timeline = new JArr();
+            try { return read(); }
+            finally { _ctx = context; _timeline = timeline; }
+        }
+
+        // A length setting of a bend or style: a parameter, a number in cm, or an expression.
+        private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
+        {
+            if (value == null) throw new InvalidOperationException("value is null");
+            string expression = value as string;
+            if (expression != null) value = sheet.Parameters.GetValueFromExpression(expression, "cm");
+            return Units.CmToMm(value is IConvertible
+                ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : ParameterValue(value));
+        }
+
+        // The relief settings have the same names on BendOptions and on the sheet-metal style.
+        private static object ReliefSetting(SheetMetalComponentDefinition sheet, object source, string field)
+        {
+            if (field == "relief_shape") return EnumName(SheetSetting(source, "BendReliefShape"), "BendReliefShapeEnum");
+            object value = SheetSetting(source, field == "relief_width_mm" ? "BendReliefWidth" : "BendReliefDepth");
+            return FlangeCompatibility.UsesStyle(value) ? value : SheetLengthMm(sheet, value);
+        }
+
+        private static object SheetSetting(object source, string member)
+        {
+            object value = Property(source, member);
+            if (value == null) throw new InvalidOperationException(member + " is null");
+            return value;
+        }
+
+        // What Inventor says about a face that joins an existing sheet. Documented members only, from
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/<page>.htm:
+        // FaceFeature_BendFeature (Nothing when there is no bend), FaceFeatureDefinition (Profile, Direction,
+        // Operation, BendDefinition), BendDefinition (BendRadius, BendOptions, IsUnfoldMethodOverridden,
+        // UnfoldMethod, Edges), BendOptions (BendReliefShape, BendReliefWidth, BendReliefDepth),
+        // UnfoldMethod (UnfoldMethodType, kFactor), and SheetMetalComponentDefinition (Thickness,
+        // UnfoldMethod, ActiveSheetMetalStyle).
+        private JObj JoinedFaceValues(PartFeature feature, string id)
+        {
+            ExportContext aside = new ExportContext(id + "_sketch");
+            JObj record = null;
+            Func<FaceFeatureDefinition> face = delegate { return (FaceFeatureDefinition)((FaceFeature)feature).Definition; };
+            Func<BendDefinition> bend = delegate { return (BendDefinition)face().BendDefinition; };
+            Func<SheetMetalComponentDefinition> sheet = delegate { return (SheetMetalComponentDefinition)feature.Parent; };
+            JObj values = ModelBuilder.JoinedFaceSourceValues(delegate(string field) {
+                switch (field)
+                {
+                    case "operation": return EnumName(face().Operation, "PartFeatureOperationEnum");
+                    case "profiles":
+                        return ReadAside(aside, delegate {
+                            SketchBuilder sb; PlanarSketch sk;
+                            return ModelBuilder.Profiles(ReadProfile(face().Profile, out sb, out sk));
+                        });
+                    case "sketch":
+                        SketchBuilder read = (SketchBuilder)ReadAside(aside, delegate {
+                            return SketchFor((PlanarSketch)face().Profile.Parent); });
+                        SketchBuilder exported;
+                        // An earlier feature may have put the very same record in the timeline.
+                        if (_ctx.SketchesByName.TryGetValue(read.Name, out exported) && read.SameRecord(exported))
+                            return exported.Id;
+                        record = read.Build();
+                        return read.Id;
+                    case "sketch_record": return record;
+                    case "thickness_mm": return Units.CmToMm(ParameterValue(sheet().Thickness));
+                    case "flip":
+                        // As ReadSheetFace has it.
+                        string direction = Direction(face().Direction);
+                        if (direction == "symmetric") throw new InvalidOperationException("the face is symmetric about its sketch");
+                        return (direction == "negative") != InventorNormalFlipped((PlanarSketch)face().Profile.Parent);
+                    case "bend": return ((FaceFeature)feature).BendFeature;
+                    case "bend.feature": return ((FaceFeature)feature).BendFeature.Name;
+                    case "bend.radius_mm": return SheetLengthMm(sheet(), bend().BendRadius);
+                    case "bend.k_factor":
+                        object unfold = bend().IsUnfoldMethodOverridden
+                            ? (object)bend().UnfoldMethod : SheetSetting(sheet(), "UnfoldMethod");
+                        return ModelBuilder.LinearKFactor(
+                            EnumName(SheetSetting(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum"),
+                            delegate { return SheetSetting(unfold, "kFactor"); });
+                    case "bend.edge":
+                        // BendDefinition_Edges doesn't say which state of the sheet its edges belong to. As with a
+                        // flange, the edge before the face is looked for only with the end of part before the face
+                        // (FaceFeature_SetEndOfPart), and these values never move it.
+                        throw new InvalidOperationException("Inventor gives BendDefinition.Edges here only after this face;"
+                            + " the end of part isn't moved to look at the sheet before it");
+                    case "bend.relief_shape":
+                    case "bend.relief_width_mm":
+                    case "bend.relief_depth_mm":
+                        return ReliefSetting(sheet(), bend().BendOptions, field.Substring("bend.".Length));
+                    case "style.relief_shape":
+                    case "style.relief_width_mm":
+                    case "style.relief_depth_mm":
+                        return ReliefSetting(sheet(), sheet().ActiveSheetMetalStyle, field.Substring("style.".Length));
+                    default: throw new InvalidOperationException("unknown source field " + field);
+                }
+            });
+            // The timeline's own copy of a sketch has these among the warnings already.
+            if (record != null)
+                foreach (string warning in aside.Warnings) ((JArr)values.Get("unread")).Add("sketch_record: " + warning);
+            return values;
+        }
+
         private JObj RefusedFeature(PartFeature feature, string name, bool suppressed, string type, string reason)
         {
+            if (ModelBuilder.KeepsJoinedFaceValues(type, _hasBody))
+            {
+                string id = _ctx.NextId();
+                return ModelBuilder.Unsupported(id, name, suppressed, type, reason)
+                    .Add("source_values", JoinedFaceValues(feature, id));
+            }
             if (type == "CutFeature" || type == "RefoldFeature" || type == "UnfoldFeature")
             {
                 JObj source = ModelBuilder.SheetSourceValues(type != "CutFeature", delegate(string key) {
