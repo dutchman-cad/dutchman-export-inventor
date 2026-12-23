@@ -24,6 +24,7 @@ All notable changes to this project are listed here.
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
 - Keep independent plain source values on refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds without changing replay support.
+- Say which bend relief and corner relief a refused flange has when Inventor only says "default": the export adds the sheet-metal style's own shape and sizes next to it. See docs/source-values.md.
 - Name an empty unfold or refold bend list once and refuse it.
 - List the sketches a refused loft, contour flange, or sheet-metal cut uses, so its values have something to refer to. SolidCraft then shows those sketches too.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.
