@@ -1075,8 +1075,10 @@ namespace Dutchman.Export.Tests
             return new LoftSourceHost {
                 EnumName = delegate(object value, string type) { return (string)value; },
                 Profile = delegate(object section) { return new JObj().Add("sketch", "t1"); },
-                Path = delegate(object path) { return new JObj().Add("sketch", "t2"); },
-                Curve = delegate(object entity) { return new JObj().Add("sketch", "t1").Add("curve", "l1"); },
+                Path = delegate(object path, Action<string> lost) { return new JObj().Add("sketch", "t2"); },
+                Curve = delegate(object entity, double position, JObj point) {
+                    point.Add("sketch", "t1").Add("curve", "l1").Add("position", position);
+                },
                 ResultNote = delegate { return null; }
             };
         }
@@ -1500,8 +1502,8 @@ namespace Dutchman.Export.Tests
             host.Profile = delegate(object section) {
                 return state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, "natural", out read); });
             };
-            host.Path = delegate(object path) {
-                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
             };
             return LoftSourceValues.Read(feature, host);
         }
@@ -1545,8 +1547,8 @@ namespace Dutchman.Export.Tests
             exported = W(state.Timeline);
             LoftSourceHost host = LoftHost();
             host.Profile = delegate(object section) { return new JObj(); };
-            host.Path = delegate(object path) {
-                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
             };
             values = LoftSourceValues.Read(feature, host);
             Check(W(state.Timeline) == exported && state.Timeline.Count == 1 && state.PartialSketches.Count == 0
@@ -1556,7 +1558,7 @@ namespace Dutchman.Export.Tests
 
             // A map point's curve in a sketch that isn't exported.
             Check(Refusal(delegate {
-                state.SourceCurve(delegate { return StateSketch(state, "Map"); }, delegate(SketchBuilder sketch) { return "l1"; });
+                state.SourceCurve(delegate { return StateSketch(state, "Map"); }, delegate(SketchBuilder sketch) { return "l1"; }, 0.25, new JObj());
             }).Contains("Map isn't in the export") && state.Timeline.Count == 1, "a map curve adds no sketch");
 
             // An exported loft whose profile turned the spline: the same read aside refers to it.
@@ -1576,6 +1578,237 @@ namespace Dutchman.Export.Tests
             LoftSourceValues.ExportSketches(feature, delegate(object o) { sections++; throw new InvalidOperationException("no"); },
                 delegate(object o) { rails++; });
             Check(sections == 2 && rails == 4, "a failing entry doesn't stop the others");
+        }
+
+        // A map point's curve on Sketch1, by the id it has when the sketch is read.
+        public sealed class StateCurve : LoftFake
+        {
+            public string Id;
+        }
+
+        private static LoftSourceHost StateLoftHost(ExportState state, string section)
+        {
+            LoftSourceHost host = LoftHost();
+            host.Profile = delegate(object profile) {
+                return state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, section, out read); });
+            };
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
+            };
+            host.Curve = delegate(object entity, double position, JObj point) {
+                state.SourceCurve(delegate { return StateSketch(state, "Sketch1"); },
+                    delegate(SketchBuilder sketch) { return ((StateCurve)entity).Id; }, position, point);
+            };
+            return host;
+        }
+
+        // Two sections, a rail on the line of Sketch1, and a map curve with a point on the line and one on the spline.
+        private static LoftFakeFeature StateLoft()
+        {
+            return new LoftFakeFeature { Loft = new LoftFakeDefinition { Kind = "kLoftWithRails",
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile()),
+                RailList = new LoftFakeList(new LoftFakeRail { Curve = new StatePath { Type = "kPathObject", Sketch = "Sketch1" } }),
+                Maps = new LoftFakeList(new LoftFakeMap { Entities = new object[] {
+                    new StateCurve { Type = "kSketchLineObject", Id = "l1" }, new StateCurve { Type = "kSketchSplineObject", Id = "s1" } } }) } };
+        }
+
+        private static string StateMap(string position)
+        {
+            return "[{\"points\":[{\"point\":[10,0,0],\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25},"
+                + "{\"point\":[20,0,0],\"sketch\":\"t1\",\"curve\":\"s1\",\"position\":" + position + "}]}]";
+        }
+
+        // A profile of another feature that uses this piece of a spline of Sketch1.
+        private static void StatePiece(ExportState state, object geometry)
+        {
+            StateSketch(state, "Sketch1").AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
+                SketchCurveCompatibility.ReadProfile(geometry, 5256, false));
+        }
+
+        // An open chain in connected order: line l1 up to (0,0), spline s1 to (3,0), line l2 to (4,0). In centimeters.
+        private static SketchBuilder ChainSketch(ExportState state, double start)
+        {
+            SketchBuilder sketch;
+            if (state.Context.SketchesByName.TryGetValue("Chain", out sketch)) return sketch;
+            sketch = new SketchBuilder(state.Context.NextId(), "Chain", false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            sketch.AddLine(start, 0, 0, 0, false);
+            sketch.AddLine(3, 0, 4, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
+            state.Context.SketchesByName["Chain"] = sketch;
+            state.Timeline.Add(sketch.Build());
+            return sketch;
+        }
+
+        private static void ChainTurn(ExportState state)
+        {
+            ChainSketch(state, -1).AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false),
+                SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, true));
+        }
+
+        private static JObj ChainPath(ExportState state, double start, params string[] ids)
+        {
+            return state.SourcePath(delegate(IList<string> curves) {
+                foreach (string id in ids) curves.Add(id);
+                return ChainSketch(state, start);
+            }, delegate(string why) { throw new Exception("lost " + why); });
+        }
+
+        private static void LoftTurnedSplineTests()
+        {
+            LoftFake.Fail = null;
+            SketchBuilder sketch;
+
+            // The loft's own section runs its spline backward, so the exported record is turned. The rail and the map
+            // points read the sketch again without that. Each was unread before: "Sketch1 reads differently here".
+            ExportState state = new ExportState();
+            StateProfile(state, "reversed", out sketch);
+            string exported = W(state.Timeline);
+            JObj values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "reversed"));
+            Check(LoftUnread(values) == "", "a section with a spline run backward leaves nothing unread: " + LoftUnread(values));
+            Check(W(values.Get("map_curves")) == StateMap("0.75"),
+                "the point on the line is kept, and the one on the spline fits the turned record: " + W(values.Get("map_curves")));
+            Check(W(values.Get("rails")) == "[{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]}]",
+                "a rail beside a turned spline is kept: " + W(values.Get("rails")));
+            Check(W(values.Get("sections")) == "[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}]", "the sections are kept: " + W(values.Get("sections")));
+            Check(W(state.Timeline) == exported && state.Context.NextId() == "t2", "the values change no sketch and take no id");
+
+            // Another profile turned the spline, and the loft's section runs along it.
+            state = new ExportState();
+            StateProfile(state, "reversed", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.75")
+                && W(values.Get("sections")) == "[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}]", "a spline turned by another profile: " + W(values));
+
+            // A feature after the loft turns it: the position follows, as the reader sees the last record.
+            state = new ExportState();
+            StateProfile(state, "natural", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.25"), "nothing is turned yet: " + W(values));
+            StateProfile(state, "reversed", out sketch);
+            Check(W(values.Get("map_curves")) == StateMap("0.75"), "a later turn moves the position: " + W(values.Get("map_curves")));
+            StateProfile(state, "reversed", out sketch);
+            Check(W(values.Get("map_curves")) == StateMap("0.75"), "a spline turns once: " + W(values.Get("map_curves")));
+
+            // Another profile added a trimmed piece of the spline.
+            state = new ExportState();
+            StateProfile(state, "trimmed", out sketch);
+            exported = W(state.Timeline);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.25") && W(state.Timeline) == exported,
+                "a trimmed piece of another profile loses no map point: " + W(values));
+            Check(W(values.Get("rails")) == "[{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]}]", "nor a rail: " + W(values.Get("rails")));
+            Check(W(((JObj)((JArr)values.Get("sections"))[0]).Get("profiles")) == OnceAlong, "nor a section: " + W(values.Get("sections")));
+
+            // A section that names its curves says which way it runs along the exported record, also after a later turn.
+            foreach (string shape in new[] { "natural", "reversed" })
+            {
+                state = new ExportState();
+                StateProfile(state, "trimmed", out sketch);
+                JObj named = state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, shape, out read); });
+                Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAlong : OnceAgainst), "a " + shape + " section: " + W(named));
+                StateProfile(state, "reversed", out sketch);
+                Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAgainst : OnceAlong), "a " + shape + " section after a turn: " + W(named));
+            }
+
+            // A section's own piece is found by its geometry: the export can have it under another id, or not at all.
+            state = new ExportState();
+            StatePiece(state, new RationalSplineGeometry());
+            RegionRead piece = delegate(out SketchBuilder read) { return StateProfile(state, "trimmed", out read); };
+            string missing = Refusal(delegate { state.SourceSection(piece); });
+            Check(missing.Contains("the piece of a spline of Sketch1 between [0,0] and [12.5,10] isn't in the export"), "a missing piece is named: " + missing);
+            StatePiece(state, new TrimmedSplineGeometry());
+            Check(W(state.SourceSection(piece).Get("profiles")) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"s3\",\"l1\"]}]}]",
+                "a piece has the export's id: " + W(state.SourceSection(piece)));
+
+            // A section written as a point: a turned spline and a piece bound the same region, another curve may not.
+            state = new ExportState();
+            StateProfile(state, "trimmed", out sketch);
+            StateProfile(state, "reversed", out sketch);
+            RegionRead inside = delegate(out SketchBuilder read) {
+                IList<Region> regions = StateProfile(state, "natural", out read);
+                regions[0].Point = new[] { 1.5, 0.5 };
+                return regions;
+            };
+            Check(W(state.SourceSection(inside)) == "{\"sketch\":\"t1\",\"profiles\":[{\"point\":[15,5]}]}", "a section by its point is kept");
+            sketch.AddLine(1, -1, 1, 5, false);
+            string cut = Refusal(delegate { state.SourceSection(inside); });
+            Check(cut.Contains("curve l2 of Sketch1 is in the export but not here"), "a curve that can cut the region is named: " + cut);
+
+            // Rails along the turned spline itself. Its record now runs from (30,0) to (0,0).
+            state = new ExportState();
+            ChainTurn(state);
+            string[][] rails = {
+                new[] { "l1", "{\"curves\":[\"l1\"]}" },
+                new[] { "s1", "{\"curves\":[\"s1\"],\"reversed\":[\"s1\"]}" },
+                new[] { "l1 s1", "{\"curves\":[\"l1\",\"s1\"],\"reversed\":[\"s1\"]}" },
+                new[] { "s1 l2", "{\"curves\":[\"s1\",\"l2\"],\"reversed\":[\"s1\"]}" },
+                new[] { "s1 l1", "{\"curves\":[\"s1\",\"l1\"]}" },
+                new[] { "l2 s1", "{\"curves\":[\"l2\",\"s1\"]}" } };
+            foreach (string[] rail in rails)
+            {
+                string turned = W(ChainPath(state, -1, rail[0].Split(' ')).Get("profiles"));
+                Check(turned == "[" + rail[1] + "]", "rail " + rail[0] + " on a turned spline: " + turned);
+                // The same rail, read before a later feature turns the spline.
+                ExportState before = new ExportState();
+                ChainSketch(before, -1);
+                JObj early = ChainPath(before, -1, rail[0].Split(' '));
+                Check(!W(early).Contains("reversed"), "rail " + rail[0] + " is as before without a turned spline: " + W(early));
+                ChainTurn(before);
+                Check(W(early.Get("profiles")) == turned, "rail " + rail[0] + " after a later turn: " + W(early));
+            }
+            Check(W(ChainPath(state, -1, "l1", "s1", "l2")) == "{\"sketch\":\"t1\"}", "a rail that is its whole sketch states no direction");
+
+            // The line and the spline of Sketch1 meet at both ends, so their order doesn't tell the direction.
+            foreach (bool late in new[] { false, true })
+            {
+                state = new ExportState();
+                StateProfile(state, "trimmed", out sketch); // so that the path isn't the whole sketch
+                string lost = null;
+                Action read = delegate {
+                    state.SourcePath(delegate(IList<string> curves) { curves.Add("l1"); curves.Add("s1"); return StateSketch(state, "Sketch1"); },
+                        delegate(string why) { lost = why; });
+                };
+                if (late) read();
+                Check(lost == null, "an unturned loop is kept");
+                StateProfile(state, "reversed", out sketch);
+                if (!late) lost = Refusal(read);
+                Check(lost != null && lost.Contains("turned curve s1 of Sketch1"), "an uncertain direction is named: " + lost);
+            }
+
+            // A late reason ends up in the loft's own list, under the rail.
+            state = new ExportState();
+            LoftSourceHost host = StateLoftHost(state, "natural");
+            Action<string> tell = null;
+            host.Path = delegate(object path, Action<string> lost) { tell = lost; return new JObj().Add("sketch", "t1"); };
+            StateProfile(state, "natural", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), host);
+            tell("turned");
+            Check(LoftUnread(values) == "rails[0]: turned", "a late gap is listed: " + LoftUnread(values));
+
+            // A curve that really differs is unread by name. One beside it isn't affected.
+            state = new ExportState();
+            sketch = new SketchBuilder(state.Context.NextId(), "Sketch1", false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            sketch.AddLine(3, 0, 0, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new TrimmedSplineGeometry(), 5256, false));
+            state.Context.SketchesByName["Sketch1"] = sketch;
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            string gaps = LoftUnread(values);
+            Check(gaps.Contains("sections[0]: curve s1 of Sketch1 reads differently here than in the export")
+                && gaps.Contains("map_curves[0].points[1].curve: curve s1 of Sketch1 reads differently") && !gaps.Contains("rails")
+                && !gaps.Contains("points[0]"), "only what uses the changed spline is unread: " + gaps);
+            Check(W(values.Get("map_curves")).Contains("{\"point\":[20,0,0],\"position\":0.25}"), "its map point names no curve: " + W(values));
+            state = new ExportState();
+            ChainSketch(state, -1);
+            Check(Refusal(delegate { ChainPath(state, -2, "l1"); }).Contains("curve l1 of Chain reads differently here"), "a changed line is named");
+            Check(W(ChainPath(state, -2, "l2")) == "{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l2\"]}]}", "a line beside a changed one is kept");
+            Check(Refusal(delegate {
+                state.SourcePath(delegate(IList<string> curves) { curves.Add("l3"); SketchBuilder more = ChainSketch(state, -1);
+                    more.AddLine(4, 0, 5, 0, false); return more; }, null);
+            }).Contains("curve l3 of Chain isn't in the export"), "a missing line is named");
+            ChainSketch(state, -1).Plane = ModelBuilder.Plane(new double[] { 0, 0, 1 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            Check(Refusal(delegate { ChainPath(state, -1, "l1"); }).Contains("the plane of Chain reads differently"), "the same curves in another plane");
         }
 
         private static void SharedKindTests()
@@ -2576,6 +2809,7 @@ namespace Dutchman.Export.Tests
             SplineOnceTests();
             CutReadAsideTests();
             LoftReadAsideTests();
+            LoftTurnedSplineTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
                 int attempts = 0;

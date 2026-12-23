@@ -12,10 +12,16 @@ namespace Dutchman.Export
         public Func<object, string, string> EnumName;
         /// <summary>A sketch profile used as a section.</summary>
         public Func<object, JObj> Profile;
-        /// <summary>A sketch path or open profile used as a rail or center line.</summary>
-        public Func<object, JObj> Path;
-        /// <summary>The model's sketch and curve ids of one sketch curve.</summary>
-        public Func<object, JObj> Curve;
+        /// <summary>
+        /// A sketch path or open profile used as a rail or center line. The action takes the reason when a later
+        /// feature changes the sketch so that the value no longer says enough.
+        /// </summary>
+        public Func<object, Action<string>, JObj> Path;
+        /// <summary>
+        /// Adds to a map point the model's sketch and curve ids of a sketch curve, and the position along the exported
+        /// curve: (curve, position as Inventor gives it, map point). Adds nothing when it throws.
+        /// </summary>
+        public Action<object, double, JObj> Curve;
         /// <summary>Why Inventor can't state the loft's own result now, or null when it can.</summary>
         public Func<string> ResultNote;
     }
@@ -67,7 +73,9 @@ namespace Dutchman.Export
             });
             // LoftTypeEnum.htm: only these two types have a center line. An unknown type is already in unread.
             if (loftType == "kLoftWithCenterline" || loftType == "kLoftWithAreaGraphSections")
-                values.Read("centerline", delegate { return SketchPath(host, Member(definition, "Centerline")); });
+                values.Read("centerline", delegate {
+                    return SketchPath(host, Member(definition, "Centerline"), delegate(string why) { values.Unread("centerline", why); });
+                });
             if (loftType == "kLoftWithAreaGraphSections")
                 values.Read("section_dimensions", delegate {
                     throw new InvalidOperationException("the placed sections of an area graph loft are not exported");
@@ -226,18 +234,21 @@ namespace Dutchman.Export
             return host.Profile(section);
         }
 
-        private static JObj SketchPath(LoftSourceHost host, object path)
+        private static JObj SketchPath(LoftSourceHost host, object path, Action<string> lost)
         {
             string type = TypeOf(host, path);
             if (type != "kProfileObject" && type != "kPathObject")
                 throw new InvalidOperationException("a path of type " + type + " is not exported; only planar sketch paths are");
-            return host.Path(path);
+            return host.Path(path, lost);
         }
 
         private static JObj Rail(SourceValues values, LoftSourceHost host, object rail, string path)
         {
             JObj result = new JObj();
-            try { result = SketchPath(host, Member(rail, "Rail")); } // LoftRail_Rail.htm
+            try // LoftRail_Rail.htm
+            {
+                result = SketchPath(host, Member(rail, "Rail"), delegate(string why) { values.Unread(path, why); });
+            }
             catch (Exception ex) { values.Unread(path, ex); }
             string condition = null;
             bool conditions = true;
@@ -339,10 +350,11 @@ namespace Dutchman.Export
             }
             try
             {
-                foreach (KeyValuePair<string, object> field in host.Curve(entity).Items) result.Add(field.Key, field.Value);
+                host.Curve(entity, position, result);
+                return result;
             }
             catch (Exception ex) { values.Unread(path + ".curve", ex); }
-            return result.Add("position", position);
+            return result.Add("position", position); // as Inventor gives it: there is no curve it could be fitted to
         }
 
         private static void Result(SourceValues values, LoftSourceHost host, object feature)

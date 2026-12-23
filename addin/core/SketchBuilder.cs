@@ -18,11 +18,20 @@ namespace Dutchman.Export
             public JObj Record;
             public string Natural; // the key of the curve as the sketch has it
             public bool Turned;    // the record runs against the sketch
+            public bool Piece;     // a profile added it: the sketch as read has no such curve
+        }
+
+        private sealed class SplineUse
+        {
+            public Loop Loop;
+            public Action<JArr> Write;
+            public bool Stated; // the last write named a spline
         }
 
         private readonly JArr _splines = new JArr();
         private readonly List<SplineState> _splineStates = new List<SplineState>();
-        private readonly List<KeyValuePair<Loop, Action<JArr>>> _splineUses = new List<KeyValuePair<Loop, Action<JArr>>>();
+        private readonly List<SplineUse> _splineUses = new List<SplineUse>();
+        private readonly List<Action> _turnWrites = new List<Action>();
         private SketchBuilder _exported;
         private readonly JArr _lines = new JArr();
         private readonly JArr _arcs = new JArr();
@@ -87,11 +96,14 @@ namespace Dutchman.Export
                     foreach (var field in directed.Items) state.Record.Add(field.Key, field.Value);
                     state.Turned = true;
                     // Profiles written before the turn now run against the record.
-                    foreach (KeyValuePair<Loop, Action<JArr>> use in _splineUses) WriteReversed(use.Key, use.Value);
+                    foreach (SplineUse use in _splineUses) WriteReversed(use);
+                    foreach (Action write in _turnWrites) write();
                 }
                 return (string)state.Record.Get("id");
             }
-            return AddSpline(directed, key, opposed);
+            string id = AddSpline(directed, key, opposed);
+            _splineStates[_splineStates.Count - 1].Piece = true;
+            return id;
         }
 
         /// <summary>Add a profile's spline to a loop, which keeps the way it runs along the curve.</summary>
@@ -105,26 +117,174 @@ namespace Dutchman.Export
 
         /// <summary>
         /// Give <paramref name="write"/> the loop's splines that run against their record. It isn't called when there
-        /// are none. It is called again when a later profile turns a record.
+        /// are none. It is called again when a later profile turns a record, with an empty list when that leaves none.
         /// </summary>
         public void StateReversed(Loop loop, Action<JArr> write)
         {
             if (_exported != null) { _exported.StateReversed(loop, write); return; }
-            _splineUses.Add(new KeyValuePair<Loop, Action<JArr>>(loop, write));
-            WriteReversed(loop, write);
+            SplineUse use = new SplineUse { Loop = loop, Write = write };
+            _splineUses.Add(use);
+            WriteReversed(use);
         }
 
-        private void WriteReversed(Loop loop, Action<JArr> write)
+        private void WriteReversed(SplineUse use)
         {
             JArr reversed = new JArr();
-            foreach (string id in loop.Curves)
+            foreach (string id in use.Loop.Curves)
             {
                 bool opposed;
-                if (!loop.Opposed.TryGetValue(id, out opposed)) continue;
+                if (!use.Loop.Opposed.TryGetValue(id, out opposed)) continue;
                 foreach (SplineState state in _splineStates)
                     if ((string)state.Record.Get("id") == id && state.Turned != opposed) reversed.Add(id);
             }
-            if (reversed.Count > 0) write(reversed);
+            if (reversed.Count > 0 || use.Stated) use.Write(reversed);
+            use.Stated = reversed.Count > 0;
+        }
+
+        /// <summary>
+        /// Run <paramref name="write"/> now, and again each time a later profile turns a spline's record, so that a
+        /// value that depends on the way a record runs fits the sketch as it is exported in the end.
+        /// </summary>
+        public void WhenTurned(Action write)
+        {
+            write();
+            _turnWrites.Add(write);
+        }
+
+        /// <summary>Whether this is a spline whose record runs against the curve as the sketch has it.</summary>
+        public bool Turned(string id)
+        {
+            SplineState state = Spline(id);
+            return state != null && state.Turned;
+        }
+
+        private SplineState Spline(string id)
+        {
+            foreach (SplineState state in _splineStates)
+                if ((string)state.Record.Get("id") == id) return state;
+            return null;
+        }
+
+        private JObj LineArcOrCircle(string id)
+        {
+            foreach (JObj circle in _circles)
+                if ((string)circle.Get("id") == id) return circle;
+            return LineOrArc(id);
+        }
+
+        // The id the other sketch has for exactly this curve, or null. A spline is the same whichever way its record
+        // runs. It is found by its geometry, as the id of a piece depends on which profiles were read before.
+        private string Same(string id, SketchBuilder other)
+        {
+            SplineState spline = Spline(id);
+            if (spline == null)
+            {
+                JObj mine = LineArcOrCircle(id), theirs = other.LineArcOrCircle(id);
+                return mine != null && theirs != null && Json.Write(mine, false) == Json.Write(theirs, false) ? id : null;
+            }
+            SplineState there = other.Spline(id);
+            if (there != null && there.Natural == spline.Natural) return id;
+            foreach (SplineState state in other._splineStates)
+                if (state.Natural == spline.Natural) return (string)state.Record.Get("id");
+            return null;
+        }
+
+        /// <summary>
+        /// The id that the exported sketch has for a curve of this one, which was read aside. Only that curve is
+        /// compared. A spline whose record was turned is still the same curve; see <see cref="Turned"/>. Throws a
+        /// reason that names the curve when the export hasn't got it, or has another one in its place.
+        /// </summary>
+        public string Counterpart(string id, SketchBuilder exported)
+        {
+            string there = Same(id, exported);
+            if (there != null) return there;
+            SplineState spline = Spline(id);
+            if (spline == null && LineArcOrCircle(id) == null)
+                throw new InvalidOperationException(id + " is not a whole curve of " + Name);
+            if (spline != null && spline.Piece)
+            {
+                // Its id says nothing: the export can have another piece under it.
+                JArr points = (JArr)spline.Record.Get("points");
+                throw new InvalidOperationException("the piece of a spline of " + Name + " between " + Json.Write(points[0], false)
+                    + " and " + Json.Write(points[points.Count - 1], false) + " isn't in the export");
+            }
+            bool other = exported.LineArcOrCircle(id) != null || (exported.Spline(id) != null && !exported.Spline(id).Piece);
+            throw new InvalidOperationException("curve " + id + " of " + Name
+                + (other ? " reads differently here than in the export" : " isn't in the export"));
+        }
+
+        // What can bound a region. A profile's piece of a spline lies on a curve of the sketch, so it bounds nothing new.
+        private List<string> BoundaryCurves()
+        {
+            List<string> result = new List<string>();
+            foreach (JArr list in new[] { _lines, _arcs, _circles })
+                foreach (JObj curve in list)
+                    if (!Equals(curve.Get("construction"), true)) result.Add((string)curve.Get("id"));
+            foreach (SplineState state in _splineStates)
+                if (!state.Piece) result.Add((string)state.Record.Get("id"));
+            return result;
+        }
+
+        /// <summary>
+        /// Throw unless a point is in the same region of both sketches. Any curve can cut a region, so all of them are
+        /// compared, but not the way a record runs.
+        /// </summary>
+        public void RequireSameRegions(SketchBuilder exported)
+        {
+            foreach (string id in BoundaryCurves()) Counterpart(id, exported);
+            foreach (string id in exported.BoundaryCurves())
+                if (exported.Same(id, this) == null)
+                    throw new InvalidOperationException("curve " + id + " of " + Name
+                        + " is in the export but not here, so a point can't name the region");
+        }
+
+        /// <summary>
+        /// The turned splines that a path of these curves, in connected order, runs along from the last point of the
+        /// record to the first. The curves beside it settle that. A path of one curve has no order and counts as
+        /// running the way the sketch has the curve. Throws a reason that names the curve when neither end tells.
+        /// </summary>
+        public JArr ReversedOnPath(IList<string> curves)
+        {
+            JArr reversed = new JArr();
+            for (int i = 0; i < curves.Count; i++)
+                if (Turned(curves[i]) && (curves.Count == 1 || RunsBackward(curves, i))) reversed.Add(curves[i]);
+            return reversed;
+        }
+
+        private bool RunsBackward(IList<string> curves, int index)
+        {
+            double[][] own = Ends(curves[index]);
+            bool along = false, against = false;
+            foreach (int step in new[] { -1, 1 })
+            {
+                int beside = index + step;
+                double[][] ends = beside < 0 || beside >= curves.Count ? null : Ends(curves[beside]);
+                if (ends == null) continue;
+                bool first = Touches(own[0], ends), last = Touches(own[1], ends);
+                if (first == last) continue; // neither end, or both, as in a loop of two curves
+                if (first == (step < 0)) along = true;
+                else against = true;
+            }
+            if (along == against)
+                throw new InvalidOperationException("the export turned curve " + curves[index] + " of " + Name
+                    + ", and the curves beside it don't tell which way the path runs along it");
+            return against;
+        }
+
+        private static bool Touches(double[] point, double[][] ends)
+        {
+            return Geo.Close(point, ends[0], 1e-6) || Geo.Close(point, ends[1], 1e-6);
+        }
+
+        // The first and last point of a record, in millimeters; null for a circle.
+        private double[][] Ends(string id)
+        {
+            SplineState spline = Spline(id);
+            JObj other = spline == null ? LineOrArc(id) : null;
+            if (spline == null && other == null) return null;
+            JArr points = spline == null ? new JArr(other.Get("start"), other.Get("end")) : (JArr)spline.Record.Get("points");
+            JArr first = (JArr)points[0], last = (JArr)points[points.Count - 1];
+            return new[] { new[] { (double)first[0], (double)first[1] }, new[] { (double)last[0], (double)last[1] } };
         }
 
         /// <summary>
@@ -134,7 +294,7 @@ namespace Dutchman.Export
         public void ReferTo(SketchBuilder exported)
         {
             _exported = exported;
-            foreach (KeyValuePair<Loop, Action<JArr>> use in _splineUses) exported.StateReversed(use.Key, use.Value);
+            foreach (SplineUse use in _splineUses) exported.StateReversed(use.Loop, use.Write);
             _splineUses.Clear();
         }
 
