@@ -43,6 +43,7 @@ the stand-in follows the 2024 reference.
 | `FlexiblePlacement.cs` | `Transformation.Cell` |
 | `StoredShape.cs`, `StoredBodyTransfer.cs` | `IsiPartMember`, `ReferenceComponents.DerivedPartComponents`, `ReferenceComponents.DerivedAssemblyComponents`, `Features.NonParametricBaseFeatures.Add`, `TransientBRep.Copy`, `TransientObjects.CreateObjectCollection`, `ObjectCollection.Add` |
 | `Extractor.cs` | The names passed to `Property`, `SourceField`, `Need`, `Maybe`, and `EdgeRead`, and to the `Read`, `FeatureInput`, `RequiredInput`, and `FirstInput` methods in `addin/core` |
+| `Extractor.cs`, second distances | `IsDistanceWidthExtentAsymmetric`, `DistanceWidthExtentTwo`, `DistanceFromFaceExtent.IsTwoDirectional`, and `DistanceFromFaceExtent.DistanceTwo`, only when the library has them |
 | `LoftSourceValues.cs` | The members of `LoftDefinition`, `LoftRail`, and `MapPointCurve`, each with its page beside the read |
 
 Two late-bound names have no page either:

@@ -6,6 +6,38 @@ extrusion. A symmetric neutral width is the total width. Replay uses half on
 each side. Thickness, radius, K-factor, and resolved bend reliefs go on the sheet
 rule. Material placement uses the default side1 setting.
 
+## Second width distance
+
+Since Inventor 2023 a distance width can have a second distance on the other side
+of the sketch: [`IsDistanceWidthExtentAsymmetric`][asymmetric] says whether it is
+used, and [`DistanceWidthExtentTwo`][two] holds it. A `sheet_contour` has a width on
+one side, or a total width with half on each side. So:
+
+| Second distance | Export |
+| --- | --- |
+| the Inventor library has no such member (2016 to 2022), or it isn't used | as before |
+| equal to the first | `symmetric`, with `distance_mm` the sum of both |
+| different from the first | refused as `ContourFlange_second_width`; both distances are in the reason and in `source_values.width_extent` |
+| can't be read, or isn't a positive length | refused as `ContourFlange_second_width`, with the reason |
+
+[asymmetric]: https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ContourFlangeDefinition_IsDistanceWidthExtentAsymmetric.htm
+[two]: https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ContourFlangeDefinition_DistanceWidthExtentTwo.htm
+
+### Other extents with a second distance
+
+The 2022 and 2026 references were compared for every feature the exporter reads.
+Pages are under `https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/`.
+
+| Extent | Page | Second distance | Export |
+| --- | --- | --- | --- |
+| Contour flange width | `ContourFlangeDefinition.htm` | since 2023 | see above |
+| Extrusion that starts from a face or work plane | `DistanceFromFaceExtent.htm` | `IsTwoDirectional` and `DistanceTwo`, since 2018 | from a work plane: `two_sides` with `start_offset_mm`; it was ignored before. From a face: refused, as before |
+| Extrusion by a distance | `ExtrudeDefinition.htm` | `ExtentTwo`, since 2012 | `two_sides`, as before |
+| Edge flange width | `FlangeDefinition.htm`, `OffsetWidthExtent.htm` | two offsets | measured on the bend, as before |
+| Edge flange height, face, cut, hole, rib, thicken, hem | `DistanceHeightExtent.htm`, `FaceFeatureDefinition.htm`, `CutDefinition.htm`, `DistanceExtent.htm`, `HoleFeature.htm`, `RibDefinition.htm`, `ThickenFeature.htm`, `HemDefinition.htm` | none | unchanged |
+
+None of this has been tried in Inventor.
+
 ## Thickness side
 
 `source_values.thickness_side` says on which side of the profile the sheet
