@@ -268,7 +268,7 @@ namespace Dutchman.Export.Tests
             };
             var timeline = new JArr(new JObj().Add("kind", "sketch"), new JObj().Add("kind", "extrude"),
                 refused("Loft1", "LoftFeature", false));
-            var warnings = new List<string> { "Loft1: LoftFeature skipped: not supported yet", "Loft10: LoftFeature skipped: x" };
+            var warnings = new List<string> { "Loft1: LoftFeature skipped: not supported yet", "Loft1: LoftFeature: not supported yet", "Loft10: LoftFeature skipped: x" };
             var replaced = new JArr();
             JObj loft = (JObj)timeline[2];
             loft.Add("source_values", new JObj().Add("replayable", false));
@@ -283,7 +283,8 @@ namespace Dutchman.Export.Tests
             Check(warnings.Count == 2 && warnings[0] == "Loft10: LoftFeature skipped: x" &&
                 warnings[1] == "P1.ipt/Loft1: LoftFeature: not supported yet; kept as stored geometry", "the refused step is named once");
 
-            foreach (JObj harmless in new[] { refused("Loft1", "LoftFeature", true), refused("Plane1", "ConstructionPlane", false) })
+            foreach (JObj harmless in new[] { refused("Loft1", "LoftFeature", true), refused("Thread1", "ThreadFeature", false),
+                refused("Decal1", "DecalFeature", false) })
             {
                 var kept = new JArr(new JObj().Add("kind", "extrude"), harmless);
                 Check(!StoredFallback.Apply("P1.ipt", kept, new JArr(), new List<string>(), delegate { throw new Exception("not read"); })
@@ -294,7 +295,7 @@ namespace Dutchman.Export.Tests
             var notes = new List<string>();
             var none = new JArr();
             Check(!StoredFallback.Apply("P1.ipt", unread, none, notes, delegate { throw new InvalidOperationException("two bodies"); })
-                && unread.Count == 1 && none.Count == 0 && notes.Count == 1 && notes[0] == "the finished shape could not be kept: two bodies",
+                && unread.Count == 1 && none.Count == 0 && notes.Count == 1 && notes[0].StartsWith("the part's shape is not right: ") && notes[0].EndsWith("two bodies"),
                 "an unreadable shape keeps the history and says why");
         }
 

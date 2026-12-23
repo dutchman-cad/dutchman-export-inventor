@@ -56,7 +56,7 @@ namespace Dutchman.Export.Inv
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
                 StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
-                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies);
+                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies, _ctx.Warnings);
                 });
             }
             else
@@ -66,7 +66,7 @@ namespace Dutchman.Export.Inv
                 {
                     if (storedKind == "derived/member detection")
                         throw new InvalidOperationException(name + ": cannot identify stored shape; tried IsiPartMember; ReferenceComponents.DerivedPartComponents; ReferenceComponents.DerivedAssemblyComponents");
-                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder, storedBodies));
+                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder, storedBodies, _ctx.Warnings));
                 }
                 catch (Exception ex) { _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, false, storedKind, ex.Message)); }
             }

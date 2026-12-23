@@ -8,9 +8,11 @@ namespace Dutchman.Export
     /// Everything that was read of the history is kept beside it.</summary>
     public static class StoredFallback
     {
-        // Refused steps of these types leave every body as it is. The rebuild check keeps the same list.
-        private static readonly string[] NoShape = { "Sketch", "ConstructionPlane", "ConstructionAxis", "ConstructionPoint",
-            "Joint", "AsBuiltJoint", "JointOrigin", "Snapshot", "Occurrence", "AssemblyConstraintSet" };
+        // Inventor's part features that leave every body as it is: a thread and a decal are only drawn on a face.
+        // The rebuild check keeps the same list.
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ThreadFeature.htm
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/DecalFeature.htm
+        private static readonly string[] NoShape = { "ThreadFeature", "DecalFeature" };
 
         private static List<JObj> Refused(JArr timeline)
         {
@@ -34,7 +36,7 @@ namespace Dutchman.Export
             try { stored = readStored(); }
             catch (Exception ex)
             {
-                warnings.Add("the finished shape could not be kept: " + ex.Message);
+                warnings.Add("the part's shape is not right: a refused step is missing, and the finished shape could not be kept: " + ex.Message);
                 return false;
             }
             replaced.AddRange(timeline);
@@ -45,9 +47,10 @@ namespace Dutchman.Export
             foreach (JObj item in refused)
             {
                 string name = (string)item.Get("name"), type = (string)item.Get("source_type");
-                string skipped = name + ": " + type + " ";
+                string skipped = name + ": " + type;
                 for (int i = warnings.Count - 1; i >= 0; i--)
-                    if (warnings[i].StartsWith(skipped, StringComparison.Ordinal)) warnings.RemoveAt(i);
+                    if (warnings[i].StartsWith(skipped + " ", StringComparison.Ordinal)
+                        || warnings[i].StartsWith(skipped + ": ", StringComparison.Ordinal)) warnings.RemoveAt(i);
                 warnings.Add(part + "/" + name + ": " + type + ": " + ((string)item.Get("reason") ?? "refused")
                     + "; kept as stored geometry");
             }

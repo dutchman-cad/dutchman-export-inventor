@@ -9,7 +9,8 @@ argument 0").
 The scratch document is exported with the STEP translator's translation context,
 options map, and data medium. It is closed without saving and the temporary STEP
 file is deleted. Each solid gets its own scratch document, STEP entry, and listed body with
-Inventor's volume, area, and center of mass. Surface bodies are refused.
+Inventor's volume, area, and center of mass. A surface body is left out, and
+the notes name it.
 No factory or parent geometry is opened to obtain the member shape.
 
 The add-in unit runner tests the copy, collection, and definition sequence using

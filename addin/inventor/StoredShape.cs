@@ -19,9 +19,9 @@ namespace Dutchman.Export.Inv
         }
 
         /// <summary>The part's solids as one stored step. `listed` gets each solid with Inventor's own volume,
-        /// area, and center of mass, which the model needs when there is more than one.</summary>
+        /// area, and center of mass, which the model needs when there is more than one. A surface body is left out and named.</summary>
         internal static JObj Read(Inventor.Application app, PartComponentDefinition def,
-            string id, string name, string folder, JArr listed)
+            string id, string name, string folder, JArr listed, IList<string> warnings)
         {
             string tried = "SurfaceBodies; SurfaceBody.IsSolid; FaceShells; TransientBRep.Copy; "
                 + "TransientObjects.CreateObjectCollection; ObjectCollection.Add; NonParametricBaseFeatures.CreateDefinition; NonParametricBaseFeatures.AddByDefinition; STEP.SaveCopyAs";
@@ -31,9 +31,14 @@ namespace Dutchman.Export.Inv
                 if (def.SurfaceBodies.Count == 0) throw new InvalidOperationException("no stored solid");
                 List<JObj> snapshots = new List<JObj>();
                 JArr read = new JArr();
+                List<string> left = new List<string>();
                 foreach (SurfaceBody body in def.SurfaceBodies)
                 {
-                    if (!body.IsSolid) throw new InvalidOperationException("a surface body can't be kept");
+                    if (!body.IsSolid)
+                    {
+                        left.Add(name + ": the surface body " + body.Name + " isn't in the finished shape");
+                        continue;
+                    }
                     List<object> pieces = LumpSplit.Pieces(app.TransientBRep, body);
                     List<double> volumes = new List<double>();
                     for (int i = 0; i < pieces.Count; i++)
@@ -50,6 +55,7 @@ namespace Dutchman.Export.Inv
                 }
                 JObj stored = StoredShapeCompatibility.Combine(id, name, snapshots);
                 listed.AddRange(read);
+                foreach (string note in left) warnings.Add(note);
                 return stored;
             }
             catch (Exception ex)
