@@ -3309,8 +3309,8 @@ namespace Dutchman.Export.Tests
             foreach (string bare in new[] { "2", "nothing" })
             {
                 string size = bare;
-                string refused = Refusal(delegate { FlangeCompatibility.ExpressionLengthMm("the size", size, evaluated); });
-                Check(refused != null && refused.StartsWith("the size \"" + size + "\""), "a size that is no certain length is refused: " + size);
+                string why = Refusal(delegate { FlangeCompatibility.ExpressionLengthMm("the size", size, evaluated); });
+                Check(why != null && why.StartsWith("the size \"" + size + "\""), "a size that is no certain length is refused: " + size);
             }
             Check((string)FlangeCompatibility.ResolveRelief("27907", unusedBend, styleRelief, reliefCm).Get("bend_relief_shape") == "obround", "numeric default shape");
             JObj explicitRelief = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
