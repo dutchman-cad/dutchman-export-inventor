@@ -701,8 +701,8 @@ namespace Dutchman.Export.Inv
         {
             if (type == "CutFeature" || type == "RefoldFeature")
             {
-                JObj source = ModelBuilder.SheetSourceValues(type == "RefoldFeature", delegate(string field) {
-                    if (field == "bends")
+                JObj source = ModelBuilder.SheetSourceValues(type == "RefoldFeature", delegate(string sourceField) {
+                    if (sourceField == "bends")
                     {
                         object bends = SourceField(feature, "Bends");
                         JArr result = new JArr();
@@ -715,23 +715,23 @@ namespace Dutchman.Export.Inv
                         }
                         return result;
                     }
-                    if (field == "stationary_face")
+                    if (sourceField == "stationary_face")
                     {
                         Point point = (Point)SourceField(feature, "StationaryFace.PointOnFace");
                         return Units.Point3Mm(point.X, point.Y, point.Z);
                     }
-                    object definition = SourceField(feature, "Definition");
-                    if (field == "profile_sketch_name") return SourceField(definition, "Profile.Parent.Name");
-                    if (field == "profile_sketch")
+                    object cutDefinition = SourceField(feature, "Definition");
+                    if (sourceField == "profile_sketch_name") return SourceField(cutDefinition, "Profile.Parent.Name");
+                    if (sourceField == "profile_sketch")
                     {
-                        SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(definition, "Profile.Parent"));
+                        SketchBuilder sketch = SketchFor((PlanarSketch)SourceField(cutDefinition, "Profile.Parent"));
                         return sketch.Id;
                     }
-                    if (field == "extent_kind") return EnumName(SourceField(definition, "ExtentType"), "PartFeatureExtentEnum");
-                    if (field == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(definition, "Extent.Distance")));
-                    if (field == "direction") return EnumName(SourceField(definition, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
-                    if (field == "across_bends") return (bool)SourceField(definition, "CutAcrossBends");
-                    throw new InvalidOperationException("unknown source field " + field);
+                    if (sourceField == "extent_kind") return EnumName(SourceField(cutDefinition, "ExtentType"), "PartFeatureExtentEnum");
+                    if (sourceField == "distance_mm") return Units.CmToMm(ParameterValue(SourceField(cutDefinition, "Extent.Distance")));
+                    if (sourceField == "direction") return EnumName(SourceField(cutDefinition, "Extent.Direction"), "PartFeatureExtentDirectionEnum");
+                    if (sourceField == "across_bends") return (bool)SourceField(cutDefinition, "CutAcrossBends");
+                    throw new InvalidOperationException("unknown source field " + sourceField);
                 });
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
             }

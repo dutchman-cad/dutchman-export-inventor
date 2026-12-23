@@ -4,6 +4,9 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Added
+- Build and install the add-in for Inventor 2025 and 2026, which run add-ins on .NET 8. The installer picks the build from the Inventor version and needs the .NET 8 SDK there. **Nobody has tried it in Inventor 2025 or 2026 yet**; Inventor 2016 is the tested version. See docs/inventor-2026.md.
+
 ### Fixed
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.
 - Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
