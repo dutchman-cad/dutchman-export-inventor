@@ -1084,7 +1084,7 @@ namespace Dutchman.Export.Tests
             };
         }
 
-        private static string Unread(JObj values)
+        private static string LoftUnread(JObj values)
         {
             List<string> all = new List<string>();
             foreach (object entry in (JArr)values.Get("unread")) all.Add((string)entry);
@@ -1118,7 +1118,7 @@ namespace Dutchman.Export.Tests
 
             JObj full = LoftSourceValues.Read(FullLoft(), LoftHost());
             text = W(full);
-            Check(Unread(full) == "", "complete loft leaves nothing unread: " + Unread(full));
+            Check(LoftUnread(full) == "", "complete loft leaves nothing unread: " + LoftUnread(full));
             Check(text.Contains("{\"point\":[10,20,30]}],\"rails\""), "point section in model space, last");
             Check(text.Contains("\"rails\":[{\"sketch\":\"t2\",\"condition\":\"kSmoothLoftCondition\",\"weight\":1.5}]"), "rail with its condition");
             Check(text.Contains("\"first_condition\":\"kDirectionLoftCondition\",\"first_angle_deg\":30,\"first_weight\":2,\"first_direction_reversed\":true"),
@@ -1151,7 +1151,7 @@ namespace Dutchman.Export.Tests
                 LoftFake.Fail = cases[i, 0];
                 JObj partial = LoftSourceValues.Read(FullLoft(), LoftHost());
                 LoftFake.Fail = null;
-                Check(Unread(partial) == cases[i, 1] + ": " + cases[i, 0] + " failed", "only " + cases[i, 1] + " is unread: " + Unread(partial));
+                Check(LoftUnread(partial) == cases[i, 1] + ": " + cases[i, 0] + " failed", "only " + cases[i, 1] + " is unread: " + LoftUnread(partial));
                 foreach (KeyValuePair<string, object> value in full.Items)
                     Check(partial.Has(value.Key) || value.Key == cases[i, 1] || cases[i, 0] == "LastSectionCondition" && value.Key == "last_tangent_plane",
                         value.Key + " survives a failing " + cases[i, 0]);
@@ -1163,52 +1163,52 @@ namespace Dutchman.Export.Tests
             LoftFake.Fail = "Definition";
             JObj nothing = LoftSourceValues.Read(FullLoft(), LoftHost());
             LoftFake.Fail = null;
-            Check(W(mapped).Contains("{\"point\":[10,0,0]}") && Unread(mapped).Contains("map_curves[0].points[2].position: GetPosition failed"),
+            Check(W(mapped).Contains("{\"point\":[10,0,0]}") && LoftUnread(mapped).Contains("map_curves[0].points[2].position: GetPosition failed"),
                 "map points survive without their curves");
             Check(W(unmapped).Contains("{\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25}")
-                && Unread(unmapped).Contains("map_curves[0].points[0].point: GetPositionPoint failed"), "map curves survive without their points");
+                && LoftUnread(unmapped).Contains("map_curves[0].points[0].point: GetPositionPoint failed"), "map curves survive without their points");
             foreach (string key in new[] { "definition", "sections", "rails", "operation", "closed", "first_condition", "last_condition", "map_curves" })
-                Check(("\n" + Unread(nothing)).Contains("\n" + key + ": "), key + " is named when there is no definition");
+                Check(("\n" + LoftUnread(nothing)).Contains("\n" + key + ": "), key + " is named when there is no definition");
             Check(nothing.Has("result"), "the result doesn't need the definition");
 
             // A section that can't be written keeps its place.
             LoftFakeFeature edges = new LoftFakeFeature { Loft = new LoftFakeDefinition { SectionList = new LoftFakeList(LoftProfile(),
                 new LoftFake { Type = "kEdgeLoopObject" }, LoftProfile()) } };
             JObj gap = LoftSourceValues.Read(edges, LoftHost());
-            Check(W(gap.Get("sections")) == "[{\"sketch\":\"t1\"},{},{\"sketch\":\"t1\"}]" && Unread(gap).StartsWith("sections[1]: ")
-                && Unread(gap).Contains("kEdgeLoopObject"), "edge section named in its place");
+            Check(W(gap.Get("sections")) == "[{\"sketch\":\"t1\"},{},{\"sketch\":\"t1\"}]" && LoftUnread(gap).StartsWith("sections[1]: ")
+                && LoftUnread(gap).Contains("kEdgeLoopObject"), "edge section named in its place");
             LoftSourceHost host = LoftHost();
             host.Profile = delegate { throw new InvalidOperationException("open profile path"); };
-            Check(Unread(LoftSourceValues.Read(edges, host)).Contains("sections[2]: open profile path"), "every unreadable section is named");
+            Check(LoftUnread(LoftSourceValues.Read(edges, host)).Contains("sections[2]: open profile path"), "every unreadable section is named");
             host = LoftHost();
             host.EnumName = delegate(object value, string type) { return type == "LoftConditionEnum" ? "34999" : (string)value; };
             JObj unknown = LoftSourceValues.Read(edges, host);
-            Check(!unknown.Has("first_condition") && Unread(unknown).Contains("first_condition: LoftConditionEnum has no name for 34999"), "unknown enum value");
+            Check(!unknown.Has("first_condition") && LoftUnread(unknown).Contains("first_condition: LoftConditionEnum has no name for 34999"), "unknown enum value");
 
             // Values without a clear number, an odd map, and rails that should be there.
             LoftFakeFeature odd = FullLoft();
             odd.Loft.Angle = "30 deg";
             odd.Loft.RailList = new LoftFakeList();
             odd.Loft.Maps = new LoftFakeList(new LoftFakeMap { Entities = new object[] { LoftProfile() } });
-            string gaps = Unread(LoftSourceValues.Read(odd, LoftHost()));
+            string gaps = LoftUnread(LoftSourceValues.Read(odd, LoftHost()));
             Check(gaps.Contains("first_angle_deg: ") && gaps.Contains("rails: ") && gaps.Contains("map_curves[0]: it has 1 points"), "odd values are named: " + gaps);
             odd.Loft.Angle = double.NaN;
             JObj notFinite = LoftSourceValues.Read(odd, LoftHost());
-            Check(Unread(notFinite).Contains("first_angle_deg: FirstSectionAngle is not finite") && W(notFinite).Length > 0, "a bad number can't stop the export");
+            Check(LoftUnread(notFinite).Contains("first_angle_deg: FirstSectionAngle is not finite") && W(notFinite).Length > 0, "a bad number can't stop the export");
             odd.Loft.RailList = null;
-            Check(Unread(LoftSourceValues.Read(odd, LoftHost())).Contains("rails: LoftRails is null"), "missing rail list named");
+            Check(LoftUnread(LoftSourceValues.Read(odd, LoftHost())).Contains("rails: LoftRails is null"), "missing rail list named");
 
             odd.Loft.Kind = "kLoftWithCenterline";
             JObj centered = LoftSourceValues.Read(odd, LoftHost());
             Check(W(centered.Get("centerline")) == "{\"sketch\":\"t2\"}" && W(centered.Get("rails")) == "[]", "center line instead of rails");
             odd.Loft.Kind = "kLoftWithAreaGraphSections";
-            Check(Unread(LoftSourceValues.Read(odd, LoftHost())).Contains("section_dimensions: "), "area graph sections are never dropped silently");
+            Check(LoftUnread(LoftSourceValues.Read(odd, LoftHost())).Contains("section_dimensions: "), "area graph sections are never dropped silently");
 
             // Later features change the bodies, so the loft's own result can't be measured.
             host = LoftHost();
             host.ResultNote = delegate { return "Hole1 comes after the loft"; };
             JObj buried = LoftSourceValues.Read(plain, host);
-            Check(!buried.Has("result") && (string)buried.Get("result_note") == "Hole1 comes after the loft" && Unread(buried) == "", "result note is not a gap");
+            Check(!buried.Has("result") && (string)buried.Get("result_note") == "Hole1 comes after the loft" && LoftUnread(buried) == "", "result note is not a gap");
             plain.Bodies = new LoftFakeList(new LoftFakeBody { Solid = false });
             Check(W(LoftSourceValues.Read(plain, LoftHost()).Get("result")) == "[{\"solid\":false,\"area_mm2\":300}]", "a surface has no volume");
 
