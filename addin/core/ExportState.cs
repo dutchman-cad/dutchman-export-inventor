@@ -44,6 +44,7 @@ namespace Dutchman.Export
             if (!aside.SameRecord(sketch))
                 throw new InvalidOperationException(aside.Name + " reads differently here than in the export,"
                     + " and reading source values changes no sketch");
+            aside.ReferTo(sketch);
             return sketch;
         }
 

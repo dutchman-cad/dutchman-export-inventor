@@ -1274,12 +1274,161 @@ namespace Dutchman.Export.Tests
             sketch = StateSketch(state, "Sketch1");
             object geometry = shape == "trimmed" ? (object)new TrimmedSplineGeometry() : new SplineGeometry();
             Loop loop = new Loop(true);
-            loop.Curves.Add(sketch.AddProfileSpline(SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
-                SketchCurveCompatibility.ReadProfile(geometry, 5256, shape == "reversed")));
+            sketch.AddProfileSpline(loop, SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
+                SketchCurveCompatibility.ReadProfile(geometry, 5256, shape == "reversed"));
             loop.Curves.Add("l1");
             Region region = new Region { SourceRegionCount = 1 };
             region.Loops.Add(loop);
             return new List<Region> { region };
+        }
+
+        // Stands in for a feature that reads its profile: one curve of Sketch1, closed by the line.
+        private static IList<Region> OnceRegions(ExportState state, object geometry, int code, bool opposed, out SketchBuilder sketch)
+        {
+            if (!state.Context.SketchesByName.TryGetValue("Sketch1", out sketch))
+            {
+                sketch = new SketchBuilder(state.Context.NextId(), "Sketch1", false);
+                sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+                sketch.AddLine(3, 0, 0, 0, false);
+                sketch.AddSpline(SketchCurveCompatibility.ReadProfile(geometry, code, false));
+                state.Context.SketchesByName["Sketch1"] = sketch;
+                state.Timeline.Add(sketch.Build());
+            }
+            Loop loop = new Loop(true);
+            sketch.AddProfileSpline(loop, SketchCurveCompatibility.ReadProfile(geometry, code, false),
+                SketchCurveCompatibility.ReadProfile(geometry, code, opposed));
+            loop.Curves.Add("l1");
+            Region region = new Region { SourceRegionCount = 1 };
+            region.Loops.Add(loop);
+            return new List<Region> { region };
+        }
+
+        private static JArr OnceFeature(ExportState state, object geometry, int code, bool opposed)
+        {
+            SketchBuilder sketch;
+            JArr profiles = ModelBuilder.Profiles(OnceRegions(state, geometry, code, opposed, out sketch));
+            state.Timeline.Add(new JObj().Add("profiles", profiles));
+            return profiles;
+        }
+
+        private static JObj OnceRefused(ExportState state, object geometry, int code, bool opposed)
+        {
+            SourceValues values = new SourceValues();
+            values.Read("profiles", delegate {
+                return state.SourceProfiles(delegate(out SketchBuilder read) {
+                    return OnceRegions(state, geometry, code, opposed, out read);
+                });
+            });
+            return values.Build();
+        }
+
+        private static string OnceSplines(ExportState state) { return W(((JObj)state.Timeline[0]).Get("splines")); }
+
+        private const string OnceAlong = "[{\"loops\":[{\"outer\":true,\"curves\":[\"s1\",\"l1\"]}]}]";
+        private const string OnceAgainst = "[{\"loops\":[{\"outer\":true,\"curves\":[\"s1\",\"l1\"],\"reversed\":[\"s1\"]}]}]";
+
+        private static void SplineOnceTests()
+        {
+            const string natural = "[{\"points\":[[0,0],[10,20],[30,0]],\"degree\":2,\"knots\":[0,0,0,1,1,1],\"id\":\"s1\"}]";
+            const string turned = "[{\"points\":[[30,0],[10,20],[0,0]],\"degree\":2,\"knots\":[0,0,0,1,1,1],\"id\":\"s1\"}]";
+
+            // Against the sketch, along it, and against it again. The code before this test looked for the curve by the
+            // points of its record, which the first feature had turned. It gave:
+            //   after 2 features, "splines": s1 [[30,0],[10,20],[0,0]] and a second copy s2 [[0,0],[10,20],[30,0]];
+            //   the second profile: "curves":["s2","l1"];
+            //   after 3 features: s2 turned to [[30,0],[10,20],[0,0]] too, under the second feature, which ran along
+            //   [[0,0],[10,20],[30,0]]; the third profile: "curves":["s2","l1"]. No profile said which way it runs.
+            ExportState state = new ExportState();
+            object spline = new SplineGeometry();
+            JArr first = OnceFeature(state, spline, 5256, true);
+            Check(OnceSplines(state) == turned && W(first) == OnceAlong, "one reversed use is written as before: " + W(state.Timeline));
+            JArr second = OnceFeature(state, spline, 5256, false);
+            Check(OnceSplines(state) == turned, "a second use the other way adds no copy: " + OnceSplines(state));
+            Check(W(second) == OnceAgainst, "the second use states its direction: " + W(second));
+            JArr third = OnceFeature(state, spline, 5256, true);
+            Check(OnceSplines(state) == turned && W(first) == OnceAlong && W(second) == OnceAgainst && W(third) == OnceAlong,
+                "a third use turns nothing: " + W(state.Timeline));
+
+            object[] geometries = { new SplineGeometry(), new EllipseGeometry(), new FullEllipseGeometry(), new RationalSplineGeometry() };
+            int[] codes = { 5256, 5255, 5254, 5256 };
+            for (int i = 0; i < geometries.Length; i++)
+            {
+                object geometry = geometries[i];
+                int code = codes[i];
+                foreach (bool one in new[] { false, true }) foreach (bool two in new[] { false, true })
+                {
+                    string what = geometry.GetType().Name + " read " + (one ? "against" : "along") + " then " + (two ? "against" : "along");
+                    // One record, turned as a single reversed use turns it.
+                    ExportState alone = new ExportState();
+                    OnceFeature(alone, geometry, code, one || two);
+                    state = new ExportState();
+                    JArr a = OnceFeature(state, geometry, code, one), b = OnceFeature(state, geometry, code, two);
+                    Check(W(state.Timeline[0]) == W(alone.Timeline[0]), what + ": one record of the curve");
+                    Check(W(a) == (!one && two ? OnceAgainst : OnceAlong), what + ": first profile " + W(a));
+                    Check(W(b) == (one && !two ? OnceAgainst : OnceAlong), what + ": second profile " + W(b));
+
+                    // First by a refused feature, whose sketch is in the export already.
+                    state = new ExportState();
+                    SketchBuilder sketch;
+                    OnceRegions(state, geometry, code, false, out sketch);
+                    string before = W(state.Timeline);
+                    JObj refused = OnceRefused(state, geometry, code, one);
+                    Check(W(state.Timeline) == before && state.Context.NextId() == "t2", what + ": the refused feature changes no sketch");
+                    Check(one ? !refused.Has("profiles") : W(refused.Get("profiles")) == OnceAlong, what + ": refused values " + W(refused));
+                    alone = new ExportState();
+                    OnceFeature(alone, geometry, code, two);
+                    b = OnceFeature(state, geometry, code, two);
+                    Check(W(state.Timeline) == W(alone.Timeline) && W(b) == OnceAlong,
+                        what + ": the export is the same without the refused feature");
+                    // The refused profile still says which way it runs after the later feature turned the record.
+                    if (!one) Check(W(refused.Get("profiles")) == (two ? OnceAgainst : OnceAlong), what + ": refused profile afterward " + W(refused));
+
+                    // Last by a refused feature: it reads what a feature used the same way, and changes nothing.
+                    before = W(state.Timeline);
+                    refused = OnceRefused(state, geometry, code, two);
+                    Check(W(state.Timeline) == before && W(refused.Get("profiles")) == OnceAlong, what + ": refused feature last " + W(refused));
+                }
+            }
+            state = new ExportState();
+            OnceFeature(state, spline, 5256, false);
+            Check(OnceSplines(state) == natural, "a use along the sketch leaves its curve");
+
+            // A trimmed piece is a curve of its own. The old code added it again on every read after a reversed one.
+            state = new ExportState();
+            SketchBuilder pieces;
+            OnceRegions(state, spline, 5256, false, out pieces);
+            foreach (bool opposed in new[] { true, true, false }) OnceFeature(state, new TrimmedSplineGeometry(), 5256, opposed);
+            Check(pieces.EntityCount == 3, "a trimmed piece is added once: " + OnceSplines(state));
+            Check(W(state.Timeline[3]) == "{\"profiles\":[{\"loops\":[{\"outer\":true,\"curves\":[\"s2\",\"l1\"],\"reversed\":[\"s2\"]}]}]}",
+                "a trimmed piece states its direction: " + W(state.Timeline[3]));
+
+            // A circular arc always runs counter-clockwise in its record and is found from either end, so no profile turns it.
+            SketchBuilder arc = new SketchBuilder("t1", "Arc", false);
+            string id = arc.AddArc(0, 0, 1, 0, -1, 0, 1, Math.PI, false);
+            string record = W(arc.Build());
+            foreach (bool opposed in new[] { false, true, false })
+            {
+                Loop loop = new Loop(true);
+                loop.Curves.Add(arc.Find(opposed ? SketchBuilder.ArcKey(0, 0, 1, -1, 0, 1, 0) : SketchBuilder.ArcKey(0, 0, 1, 1, 0, -1, 0)));
+                Region region = new Region { SourceRegionCount = 1 };
+                region.Loops.Add(loop);
+                Check(id == "a1" && W(ModelBuilder.Profiles(new[] { region })) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"a1\"]}]}]",
+                    "an arc profile names the one arc");
+                Check(W(arc.Build()) == record && arc.EntityCount == 1, "an arc is written once");
+            }
+
+            // An emboss states it beside the parameters, which go to SolidCraft as they are.
+            state = new ExportState();
+            SketchBuilder embossed;
+            List<Region> embossRegions = new List<Region>(OnceRegions(state, spline, 5256, false, out embossed));
+            Region plain = new Region();
+            plain.Loops.Add(new Loop(true));
+            embossRegions.Add(plain);
+            JObj emboss = new JObj().Add("kind", "emboss");
+            LoftWallCompatibility.EmbossReversed(emboss, embossRegions);
+            Check(!emboss.Has("reversed"), "an emboss along its curves states nothing");
+            OnceFeature(state, spline, 5256, true);
+            Check(W(emboss) == "{\"kind\":\"emboss\",\"reversed\":[[\"s1\"],[]]}", "an emboss states a turned curve: " + W(emboss));
         }
 
         private static void CutReadAsideTests()
@@ -2422,6 +2571,7 @@ namespace Dutchman.Export.Tests
             HemRefusalTests();
             LoftWallTests();
             LoftSourceTests();
+            SplineOnceTests();
             CutReadAsideTests();
             LoftReadAsideTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
