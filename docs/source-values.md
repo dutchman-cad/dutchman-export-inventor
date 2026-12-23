@@ -21,9 +21,11 @@ top-level `unread`. See [Inventor loft section mapping](inventor-loft-mapping.md
 A refused mirror records its plane, its compute type, and the mirrored features; see
 [Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
 
-A refused loft or contour flange also puts the sketches it uses in the timeline,
-just before its own entry. The IDs in its values then point to something. The
-emitter builds those sketches like any other.
+A refused loft puts its section and rail sketches in the timeline, and a refused
+contour flange its profile sketch, just before its own entry. The emitter builds those
+sketches like any other. Beyond these, reading source values never adds, changes, or
+renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
+reads differently from the export's, is listed in `unread` instead.
 
 Reading these values never moves the end of part. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`
@@ -50,7 +52,9 @@ exported extrusion. Each region has one of these:
   whole curves don't bound the region, such as half of a rectangle split by a line.
 
 A profile that an extrusion could not export, such as an open one, is named in
-`unread`. The other values stay.
+`unread`. The same goes for a profile whose curves aren't those of the exported
+`profile_sketch`. An exported extrusion would turn a reversed spline there and add a
+trimmed one; a refused cut does neither. The other values stay.
 
 ## Which way a cut or contour flange goes
 

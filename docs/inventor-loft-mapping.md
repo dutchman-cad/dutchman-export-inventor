@@ -85,6 +85,15 @@ Sections and rails have these forms:
 These aren't written, and are named in `unread`: sections from edges, faces, or 3D
 sketches; rails from edges or 3D sketches; and the placed sections of an area graph loft.
 
+A `sketch` is always one the export already has: reading these values adds, changes, and
+renumbers nothing. An exported loft has the sketches of its sections and rails. A refused
+loft puts the sketches of its section profiles and of the rails it can read in full in the
+timeline. The center line's sketch is there only when something else put it there.
+Any section, rail, or center line that needs another sketch is named in `unread`. The same
+goes for a sketch that reads differently from the exported one (a reversed or trimmed
+spline can do this). A section and a rail then stay as `{}`. There is no `centerline`
+then, and a map point has no `sketch` and no `curve`.
+
 A map point has `point` in model millimeters. When it lies on a sketch curve it also has
 `sketch`, `curve`, and `position`, the fraction of the curve's length from 0 to 1 as
 Inventor gives it. The API reference doesn't say from which end Inventor counts, and the

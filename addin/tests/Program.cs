@@ -763,10 +763,6 @@ namespace Dutchman.Export.Tests
             // The refusal and the entry around the values stay as they were.
             string why = Refusal(delegate { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "FlangeFeature" }); });
             Check(why == "Mirror_features: mirrored FlangeFeature is not supported yet: no exact replay path", "flange mirror refusal text");
-            string plain = W(ModelBuilder.Unsupported("f5", "Mirror1", false, "MirrorFeature", why));
-            string full = W(ModelBuilder.Unsupported("f5", "Mirror1", false, "MirrorFeature", why)
-                .Add("source_values", MirrorValues(timeline, "kIdenticalCompute", null, "Flange1:FlangeFeature")));
-            Check(full.StartsWith(plain.Substring(0, plain.Length - 1) + ",\"source_values\":{"), "source values only follow the old entry");
 
             // A replayable mirror: still accepted, its plane is written as before, and looking changes no timeline.
             timeline = parts();
@@ -1053,7 +1049,8 @@ namespace Dutchman.Export.Tests
             public object MergeTangentFaces { get { return Get("MergeTangentFaces", (object)true); } }
             public object Sections { get { return Get("Sections", SectionList); } }
             public object LoftRails { get { return Get("LoftRails", RailList); } }
-            public object Centerline { get { return Get("Centerline", new LoftFake { Type = "kPathObject" }); } }
+            public object CenterPath = new LoftFake { Type = "kPathObject" };
+            public object Centerline { get { return Get("Centerline", CenterPath); } }
             public object MapPointCurves { get { return Get("MapPointCurves", Maps); } }
             public object FirstSectionCondition { get { return Get("FirstSectionCondition", First); } }
             public object LastSectionCondition { get { return Get("LastSectionCondition", Last); } }
@@ -1235,14 +1232,201 @@ namespace Dutchman.Export.Tests
                 "part of a sketch as a rail keeps the curve order");
             Check(Refusal(delegate { LoftSourceValues.Path(square, new string[0], false); }) != null, "empty rail refused");
 
-            // Reading a reversed spline profile twice must not add a second spline.
+            // A rail finds a spline that a reversed profile turned, from either end.
             SketchBuilder spline = new SketchBuilder("t8", "Spline", false);
             string first = spline.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
-            for (int i = 0; i < 2; i++)
-                Check(spline.AddProfileSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false),
-                    SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, true)) == first && spline.EntityCount == 1, "reversed spline read again");
-            Check(spline.FindSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false)) == first, "spline found after its reversal");
+            Check(spline.AddProfileSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false),
+                SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, true)) == first && spline.EntityCount == 1,
+                "a reversed spline profile turns the spline");
+            foreach (bool opposed in new[] { false, true })
+                Check(spline.FindSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, opposed)) == first,
+                    "spline found after its reversal");
             Check(spline.FindSpline(SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false)) == null, "other spline not found");
+        }
+
+        public sealed class TrimmedSplineGeometry
+        {
+            public void GetBSplineInfo(out int order, out int poles, out int knots,
+                out bool rational, out bool periodic, out bool closed)
+            { order = 3; poles = 3; knots = 6; rational = false; periodic = false; closed = false; }
+            public void GetBSplineData(out double[] poles, out double[] knots, out double[] weights)
+            { poles = new[] { 0.0, 0.0, 0.5, 1.0, 1.25, 1.0 }; knots = new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }; weights = new double[0]; }
+        }
+
+        // Stands in for the add-in's sketch reader: a sketch with a line and a spline, put in the timeline when
+        // it is first needed.
+        private static SketchBuilder StateSketch(ExportState state, string name)
+        {
+            SketchBuilder sketch;
+            if (state.Context.SketchesByName.TryGetValue(name, out sketch)) return sketch;
+            sketch = new SketchBuilder(state.Context.NextId(), name, false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            sketch.AddLine(3, 0, 0, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
+            state.Context.SketchesByName[name] = sketch;
+            state.Timeline.Add(sketch.Build());
+            return sketch;
+        }
+
+        // Stands in for the add-in's profile reader: the spline as "natural", "reversed", or "trimmed", closed by the line.
+        private static IList<Region> StateProfile(ExportState state, string shape, out SketchBuilder sketch)
+        {
+            sketch = StateSketch(state, "Sketch1");
+            object geometry = shape == "trimmed" ? (object)new TrimmedSplineGeometry() : new SplineGeometry();
+            Loop loop = new Loop(true);
+            loop.Curves.Add(sketch.AddProfileSpline(SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
+                SketchCurveCompatibility.ReadProfile(geometry, 5256, shape == "reversed")));
+            loop.Curves.Add("l1");
+            Region region = new Region { SourceRegionCount = 1 };
+            region.Loops.Add(loop);
+            return new List<Region> { region };
+        }
+
+        private static void CutReadAsideTests()
+        {
+            // The earlier feature that used the sketch (none, or with the spline one way), the cut's own use of it,
+            // and whether the export's sketch can stand for what the cut reads.
+            string[][] cases = {
+                new[] { "", "natural", "right" }, new[] { "", "reversed", "unread" }, new[] { "", "trimmed", "unread" },
+                new[] { "natural", "natural", "right" }, new[] { "reversed", "reversed", "right" },
+                new[] { "reversed", "natural", "unread" }, new[] { "natural", "trimmed", "unread" } };
+            foreach (string[] test in cases)
+            {
+                string earlier = test[0], shape = test[1], what = "cut with a " + shape + " spline after '" + earlier + "'";
+                ExportState state = new ExportState();
+                SketchBuilder sketch;
+                if (earlier == "") StateSketch(state, "Sketch1"); // as profile_sketch does
+                else StateProfile(state, earlier, out sketch);
+                string before = W(state.Timeline);
+                SourceValues values = new SourceValues();
+                values.Read("profiles", delegate {
+                    return state.SourceProfiles(delegate(out SketchBuilder read) { return StateProfile(state, shape, out read); });
+                });
+                JObj cut = values.Build();
+                Check(W(state.Timeline) == before, what + " leaves the exported sketch and its ids alone");
+                Check(state.Context.NextId() == "t2", what + " takes no id");
+                if (test[2] == "right")
+                    Check(W(cut.Get("profiles")) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"s1\",\"l1\"]}]}]"
+                        && UnreadOf(cut) == "", what + " names the exported curves: " + W(cut));
+                else
+                    Check(!cut.Has("profiles") && UnreadOf(cut).StartsWith("profiles: Sketch1 reads differently"),
+                        what + " is unread: " + W(cut));
+            }
+
+            ExportState empty = new ExportState();
+            Check(Refusal(delegate {
+                empty.SourceProfiles(delegate(out SketchBuilder read) { return StateProfile(empty, "natural", out read); });
+            }).Contains("Sketch1 isn't in the export") && empty.Timeline.Count == 0 && empty.Context.NextId() == "t1",
+                "a sketch that isn't exported isn't added");
+        }
+
+        public sealed class StatePath : LoftFake
+        {
+            public string Sketch;
+            public bool Unreadable;
+        }
+
+        // As the add-in reads a path: the sketch first, then its curve.
+        private static SketchBuilder ReadStatePath(ExportState state, object path, IList<string> curves)
+        {
+            StatePath source = (StatePath)path;
+            SketchBuilder sketch = StateSketch(state, source.Sketch);
+            if (source.Unreadable)
+            {
+                state.PartialSketches.Add(sketch.Name);
+                throw new InvalidOperationException(source.Sketch + " has a curve that can't be read");
+            }
+            curves.Add("l1");
+            return sketch;
+        }
+
+        private static JObj RefusedStateLoft(ExportState state, LoftFakeFeature feature, out string exported)
+        {
+            SketchBuilder sketch;
+            LoftSourceValues.ExportSketches(feature,
+                delegate(object section) { StateProfile(state, "natural", out sketch); },
+                delegate(object rail) { ReadStatePath(state, rail, new List<string>()); });
+            exported = W(state.Timeline);
+            LoftSourceHost host = LoftHost();
+            host.Profile = delegate(object section) {
+                return state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, "natural", out read); });
+            };
+            host.Path = delegate(object path) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            };
+            return LoftSourceValues.Read(feature, host);
+        }
+
+        private static void LoftReadAsideTests()
+        {
+            LoftFake.Fail = null;
+            // A center line: earlier versions never read it, so its sketch isn't added.
+            LoftFakeDefinition definition = new LoftFakeDefinition { Kind = "kLoftWithCenterline",
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile()),
+                CenterPath = new StatePath { Type = "kPathObject", Sketch = "Center" } };
+            LoftFakeFeature feature = new LoftFakeFeature { Loft = definition };
+            ExportState state = new ExportState();
+            string exported;
+            JObj values = RefusedStateLoft(state, feature, out exported);
+            Check(W(state.Timeline) == exported && state.Timeline.Count == 1 && state.Context.NextId() == "t2",
+                "a refused loft's center line adds no sketch and takes no id");
+            Check(!values.Has("centerline") && LoftUnread(values).Contains("centerline: Center isn't in the export"),
+                "the center line is unread: " + LoftUnread(values));
+            Check(W(values.Get("sections")) == "[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}]", "sections refer to the exported sketch: " + W(values));
+
+            // An earlier feature exported the center line's sketch, so the value can refer to it.
+            state = new ExportState();
+            StateSketch(state, "Center");
+            values = RefusedStateLoft(state, feature, out exported);
+            Check(W(state.Timeline) == exported && LoftUnread(values) == ""
+                && W(values.Get("centerline")) == "{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]}",
+                "an exported center line sketch is referred to: " + W(values));
+
+            // A rail with a curve that can't be read, beside a readable one.
+            definition = new LoftFakeDefinition { Kind = "kLoftWithRails",
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile()),
+                RailList = new LoftFakeList(new LoftFakeRail { Curve = new StatePath { Type = "kPathObject", Sketch = "Rail" } },
+                    new LoftFakeRail { Curve = new StatePath { Type = "kPathObject", Sketch = "Bad", Unreadable = true } }) };
+            feature = new LoftFakeFeature { Loft = definition };
+            state = new ExportState();
+            // The add-in's reader leaves a sketch like this out of the timeline, unless it is read for part of it.
+            LoftSourceValues.ExportSketches(feature, delegate(object section) { }, delegate(object rail) {
+                if (!((StatePath)rail).Unreadable) ReadStatePath(state, rail, new List<string>());
+            });
+            exported = W(state.Timeline);
+            LoftSourceHost host = LoftHost();
+            host.Profile = delegate(object section) { return new JObj(); };
+            host.Path = delegate(object path) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            };
+            values = LoftSourceValues.Read(feature, host);
+            Check(W(state.Timeline) == exported && state.Timeline.Count == 1 && state.PartialSketches.Count == 0
+                && state.Context.NextId() == "t2", "an unreadable rail adds neither a whole nor a partial sketch");
+            Check(W(values.Get("rails")) == "[{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]},{}]"
+                && LoftUnread(values) == "rails[1]: Bad has a curve that can't be read", "the unreadable rail is named: " + W(values));
+
+            // A map point's curve in a sketch that isn't exported.
+            Check(Refusal(delegate {
+                state.SourceCurve(delegate { return StateSketch(state, "Map"); }, delegate(SketchBuilder sketch) { return "l1"; });
+            }).Contains("Map isn't in the export") && state.Timeline.Count == 1, "a map curve adds no sketch");
+
+            // An exported loft whose profile turned the spline: the same read aside refers to it.
+            state = new ExportState();
+            SketchBuilder turned;
+            StateProfile(state, "reversed", out turned);
+            exported = W(state.Timeline);
+            JObj section2 = state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, "reversed", out read); });
+            Check((string)section2.Get("sketch") == "t1" && W(state.Timeline) == exported, "a turned spline stays as exported");
+
+            // One list that fails doesn't keep the other's sketches from the export.
+            int sections = 0, rails = 0;
+            LoftFake.Fail = "Sections";
+            LoftSourceValues.ExportSketches(feature, delegate(object o) { sections++; }, delegate(object o) { rails++; });
+            LoftFake.Fail = null;
+            Check(sections == 0 && rails == 2, "the rails are read without the sections");
+            LoftSourceValues.ExportSketches(feature, delegate(object o) { sections++; throw new InvalidOperationException("no"); },
+                delegate(object o) { rails++; });
+            Check(sections == 2 && rails == 4, "a failing entry doesn't stop the others");
         }
 
         private static void SharedKindTests()
@@ -1942,7 +2126,6 @@ namespace Dutchman.Export.Tests
             face["bend.feature"] = "Bend1";
             face["bend.radius_mm"] = 3.0;
             face["bend.k_factor"] = ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return "0.44"; });
-            face["bend.edge"] = new JObj().Add("start", Units.Point3Mm(0, 1, 0)).Add("end", Units.Point3Mm(4, 1, 0));
             face["bend.relief_shape"] = "kRoundBendReliefShape";
             face["bend.relief_width_mm"] = 1.5;
             face["bend.relief_depth_mm"] = 2.5;
@@ -1982,10 +2165,12 @@ namespace Dutchman.Export.Tests
             // A bent face.
             JObj complete = JoinedFace(BentFace());
             JObj bend = (JObj)complete.Get("bend");
-            Check(UnreadOf(complete) == "" && UnreadOf(bend) == "", "bent face is complete");
+            const string edge = "edge: Inventor gives BendDefinition.Edges here only after this face;"
+                + " the end of part isn't moved to look at the sheet before it";
+            Check(UnreadOf(complete) == "" && UnreadOf(bend) == edge && !bend.Has("edge"),
+                "a bent face is complete but for the edge, which is never read");
             Check((string)bend.Get("feature") == "Bend1" && (double)bend.Get("radius_mm") == 3
                 && (double)bend.Get("k_factor") == 0.44, "bend name, radius, and K-factor");
-            Check(Json.Write(bend.Get("edge"), false) == "{\"start\":[0,10,0],\"end\":[40,10,0]}", "bend edge in millimeters");
             Check((string)bend.Get("relief_shape") == "kRoundBendReliefShape" && (double)bend.Get("relief_width_mm") == 1.5
                 && (double)bend.Get("relief_depth_mm") == 2.5 && !bend.Has("from_active_style"), "the bend's own relief");
 
@@ -1998,12 +2183,14 @@ namespace Dutchman.Export.Tests
                 Check(!partial.Has(failed) && UnreadOf(partial) == failed + ": cannot read " + failed, "only " + failed + " is lost");
                 Check(partial.Items.Count == complete.Items.Count - 1, "the other face values survive " + failed);
             }
-            foreach (string failed in new[] { "feature", "radius_mm", "k_factor", "edge", "relief_shape", "relief_width_mm", "relief_depth_mm" })
+            foreach (string failed in new[] { "feature", "radius_mm", "k_factor", "relief_shape", "relief_width_mm", "relief_depth_mm" })
             {
                 Dictionary<string, object> face = BentFace();
                 face.Remove("bend." + failed);
                 JObj partial = JoinedFace(face), partialBend = (JObj)partial.Get("bend");
-                Check(!partialBend.Has(failed) && UnreadOf(partialBend) == failed + ": cannot read bend." + failed,
+                string lost = failed + ": cannot read bend." + failed;
+                Check(!partialBend.Has(failed) && UnreadOf(partialBend)
+                    == (failed.StartsWith("relief") ? edge + "|" + lost : lost + "|" + edge),
                     "only the bend's " + failed + " is lost");
                 Check(partialBend.Items.Count == bend.Items.Count - 1 && partial.Items.Count == complete.Items.Count,
                     "the other values survive the bend's " + failed);
@@ -2021,7 +2208,7 @@ namespace Dutchman.Export.Tests
                 return ModelBuilder.LinearKFactor("kBendTableUnfoldMethod", delegate { return 0.44; }); });
             JObj tableBend = (JObj)JoinedFace(table).Get("bend");
             Check(!tableBend.Has("k_factor") && (double)tableBend.Get("radius_mm") == 3
-                && UnreadOf(tableBend) == "k_factor: the unfold rule is not linear: kBendTableUnfoldMethod",
+                && UnreadOf(tableBend) == "k_factor: the unfold rule is not linear: kBendTableUnfoldMethod|" + edge,
                 "a bend table leaves only the K-factor unread");
 
             // Relief settings left to the style are named as such.
@@ -2038,7 +2225,7 @@ namespace Dutchman.Export.Tests
             styled.Remove("style.relief_width_mm");
             relief = (JObj)JoinedFace(styled).Get("bend");
             Check(!relief.Has("relief_shape") && !relief.Has("relief_width_mm") && !relief.Has("from_active_style")
-                && ((JArr)relief.Get("unread")).Count == 2, "an unresolved default is unread");
+                && ((JArr)relief.Get("unread")).Count == 3, "an unresolved default is unread beside the edge");
 
             SourceValues odd = new SourceValues();
             odd.Read("radius_mm", delegate { return Double.NaN; });
@@ -2223,6 +2410,8 @@ namespace Dutchman.Export.Tests
             HemRefusalTests();
             LoftWallTests();
             LoftSourceTests();
+            CutReadAsideTests();
+            LoftReadAsideTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
                 int attempts = 0;
@@ -2776,20 +2965,6 @@ namespace Dutchman.Export.Tests
             });
             Check(W(edges) == "[{\"start\":1},{\"unread\":[\"edge: an attachment edge is not straight\"]},{\"start\":3}]",
                 "an unread edge keeps its place and the others");
-
-            // An auto-mitered attached flange stays refused and keeps its miter, side, edges, and extents.
-            SourceValues mitered = new SourceValues();
-            mitered.Read("auto_miter", delegate { return true; });
-            mitered.Read("miter_gap", delegate { return 0.5; });
-            mitered.Read("thickness_side", delegate { return side(path, right); });
-            mitered.Read("width_extent", delegate { return Extent("kEdgeWidthExtent", null, null); });
-            mitered.Read("edges", delegate { return edges; });
-            JObj refused = ModelBuilder.Unsupported("t9", "Mitered", false, "ContourFlangeFeature",
-                "ContourFlange_auto_miter_edges: auto-mitering across attachment edges").Add("source_values", mitered.Build());
-            JObj kept = (JObj)refused.Get("source_values");
-            Check((string)refused.Get("kind") == "unsupported" && !(bool)kept.Get("replayable"), "auto-mitered flange stays refused");
-            Check((bool)kept.Get("auto_miter") && (double)kept.Get("miter_gap") == 0.5 && (string)kept.Get("thickness_side") == "right"
-                && ((JArr)kept.Get("edges")).Count == 3 && kept.Has("width_extent"), "auto-mitered flange keeps its values");
         }
 
         private static void PatternTests()

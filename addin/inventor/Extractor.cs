@@ -9,9 +9,11 @@ namespace Dutchman.Export.Inv
     {
         private readonly Inventor.Application _app;
         private readonly TransientGeometry _tg;
-        // Not readonly: ReadAside swaps them for a moment.
-        private ExportContext _ctx = new ExportContext();
-        private JArr _timeline = new JArr();
+        // Ids, sketches, warnings, and the timeline. Source values are read into a state of their own.
+        private readonly ExportState _state = new ExportState();
+        private ExportContext _ctx { get { return _state.Context; } }
+        private JArr _timeline { get { return _state.Timeline; } }
+        private HashSet<string> _partialSketches { get { return _state.PartialSketches; } }
         private readonly string _snapshotFolder;
         private bool _hasBody;
         private int _newBodyOperations;
@@ -21,7 +23,6 @@ namespace Dutchman.Export.Inv
         private List<string> _extrudeTargets;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
-        private readonly HashSet<string> _partialSketches = new HashSet<string>();
 
         public Extractor(Inventor.Application app, string snapshotFolder = null)
         {
@@ -723,17 +724,6 @@ namespace Dutchman.Export.Inv
             return sketch;
         }
 
-        // Reads without adding to the timeline, its ids, its sketches, or the warnings.
-        private object ReadAside(ExportContext aside, Func<object> read)
-        {
-            ExportContext context = _ctx;
-            JArr timeline = _timeline;
-            _ctx = aside;
-            _timeline = new JArr();
-            try { return read(); }
-            finally { _ctx = context; _timeline = timeline; }
-        }
-
         // A length setting of a bend or style: a parameter, a number in cm, or an expression.
         private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
         {
@@ -778,12 +768,12 @@ namespace Dutchman.Export.Inv
                 {
                     case "operation": return EnumName(face().Operation, "PartFeatureOperationEnum");
                     case "profiles":
-                        return ReadAside(aside, delegate {
+                        return _state.Aside<object>(aside, delegate {
                             SketchBuilder sb; PlanarSketch sk;
                             return ModelBuilder.Profiles(ReadProfile(face().Profile, out sb, out sk));
                         });
                     case "sketch":
-                        SketchBuilder read = (SketchBuilder)ReadAside(aside, delegate {
+                        SketchBuilder read = _state.Aside<SketchBuilder>(aside, delegate {
                             return SketchFor((PlanarSketch)face().Profile.Parent); });
                         SketchBuilder exported;
                         // An earlier feature may have put the very same record in the timeline.
@@ -807,12 +797,6 @@ namespace Dutchman.Export.Inv
                         return ModelBuilder.LinearKFactor(
                             EnumName(SheetSetting(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum"),
                             delegate { return SheetSetting(unfold, "kFactor"); });
-                    case "bend.edge":
-                        // BendDefinition_Edges doesn't say which state of the sheet its edges belong to. As with a
-                        // flange, the edge before the face is looked for only with the end of part before the face
-                        // (FaceFeature_SetEndOfPart), and these values never move it.
-                        throw new InvalidOperationException("Inventor gives BendDefinition.Edges here only after this face;"
-                            + " the end of part isn't moved to look at the sheet before it");
                     case "bend.relief_shape":
                     case "bend.relief_width_mm":
                     case "bend.relief_depth_mm":
@@ -867,8 +851,11 @@ namespace Dutchman.Export.Inv
                         // CutDefinition_Profile.htm: the cut's own profile. Read and written as for an extrusion.
                         // Profile_Item.htm, ProfilePath_AddsMaterial.htm. That it holds only the chosen regions, as an
                         // extrusion's does, has not been tried in Inventor.
-                        SketchBuilder sketch; PlanarSketch planar;
-                        return ModelBuilder.Profiles(ReadProfile((Profile)SourceField(cut, "Profile"), out sketch, out planar));
+                        // Read aside: it can turn or add a spline of the sketch that profile_sketch put in the export.
+                        return _state.SourceProfiles(delegate(out SketchBuilder read) {
+                            PlanarSketch planar;
+                            return ReadProfile((Profile)SourceField(cut, "Profile"), out read, out planar);
+                        });
                     }
                     // Profile_Parent.htm; the helper reads PlanarSketch_PlanarEntityGeometry.htm, Plane_Normal.htm,
                     // and PlanarSketch_SketchToModelSpace.htm.
@@ -888,7 +875,10 @@ namespace Dutchman.Export.Inv
             }
             if (type == "LoftFeature")
             {
-                // Reading the values can export a sketch they refer to, so this entry takes its id last.
+                // The section and rail sketches take their ids first, then this entry. The values add nothing.
+                LoftSourceValues.ExportSketches(feature,
+                    delegate(object section) { SketchBuilder sb; ReadSelectedProfile(section as Profile, out sb); },
+                    delegate(object rail) { ReadLoftPath(rail, "source rail"); });
                 JObj loft = LoftValues(feature, suppressed);
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", loft);
             }
@@ -2581,16 +2571,16 @@ namespace Dutchman.Export.Inv
             return LoftSourceValues.Read(feature, new LoftSourceHost {
                 EnumName = EnumName,
                 Profile = delegate(object section) {
-                    SketchBuilder sb;
-                    IList<Region> regions = ReadSelectedProfile((Profile)section, out sb);
-                    return LoftSourceValues.Profile(sb, regions, _partialSketches.Contains(sb.Name));
+                    return _state.SourceSection(delegate(out SketchBuilder sb) {
+                        return ReadSelectedProfile((Profile)section, out sb);
+                    });
                 },
                 Path = ReadSourcePath,
                 Curve = delegate(object entity) {
                     SketchEntity curve = entity as SketchEntity;
                     if (curve == null) throw new InvalidOperationException("the map point is not on a planar sketch curve");
-                    SketchBuilder sb = SourceSketch(curve);
-                    return new JObj().Add("sketch", sb.Id).Add("curve", SourceCurve(sb, curve));
+                    return _state.SourceCurve(delegate { return SourceSketch(curve); },
+                        delegate(SketchBuilder sb) { return SourceCurve(sb, curve); });
                 },
                 ResultNote = delegate {
                     if (suppressed) return "the loft is suppressed, so it has no result";
@@ -2672,8 +2662,12 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSourcePath(object item)
         {
+            return _state.SourcePath(delegate(IList<string> curves) { return ReadSourceCurves(item, curves); });
+        }
+
+        private SketchBuilder ReadSourceCurves(object item, IList<string> curves)
+        {
             SketchBuilder sb = null;
-            List<string> curves = new List<string>();
             Profile profile = item as Profile;
             if (profile != null && profile.Count != 1)
                 throw new InvalidOperationException("the path has " + profile.Count + " separate parts");
@@ -2689,8 +2683,7 @@ namespace Dutchman.Export.Inv
                 sb = current;
                 curves.Add(profile != null ? SourceCurve(sb, (ProfileEntity)entry) : SourceCurve(sb, entity));
             }
-            if (sb == null) throw new InvalidOperationException("the path is empty");
-            return LoftSourceValues.Path(sb, curves, _partialSketches.Contains(sb.Name));
+            return sb;
         }
 
         private IList<Region> ReadSelectedProfile(Profile profile, out SketchBuilder sb)

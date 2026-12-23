@@ -76,7 +76,12 @@ namespace Dutchman.Export
             face.ReadIfPresent("bend", delegate {
                 if (read("bend") == null) return null;
                 SourceValues bend = new SourceValues();
-                ReadEach(bend, read, "bend.", "feature", "radius_mm", "k_factor", "edge");
+                ReadEach(bend, read, "bend.", "feature", "radius_mm", "k_factor");
+                // BendDefinition_Edges doesn't say which state of the sheet its edges belong to. As with a flange,
+                // the edge before the face is looked for only with the end of part before the face
+                // (FaceFeature_SetEndOfPart), and these values never move it.
+                bend.Unread("edge", "Inventor gives BendDefinition.Edges here only after this face;"
+                    + " the end of part isn't moved to look at the sheet before it");
                 JArr fromStyle = new JArr();
                 foreach (string field in new[] { "relief_shape", "relief_width_mm", "relief_depth_mm" })
                 {

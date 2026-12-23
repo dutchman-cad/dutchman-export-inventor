@@ -69,13 +69,7 @@ namespace Dutchman.Export
                 foreach (var field in directed.Items) existing.Add(field.Key, field.Value);
                 return (string)existing.Get("id");
             }
-            // The same profile read again: its spline already runs in the profile's direction.
-            string key = SplineKey(directed);
-            foreach (JObj existing in _splines)
-                if (SplineKey(existing) == key) return (string)existing.Get("id");
-            string id = AddSpline(directed);
-            _keys[SplineKey(natural)] = id;
-            return id;
+            return AddSpline(directed);
         }
 
         private static string SplineKey(JObj curve)

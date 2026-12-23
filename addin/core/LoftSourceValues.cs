@@ -21,7 +21,8 @@ namespace Dutchman.Export
     }
 
     /// <summary>
-    /// Everything Inventor's documented API gives about a loft, each value read on its own.
+    /// What Inventor's documented API gives about a loft's sections, rails, center line, operation, end conditions,
+    /// point mapping, and result, each value read on its own.
     /// See docs/inventor-loft-mapping.md. Members, from the Inventor 2024 API reference
     /// (https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ + page):
     /// LoftDefinition.htm, LoftFeatures_CreateLoftDefinition.htm (what a section can be), LoftRail.htm,
@@ -78,6 +79,42 @@ namespace Dutchman.Export
             values.Read("map_curves", delegate { return MapCurves(values, host, definition, sections); });
             Result(values, host, feature);
             return values.Build();
+        }
+
+        /// <summary>
+        /// The sketches a refused loft puts in the export: the section profiles, then the rails, read in the order and
+        /// as earlier versions read them, so that the timeline stays the same. An entry that fails is passed over here;
+        /// <see cref="Read"/> names what it can't give.
+        /// </summary>
+        public static void ExportSketches(object feature, Action<object> section, Action<object> rail)
+        {
+            object definition = null;
+            Attempt(delegate { definition = Member(feature, "Definition"); });
+            if (definition == null) return;
+            Attempt(delegate {
+                object sections = Member(definition, "Sections");
+                int count = Convert.ToInt32(Member(sections, "Count"));
+                for (int i = 1; i <= count; i++)
+                {
+                    object item = Item(sections, i);
+                    Attempt(delegate { section(item); });
+                }
+            });
+            Attempt(delegate {
+                object rails = Member(definition, "LoftRails");
+                int count = Convert.ToInt32(Member(rails, "Count"));
+                for (int i = 1; i <= count; i++)
+                {
+                    int index = i;
+                    Attempt(delegate { rail(EdgeCompatibility.Property(Item(rails, index), "Rail")); });
+                }
+            });
+        }
+
+        private static void Attempt(Action read)
+        {
+            try { read(); }
+            catch (Exception) { }
         }
 
         /// <summary>A section or rail that is its whole sketch needs only the sketch; anything else names the region or curves.</summary>
