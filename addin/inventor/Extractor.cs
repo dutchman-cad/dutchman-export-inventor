@@ -909,16 +909,31 @@ namespace Dutchman.Export.Inv
                     return EnumName(value, enumType);
                 });
             };
+            // Beside a setting that only says "default": the active sheet-metal style's own value.
+            Action<string, string, string> resolved = delegate(string key, string path, string enumType) {
+                FlangeCompatibility.ReadStyleDefault(values, key, definition, path,
+                    delegate { return feature.Parent; },
+                    enumType == null ? (Func<object, string>)null : delegate(object value) { return EnumName(value, enumType); },
+                    delegate(string expression, string unit) {
+                        return ((SheetMetalComponentDefinition)feature.Parent).Parameters.GetValueFromExpression(expression, unit);
+                    });
+            };
             field("bend_radius", "BendRadius", "mm");
             field("auto_miter", "ApplyAutoMitering", "");
             field("miter_gap", "MiterGap", "mm");
             field("corner_relief_shape", "CornerOptions.CornerReliefShape", "name");
+            resolved("corner_relief_shape", "CornerOptions.CornerReliefShape", "CornerReliefShapeEnum");
             field("corner_relief_size", "CornerOptions.CornerReliefSize", "mm");
+            resolved("corner_relief_size", "CornerOptions.CornerReliefSize", null);
             field("bend_relief_shape", "BendOptions.BendReliefShape", "name");
+            resolved("bend_relief_shape", "BendOptions.BendReliefShape", "BendReliefShapeEnum");
             field("relief_width", "BendOptions.BendReliefWidth", "mm");
+            resolved("relief_width", "BendOptions.BendReliefWidth", null);
             field("relief_depth", "BendOptions.BendReliefDepth", "mm");
+            resolved("relief_depth", "BendOptions.BendReliefDepth", null);
             // https://help.autodesk.com/cloudhelp/2018/ENU/Inventor-API/files/BendOptions_MinimumRemnant.htm
             field("relief_remnant", "BendOptions.MinimumRemnant", "mm");
+            resolved("relief_remnant", "BendOptions.MinimumRemnant", null);
             values.Read("thickness", delegate { return Units.CmToMm(ParameterValue(Property(feature.Parent, "Thickness"))); });
             values.Read("k_factor", delegate {
                 object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
