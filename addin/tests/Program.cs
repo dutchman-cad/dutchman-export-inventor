@@ -2556,6 +2556,7 @@ namespace Dutchman.Export.Tests
             InteropMemberTests();
             AttachmentEdgeTests();
             LengthTextTests();
+            SecondDistanceTests();
             MirrorSourceValueTests();
             PatternTests();
             UnitTests();
@@ -3363,6 +3364,85 @@ namespace Dutchman.Export.Tests
                 }
             }
             finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        // Libraries with and without the second distance. The library is asked, so these need no instance.
+        public interface OneWidthLibrary { object DefaultWidthExtent { get; } }
+        public interface TwoWidthsLibrary { bool IsDistanceWidthExtentAsymmetric { get; } object DistanceWidthExtentTwo { get; } }
+        public interface DerivedLibrary : TwoWidthsLibrary { }
+
+        private static double? Second(Func<bool> inLibrary, object definition)
+        {
+            return SecondDistance.Read("Flange", inLibrary,
+                delegate { return (bool)EdgeCompatibility.Property(definition, "IsDistanceWidthExtentAsymmetric"); },
+                delegate {
+                    object extent = EdgeCompatibility.Property(definition, "DistanceWidthExtentTwo");
+                    return (double)EdgeCompatibility.Property(EdgeCompatibility.Property(extent, "Distance"), "Value");
+                });
+        }
+
+        private static void SecondDistanceTests()
+        {
+            const string Flag = "IsDistanceWidthExtentAsymmetric";
+            Check(!SecondDistance.LibraryHas(typeof(Program), "Program+OneWidthLibrary", Flag), "an older library has no second width");
+            Check(SecondDistance.LibraryHas(typeof(Program), "Program+TwoWidthsLibrary", Flag), "a newer library has it");
+            Check(SecondDistance.LibraryHas(typeof(Program), "Program+DerivedLibrary", Flag), "an inherited member counts");
+            Check(!SecondDistance.LibraryHas(typeof(Program), "NoSuchExtent", Flag), "a type the library lacks has no members");
+
+            Func<bool> yes = delegate { return true; }, no = delegate { return false; };
+            Func<double, bool, AsymmetricStandIn> flange = delegate(double cm, bool used) {
+                return new AsymmetricStandIn { IsDistanceWidthExtentAsymmetric = used,
+                    DistanceWidthExtentTwo = new DistanceStandIn { Distance = new LimitParameter { Value = cm } } };
+            };
+
+            // No such member: the feature isn't even asked, and the width stays as it was.
+            Check(!Second(no, null).HasValue, "no such member, no second distance");
+            foreach (string direction in new[] { "positive", "negative", "symmetric" })
+            {
+                KeyValuePair<double, string> same = SecondDistance.ContourWidth(4, null, direction);
+                Check(same.Key == 4 && same.Value == direction, "one distance keeps its width and direction: " + direction);
+            }
+
+            // Present but unused: a leftover value doesn't count.
+            Check(!Second(yes, flange(1, false)).HasValue, "an unused second distance is ignored");
+            Check(!Second(yes, new AsymmetricStandIn()).HasValue, "an unused second distance may be null");
+
+            // Equal distances are a symmetric width of their sum, whichever side was first.
+            foreach (string direction in new[] { "positive", "negative" })
+            {
+                KeyValuePair<double, string> both = SecondDistance.ContourWidth(4, Second(yes, flange(4, true)), direction);
+                Check(both.Key == 8 && both.Value == "symmetric", "equal distances are symmetric: " + direction);
+            }
+            Check(SecondDistance.ContourWidth(0.1 + 0.2, 0.3, "positive").Value == "symmetric", "rounding doesn't make distances different");
+
+            // Different distances are refused with both numbers.
+            string different = Refusal(delegate { SecondDistance.ContourWidth(4, Second(yes, flange(1, true)), "positive"); });
+            Check(different != null && different.StartsWith("ContourFlange_second_width: ") && different.Contains("40 mm")
+                && different.Contains("10 mm"), "different distances are refused by name with both values");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(4, 4.00001, "positive"); }) != null, "a small difference is still a difference");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(4, 4, "symmetric"); }) != null, "a symmetric width with a second distance is refused");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(-4, 4, "positive"); }) != null, "a negative first distance is refused");
+
+            // A failed read is never "no second distance", wherever it fails.
+            Func<bool> broken = delegate { throw new InvalidOperationException("gone"); };
+            Check((Refusal(delegate { Second(broken, null); }) ?? "").Contains("gone"), "an unreadable library is an error");
+            Check((Refusal(delegate { SecondDistance.Read("Flange", yes, broken, delegate { return 1; }); }) ?? "").StartsWith("Flange: "),
+                "an unreadable flag is an error with the feature's name");
+            string wrapped = Refusal(delegate { SecondDistance.Read("Flange", yes, yes, delegate {
+                throw new System.Reflection.TargetInvocationException(new InvalidOperationException("server busy")); }); });
+            Check(wrapped != null && wrapped.EndsWith("server busy"), "an unreadable distance gives Inventor's own reason");
+            Check(Refusal(delegate { Second(yes, new object()); }) != null, "a flange without a member its library has is an error");
+            Check(Refusal(delegate { Second(yes, new AsymmetricStandIn { IsDistanceWidthExtentAsymmetric = true }); }) != null,
+                "a used second distance that is null is an error");
+            foreach (double bad in new[] { 0, -1, Double.NaN, Double.PositiveInfinity })
+            {
+                double value = bad;
+                Check(Refusal(delegate { Second(yes, flange(value, true)); }) != null, "a used second distance needs a positive length");
+            }
+
+            // An extrusion can hold two different distances: the second is on the other side of the start face.
+            Check(W(ModelBuilder.InventorTwoSidesExtent(4, Second(yes, flange(1, true)).Value, "negative", false))
+                == W(ModelBuilder.TwoSidesExtent(1, 4)), "a negative first distance goes on the negative side");
         }
 
         private static void PatternTests()

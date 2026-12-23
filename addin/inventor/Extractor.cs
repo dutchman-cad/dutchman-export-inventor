@@ -1140,6 +1140,37 @@ namespace Dutchman.Export.Inv
             throw new UnsupportedException("ContourFlange_order: the feature is not in the part's feature list");
         }
 
+        // Both members came with Inventor 2023, so they are read by name. An earlier library doesn't have them.
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ContourFlangeDefinition_IsDistanceWidthExtentAsymmetric.htm
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ContourFlangeDefinition_DistanceWidthExtentTwo.htm
+        // ContourFlangeDefinition_SetDistanceWidthExtentTwo.htm: the length "in the other direction".
+        private static double? ContourSecondWidth(ContourFlangeDefinition d)
+        {
+            return SecondDistance.Read("ContourFlange_second_width",
+                delegate { return SecondDistance.LibraryHas(typeof(ContourFlangeDefinition), "ContourFlangeDefinition", "IsDistanceWidthExtentAsymmetric"); },
+                delegate { return Convert.ToBoolean(Required(d, "IsDistanceWidthExtentAsymmetric")); },
+                delegate { return ParameterValue(Required(Required(d, "DistanceWidthExtentTwo"), "Distance")); });
+        }
+
+        // Both members came with the extent itself, in Inventor 2018.
+        // https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DistanceFromFaceExtent_IsTwoDirectional.htm
+        // https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DistanceFromFaceExtent_DistanceTwo.htm
+        private static double? FromFaceSecondDistance(object extent)
+        {
+            return SecondDistance.Read("DistanceFromFaceExtent",
+                delegate { return SecondDistance.LibraryHas(typeof(DistanceExtent), "DistanceFromFaceExtent", "IsTwoDirectional"); },
+                delegate { return Convert.ToBoolean(Required(extent, "IsTwoDirectional")); },
+                delegate { return ParameterValue(Required(extent, "DistanceTwo")); });
+        }
+
+        // Convert.ToBoolean(null) is false, so a missing answer must not get that far.
+        private static object Required(object source, string member)
+        {
+            object value = Property(source, member);
+            if (value == null) throw new InvalidOperationException(member + " is null");
+            return value;
+        }
+
         private JObj ReadContourFlangeChecked(PartFeature f, string name, bool suppressed)
         {
             ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
@@ -1167,6 +1198,14 @@ namespace Dutchman.Export.Inv
             string direction = Direction(d.ExtentDirection);
             if (extent.Direction != d.ExtentDirection)
                 throw new UnsupportedException("ContourFlange_direction: conflicting width directions");
+            double width = ParameterValue(extent.Distance);
+            try
+            {
+                KeyValuePair<double, string> whole = SecondDistance.ContourWidth(width, ContourSecondWidth(d), direction);
+                width = whole.Key;
+                direction = whole.Value;
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             SketchBuilder sb = null;
             PlanarSketch sk = null;
             JArr curves = new JArr();
@@ -1202,7 +1241,7 @@ namespace Dutchman.Export.Inv
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name)
                 .Add("kind", "sheet_contour").Add("suppressed", suppressed)
                 .Add("sketch", sb.Id).Add("curves", curves).Add("rule", rule)
-                .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
+                .Add("distance_mm", Units.CmToMm(width))
                 .Add("symmetric", direction == "symmetric")
                 .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
             // An observation beside the replay: the emitter and the script don't use it.
@@ -2322,6 +2361,8 @@ namespace Dutchman.Export.Inv
             bool flip = InventorNormalFlipped(sk);
 
             bool reverseTaperSides = false;
+            // The feature's own answer, or the extent's for a distance from a face.
+            bool twoSided = f.IsTwoDirectional;
             double startOffset = 0;
             JObj extent;
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
@@ -2386,8 +2427,12 @@ namespace Dutchman.Export.Inv
             }
             else if (f.ExtentType.ToString() == "kDistanceFromFaceExtent")
             {
-                if (f.IsTwoDirectional) throw new UnsupportedException("DistanceFromFaceExtent: two-directional extent");
                 object source = f.Extent;
+                double? distanceTwo;
+                try { distanceTwo = FromFaceSecondDistance(source); }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+                if (f.IsTwoDirectional && !distanceTwo.HasValue)
+                    throw new UnsupportedException("DistanceFromFaceExtent: two-directional extent");
                 object from = ExtrusionInput(source, "FromFace", "FromEntity", "FromPlane", "Face");
                 if (!(from is WorkPlane))
                     throw new UnsupportedException("DistanceFromFaceExtent: finite/curved start face has no verified exact mapping");
@@ -2395,7 +2440,18 @@ namespace Dutchman.Export.Inv
                 double distance = ParameterValue(ExtrusionInput(source, "Distance"));
                 string direction = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(source, "Direction"));
                 if (direction == "symmetric") throw new UnsupportedException("DistanceFromFaceExtent: symmetric direction");
-                extent = ModelBuilder.DistanceExtent(distance, flip ? ModelBuilder.FlipDirection(direction) : direction);
+                if (distanceTwo.HasValue)
+                {
+                    // DistanceTwo is "in the other direction", from the same start face.
+                    twoSided = true;
+                    reverseTaperSides = (direction == "positive") == flip;
+                    try { extent = ModelBuilder.InventorTwoSidesExtent(distance, distanceTwo.Value, direction, flip); }
+                    catch (InvalidOperationException ex) { throw new UnsupportedException("DistanceFromFaceExtent: " + ex.Message); }
+                }
+                else
+                {
+                    extent = ModelBuilder.DistanceExtent(distance, flip ? ModelBuilder.FlipDirection(direction) : direction);
+                }
             }
             else
             {
@@ -2409,7 +2465,7 @@ namespace Dutchman.Export.Inv
                 // Parameter.Value is radians. Keep the sign and side identity even
                 // when the sketch normal reverses the extrusion direction.
                 taper = Units.RadToDeg((double)f.TaperAngle.Value);
-                if (f.IsTwoDirectional)
+                if (twoSided)
                     taperTwo = Units.RadToDeg((double)f.TaperAngleTwo.Value);
             }
             catch (Exception ex) { throw new UnsupportedException("the extrusion side taper could not be read: " + ex.Message); }

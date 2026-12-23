@@ -60,6 +60,7 @@ interface, not through `IDispatch`, where Inventor 2016 hides `FlangeDefinition.
 | `StoredShape.cs`, `StoredBodyTransfer.cs` | `IsiPartMember`, `ReferenceComponents.DerivedPartComponents`, `ReferenceComponents.DerivedAssemblyComponents`, `Features.NonParametricBaseFeatures.Add`, `TransientBRep.Copy`, `TransientObjects.CreateObjectCollection`, `ObjectCollection.Add` |
 | `Extractor.cs` | The names passed to `Property`, `SourceField`, `Need`, `Maybe`, and `EdgeRead`, and to the `Read`, `FeatureInput`, `RequiredInput`, and `FirstInput` methods in `addin/core` |
 | `AttachmentEdges.cs`, `FlangeCompatibility.cs`, `DesignFiles.cs` | The 11 members above and what replaces them, each with its page beside the read |
+| `Extractor.cs`, second distances | `IsDistanceWidthExtentAsymmetric`, `DistanceWidthExtentTwo`, `DistanceFromFaceExtent.IsTwoDirectional`, and `DistanceFromFaceExtent.DistanceTwo`, only when the library has them |
 | `LoftSourceValues.cs` | The members of `LoftDefinition`, `LoftRail`, and `MapPointCurve`, each with its page beside the read |
 
 Two late-bound names have no page either:
