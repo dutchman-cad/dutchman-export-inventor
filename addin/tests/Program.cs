@@ -3627,6 +3627,18 @@ namespace Dutchman.Export.Tests
             Check((string)inheritedRelief.Get("bend_relief_shape") == "obround", "style shape resolved");
             Near((double)inheritedRelief.Get("relief_width"), 1, "style expression width converted cm to mm");
             Near((double)inheritedRelief.Get("relief_depth"), 2, "style expression depth converted cm to mm");
+            Func<string, string, object> evaluated = delegate(string text, string unit) {
+                if (text == "2") return unit == "cm" ? 2.0 : 0.2; // Inventor gives cm, and reads a bare number in the unit passed in.
+                if (text == "nothing") return Double.NaN;
+                return 0.2;
+            };
+            Check(FlangeCompatibility.ExpressionLengthMm("the size", "2 mm", evaluated) == 2, "a length with its unit is read in mm");
+            foreach (string bare in new[] { "2", "nothing" })
+            {
+                string size = bare;
+                string refused = Refusal(delegate { FlangeCompatibility.ExpressionLengthMm("the size", size, evaluated); });
+                Check(refused != null && refused.StartsWith("the size \"" + size + "\""), "a size that is no certain length is refused: " + size);
+            }
             Check((string)FlangeCompatibility.ResolveRelief("27907", unusedBend, styleRelief, reliefCm).Get("bend_relief_shape") == "obround", "numeric default shape");
             JObj explicitRelief = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
                 delegate(string field) { return field == "BendReliefWidth" ? "Default" : "depth_expression"; }, styleRelief, reliefCm);
