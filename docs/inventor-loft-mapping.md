@@ -43,3 +43,80 @@ by SolidCraft 0.62 has not been established here and cannot justify removing
 the refusal. No exact unequal-section path is claimed from this code review.
 The fake section-count cases cover both count orders and a later mismatch.
 Native P11a and P11b replay and shape validation remain required on Inventor.
+
+## Source values
+
+Every loft carries a `source_values` object, whether it is exported as a `loft` or
+refused as `unsupported`. It says what Inventor stores, so a reader can rebuild a
+loft this exporter doesn't translate, such as one between unequal sections. The
+emitter ignores it. The reader is `addin/core/LoftSourceValues.cs`.
+
+**A reader must refuse a loft with anything in `unread`.** Each entry is
+`field: reason`, with a path such as `sections[1]` counted from 0. All gaps are in
+this one list. An entry that can't be read stays in its list as `{}`, or without
+the missing value, so the others keep their place. `replayable` stays `false`, as
+on every source value: the exporter itself makes no claim that the loft can be rebuilt.
+
+| Key | Value |
+| --- | --- |
+| `loft_type` | `kRegularLoft`, `kLoftWithRails`, `kLoftWithCenterline`, or `kLoftWithAreaGraphSections` |
+| `operation` | `kJoinOperation`, `kCutOperation`, `kIntersectOperation`, `kSurfaceOperation`, or `kNewBodyOperation` |
+| `closed`, `merge_tangent_faces` | true or false |
+| `sections` | In order; see the forms below |
+| `rails` | In order, in the same sketch form; `[]` when there are none. A rail with conditions also has `condition` and, unless it is free, `weight` |
+| `centerline` | Only for the two loft types that have one; in the rail form |
+| `first_condition`, `last_condition` | `kFreeLoftCondition`, `kTangentLoftCondition`, `kSmoothLoftCondition`, `kDirectionLoftCondition`, `kSharpPointLoftCondition`, or `kTangentToPlaneLoftCondition` |
+| `first_angle_deg`, `first_weight`, `first_direction_reversed` | Only for an end that isn't free; the same with `last_` |
+| `first_tangent_plane`, `last_tangent_plane` | `{"point": [x, y, z], "normal": [x, y, z]}`, only for `kTangentToPlaneLoftCondition` |
+| `map_curves` | `[{"points": [...]}]`, one point for each section, in section order; `[]` when Inventor lists none |
+| `result` | The bodies the loft made or changed: `solid`, `volume_mm3` (solids only), and `area_mm2` |
+| `result_note` | Why there is no `result` |
+
+Sections and rails have these forms:
+
+- `{"sketch": id}`: the whole sketch. A section has this form only when one closed
+  loop uses every curve of the sketch, uncut. Construction curves don't count.
+- `{"sketch": id, "profiles": [...]}`: part of a sketch. A section lists its regions,
+  each as `{"point": [x, y]}` inside the region in sketch millimeters, or as
+  `{"loops": [...]}`, as on any other feature. A rail lists `{"curves": [...]}` in
+  connected order.
+- `{"point": [x, y, z]}`: a point section in model millimeters.
+
+These aren't written, and are named in `unread`: sections from edges, faces, or 3D
+sketches; rails from edges or 3D sketches; and the placed sections of an area graph loft.
+
+A map point has `point` in model millimeters. When it lies on a sketch curve it also has
+`sketch`, `curve`, and `position`, the fraction of the curve's length from 0 to 1 as
+Inventor gives it. The API reference doesn't say from which end Inventor counts, and the
+exported arc can run the other way, so use `point` to settle the direction. An
+empty `map_curves` doesn't reveal the mapping Inventor chose by itself.
+
+Inventor's enum gives `kAngleLoftCondition` and `kDirectionLoftCondition` the same value;
+the second name is always written. The reference doesn't say which conditions use the
+angle, the weight, or the direction. All three are read for every end that isn't free,
+and one that can't be read is a gap. This can refuse a loft that doesn't need the
+value; relax it only after a check in Inventor.
+
+`result` needs the loft to be the last active feature. Later features can change the same
+bodies, and reading source values never moves the end of part. Then `result_note`
+names the next feature. This isn't in `unread`, because nothing needed to rebuild the
+loft is missing. After a join or cut, `result` measures the whole body, not only the loft.
+
+### API members
+
+Only members in the Inventor 2024 API reference are read. The pages are under
+`https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/`, and the code names the
+page beside each read. The main ones are `LoftDefinition.htm`,
+`LoftFeatures_CreateLoftDefinition.htm`, `LoftRail.htm`, `MapPointCurve_GetPosition.htm`,
+`MapPointCurve_GetPositionPoint.htm`, `LoftFeature_SurfaceBodies.htm`, and `UOM_Overview.htm`.
+
+`FirstSectionAngle` and `FirstSectionImpact` are documented only as Variant. A parameter or a
+number is taken in database units (radians for an angle); text is a gap. `Impact` is the
+API's name for the weight.
+
+### Not tried in Inventor
+
+The tests use stand-ins for these members. Still to check in Inventor: that each member can
+be read from a real loft, `GetPosition` with its two outputs, what the angle
+member returns under each condition, and the same for the weight, whether a rail comes back as a `Profile` or a `Path`, and
+whether `MapPointCurves` is empty for automatic mapping.

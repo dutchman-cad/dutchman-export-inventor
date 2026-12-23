@@ -278,6 +278,30 @@ fn a_contour_flange_thickness_side_does_not_change_emission() {
 }
 
 #[test]
+fn source_values_on_an_exported_loft_do_not_change_emission() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/loft.json")).expect("model"),
+    )
+    .expect("json");
+    let plain = solidcraft_emit::emit(&model).expect("plain");
+    let loft = model["timeline"]
+        .as_array_mut()
+        .expect("timeline")
+        .iter_mut()
+        .find(|item| item["kind"] == "loft")
+        .expect("loft");
+    loft["source_values"] = serde_json::json!({
+        "replayable": false, "sections": [{"sketch": "t1"}, {}], "rails": [],
+        "operation": "kJoinOperation", "closed": false,
+        "unread": ["sections[1]: unavailable"]
+    });
+    let observed = solidcraft_emit::emit(&model).expect("observed");
+    assert_eq!(plain.script, observed.script);
+    assert_eq!(plain.warnings, observed.warnings);
+    assert_eq!(plain.infos, observed.infos);
+}
+
+#[test]
 fn a_refused_loft_keeps_its_sketch_in_the_script() {
     let mut model: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
@@ -297,7 +321,7 @@ fn a_refused_loft_keeps_its_sketch_in_the_script() {
         "id": "refused", "name": "Refused loft", "kind": "unsupported",
         "suppressed": false, "fusion_type": "LoftFeature",
         "source_type": "LoftFeature", "reason": "unequal sections",
-        "source_values": {"replayable": false, "sections": [{"sketch": "loft-section"}]}
+        "source_values": {"replayable": false, "sections": [{"sketch": "loft-section"}], "unread": []}
     }));
     let text = |script| serde_json::to_string(script).expect("script");
     let with_sketch = solidcraft_emit::emit(&model).expect("with sketch");

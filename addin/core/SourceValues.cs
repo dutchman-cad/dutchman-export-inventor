@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 
 namespace Dutchman.Export
 {
@@ -20,11 +21,25 @@ namespace Dutchman.Export
         // For a value that Inventor may rightly not have: null leaves the field out without a diagnostic.
         public void ReadIfPresent(string field, Func<object> read) { Keep(field, read, true); }
 
-        public void Unread(string field, string why) { _unread.Add(field + ": " + why); }
+        /// <summary>Reads one value into a nested object. A failure is listed at the top level under its path.</summary>
+        public void Read(JObj target, string key, string path, Func<object> read)
+        {
+            object value = Observe(path, read);
+            if (value != null) target.Add(key, value);
+        }
 
         // For a value that belongs inside another one: the caller places it, a failure is still listed here.
         // Returns null when the value could not be read.
         public object Observe(string field, Func<object> read) { return Observe(field, read, false); }
+
+        public void Unread(string field, string why) { _unread.Add(field + ": " + why); }
+
+        public void Unread(string field, Exception why)
+        {
+            // Late-bound calls wrap the reason Inventor gave.
+            while (why is TargetInvocationException && why.InnerException != null) why = why.InnerException;
+            Unread(field, why.Message);
+        }
 
         private void Keep(string field, Func<object> read, bool mayBeAbsent)
         {
@@ -44,7 +59,7 @@ namespace Dutchman.Export
                     throw new InvalidOperationException("value is not a finite number");
                 return value;
             }
-            catch (Exception ex) { Unread(field, ex.Message); return null; }
+            catch (Exception ex) { Unread(field, ex); return null; }
         }
 
         public JObj Build() { return _values.Add("unread", _unread); }

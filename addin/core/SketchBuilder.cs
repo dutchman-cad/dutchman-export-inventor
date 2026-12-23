@@ -69,12 +69,47 @@ namespace Dutchman.Export
                 foreach (var field in directed.Items) existing.Add(field.Key, field.Value);
                 return (string)existing.Get("id");
             }
-            return AddSpline(directed);
+            // The same profile read again: its spline already runs in the profile's direction.
+            string key = SplineKey(directed);
+            foreach (JObj existing in _splines)
+                if (SplineKey(existing) == key) return (string)existing.Get("id");
+            string id = AddSpline(directed);
+            _keys[SplineKey(natural)] = id;
+            return id;
+        }
+
+        private static string SplineKey(JObj curve)
+        {
+            JArr key = new JArr();
+            foreach (string field in new[] { "degree", "points", "knots", "weights" }) key.Add(curve.Get(field));
+            return "S:" + Json.Write(key, false);
+        }
+
+        /// <summary>The id of the spline with exactly this geometry, in the direction it was read or is written in, or null.</summary>
+        public string FindSpline(JObj curve)
+        {
+            string key = SplineKey(curve);
+            foreach (JObj existing in _splines)
+                if (SplineKey(existing) == key) return (string)existing.Get("id");
+            return Find(key);
+        }
+
+        /// <summary>True when these are all the sketch's curves, each named once. Construction curves don't count.</summary>
+        public bool HasExactly(IList<string> curves)
+        {
+            HashSet<string> left = new HashSet<string>();
+            foreach (JArr list in new[] { _lines, _arcs, _circles, _splines })
+                foreach (JObj curve in list)
+                    if (!Equals(curve.Get("construction"), true)) left.Add((string)curve.Get("id"));
+            foreach (string id in curves)
+                if (!left.Remove(id)) return false;
+            return curves.Count > 0 && left.Count == 0;
         }
 
         public string AddSpline(JObj curve)
         {
             string id = "s" + (_splines.Count + 1);
+            _keys[SplineKey(curve)] = id;
             curve.Add("id", id);
             _splines.Add(curve);
             return id;

@@ -972,6 +972,279 @@ namespace Dutchman.Export.Tests
                 && emboss.Contains("\"face\":[20,15,10]"), "emboss serialized in mm");
         }
 
+        // Stand-ins for the documented loft members. Fail names one member that throws, as a COM read can.
+        public class LoftFake
+        {
+            public static string Fail;
+            public string Type { get; set; }
+            protected static T Get<T>(string member, T value)
+            {
+                if (Fail == member) throw new InvalidOperationException(member + " failed");
+                return value;
+            }
+        }
+        public sealed class LoftFakeList
+        {
+            private readonly object[] _items;
+            public LoftFakeList(params object[] items) { _items = items; }
+            public int Count { get { return _items.Length; } }
+            public object this[int index] { get { return _items[index - 1]; } }
+        }
+        public sealed class LoftFakePoint
+        {
+            public double X { get; set; }
+            public double Y { get; set; }
+            public double Z { get; set; }
+        }
+        public sealed class LoftFakePointEntity : LoftFake
+        {
+            public LoftFakePoint At = new LoftFakePoint { X = 1, Y = 2, Z = 3 };
+            public object Geometry3d { get { if (Type != "kSketchPointObject") throw new MissingMemberException("Geometry3d"); return At; } }
+            public object Geometry { get { if (Type != "kSketchPoint3DObject") throw new MissingMemberException("Geometry"); return At; } }
+            public object Point { get { if (Type != "kWorkPointObject" && Type != "kVertexObject") throw new MissingMemberException("Point"); return At; } }
+        }
+        public sealed class LoftFakePlane : LoftFake
+        {
+            public object Plane { get { return Get("Plane", this); } }
+            public object Geometry { get { return this; } }
+            public object RootPoint { get { return new LoftFakePoint { Z = 4 }; } }
+            public object Normal { get { return new LoftFakePoint { Z = 1 }; } }
+        }
+        public sealed class LoftFakeRail : LoftFake
+        {
+            public object Curve = new LoftFake { Type = "kProfileObject" };
+            public bool Conditions;
+            public object Rail { get { return Get("Rail", Curve); } }
+            public object HasConditions { get { return Get("HasConditions", (object)Conditions); } }
+            public object Condition { get { return Get("RailCondition", "kSmoothLoftCondition"); } }
+            public object Impact { get { return Get("RailImpact", new LimitParameter { Value = 1.5 }); } }
+        }
+        public sealed class LoftFakeMap : LoftFake
+        {
+            public object[] Entities;
+            public object PointCount { get { return Get("PointCount", (object)Entities.Length); } }
+            public object GetPositionPoint(int index) { return Get("GetPositionPoint", new LoftFakePoint { X = index }); }
+            public void GetPosition(int index, out object entity, out double result)
+            {
+                entity = Get("GetPosition", Entities[index - 1]);
+                result = 0.25;
+            }
+        }
+        public sealed class LoftFakeFace : LoftFake
+        {
+            public object Evaluator { get { return this; } }
+            public object Area { get { return Get("Area", (object)1.5); } }
+        }
+        public sealed class LoftFakeBody : LoftFake
+        {
+            public bool Solid = true;
+            public object IsSolid { get { return Get("IsSolid", (object)Solid); } }
+            public object Faces { get { return Get("Faces", new LoftFakeList(new LoftFakeFace(), new LoftFakeFace())); } }
+            [System.Runtime.CompilerServices.IndexerName("Volume")]
+            public double this[double precision] { get { return Get("Volume", 2.0); } }
+        }
+        public sealed class LoftFakeDefinition : LoftFake
+        {
+            public object SectionList, RailList = new LoftFakeList(), Maps, Angle = new LimitParameter { Value = Math.PI / 6 };
+            public string Kind = "kRegularLoft", First = "kFreeLoftCondition", Last = "kFreeLoftCondition";
+            public object LoftType { get { return Get("LoftType", Kind); } }
+            public object Operation { get { return Get("Operation", "kJoinOperation"); } }
+            public object Closed { get { return Get("Closed", (object)false); } }
+            public object MergeTangentFaces { get { return Get("MergeTangentFaces", (object)true); } }
+            public object Sections { get { return Get("Sections", SectionList); } }
+            public object LoftRails { get { return Get("LoftRails", RailList); } }
+            public object Centerline { get { return Get("Centerline", new LoftFake { Type = "kPathObject" }); } }
+            public object MapPointCurves { get { return Get("MapPointCurves", Maps); } }
+            public object FirstSectionCondition { get { return Get("FirstSectionCondition", First); } }
+            public object LastSectionCondition { get { return Get("LastSectionCondition", Last); } }
+            public object FirstSectionAngle { get { return Get("FirstSectionAngle", Angle); } }
+            public object LastSectionAngle { get { return Get("LastSectionAngle", (object)(Math.PI / 2)); } }
+            public object FirstSectionImpact { get { return Get("FirstSectionImpact", new LimitParameter { Value = 2 }); } }
+            public object LastSectionImpact { get { return Get("LastSectionImpact", (object)0.5); } }
+            public object FirstSectionDirectionReversed { get { return Get("FirstSectionDirectionReversed", (object)true); } }
+            public object LastSectionDirectionReversed { get { return Get("LastSectionDirectionReversed", (object)false); } }
+            public object LastSectionTangentPlane { get { return Get("LastSectionTangentPlane", new LoftFakePlane { Type = "kWorkPlaneObject" }); } }
+        }
+        public sealed class LoftFakeFeature : LoftFake
+        {
+            public LoftFakeDefinition Loft;
+            public object Bodies = new LoftFakeList(new LoftFakeBody());
+            public object Definition { get { return Get("Definition", Loft); } }
+            public object SurfaceBodies { get { return Get("SurfaceBodies", Bodies); } }
+        }
+
+        private static LoftSourceHost LoftHost()
+        {
+            return new LoftSourceHost {
+                EnumName = delegate(object value, string type) { return (string)value; },
+                Profile = delegate(object section) { return new JObj().Add("sketch", "t1"); },
+                Path = delegate(object path) { return new JObj().Add("sketch", "t2"); },
+                Curve = delegate(object entity) { return new JObj().Add("sketch", "t1").Add("curve", "l1"); },
+                ResultNote = delegate { return null; }
+            };
+        }
+
+        private static string Unread(JObj values)
+        {
+            List<string> all = new List<string>();
+            foreach (object entry in (JArr)values.Get("unread")) all.Add((string)entry);
+            return string.Join("\n", all.ToArray());
+        }
+
+        private static LoftFake LoftProfile() { return new LoftFake { Type = "kProfileObject" }; }
+
+        // Every value the reader knows: a point section, a rail with conditions, two constrained ends, and a map curve.
+        private static LoftFakeFeature FullLoft()
+        {
+            return new LoftFakeFeature { Loft = new LoftFakeDefinition {
+                Kind = "kLoftWithRails", First = "kAngleLoftCondition", Last = "kTangentToPlaneLoftCondition",
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile(), new LoftFakePointEntity { Type = "kWorkPointObject" }),
+                RailList = new LoftFakeList(new LoftFakeRail { Conditions = true }),
+                Maps = new LoftFakeList(new LoftFakeMap { Entities = new object[] { new LoftFake { Type = "kSketchLineObject" },
+                    new LoftFake { Type = "kSketchLineObject" }, new LoftFakePointEntity { Type = "kWorkPointObject" } } }) } };
+        }
+
+        private static void LoftSourceTests()
+        {
+            LoftFake.Fail = null;
+            // Unequal sections: the case the replay refuses.
+            LoftFakeFeature plain = new LoftFakeFeature { Loft = new LoftFakeDefinition {
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile()) } };
+            string text = W(LoftSourceValues.Read(plain, LoftHost()));
+            Check(text == "{\"replayable\":false,\"loft_type\":\"kRegularLoft\",\"operation\":\"kJoinOperation\",\"closed\":false,"
+                + "\"merge_tangent_faces\":true,\"sections\":[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}],\"rails\":[],"
+                + "\"first_condition\":\"kFreeLoftCondition\",\"last_condition\":\"kFreeLoftCondition\",\"map_curves\":[],"
+                + "\"result\":[{\"solid\":true,\"volume_mm3\":2000,\"area_mm2\":300}],\"unread\":[]}", "plain loft source values: " + text);
+
+            JObj full = LoftSourceValues.Read(FullLoft(), LoftHost());
+            text = W(full);
+            Check(Unread(full) == "", "complete loft leaves nothing unread: " + Unread(full));
+            Check(text.Contains("{\"point\":[10,20,30]}],\"rails\""), "point section in model space, last");
+            Check(text.Contains("\"rails\":[{\"sketch\":\"t2\",\"condition\":\"kSmoothLoftCondition\",\"weight\":1.5}]"), "rail with its condition");
+            Check(text.Contains("\"first_condition\":\"kDirectionLoftCondition\",\"first_angle_deg\":30,\"first_weight\":2,\"first_direction_reversed\":true"),
+                "first end; the two names of one enum value are written as one");
+            Check(text.Contains("\"last_condition\":\"kTangentToPlaneLoftCondition\",\"last_angle_deg\":90,\"last_weight\":0.5,"
+                + "\"last_direction_reversed\":false,\"last_tangent_plane\":{\"point\":[0,0,40],\"normal\":[0,0,1]}"), "last end with its plane");
+            Check(text.Contains("\"map_curves\":[{\"points\":[{\"point\":[10,0,0],\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25},"
+                + "{\"point\":[20,0,0],\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25},{\"point\":[30,0,0]}]}]"), "map points in section order: " + text);
+
+            foreach (string point in new[] { "kSketchPointObject", "kSketchPoint3DObject", "kWorkPointObject", "kVertexObject" })
+            {
+                plain.Loft.SectionList = new LoftFakeList(new LoftFakePointEntity { Type = point }, LoftProfile());
+                Check(W(LoftSourceValues.Read(plain, LoftHost())).Contains("\"sections\":[{\"point\":[10,20,30]},{\"sketch\":\"t1\"}]"), point + " section");
+            }
+
+            // One failing member is named, and every other value stays.
+            string[,] cases = {
+                { "LoftType", "loft_type" }, { "Operation", "operation" }, { "Closed", "closed" }, { "MergeTangentFaces", "merge_tangent_faces" },
+                { "Sections", "sections" }, { "LoftRails", "rails" }, { "Rail", "rails[0]" }, { "HasConditions", "rails[0].has_conditions" },
+                { "RailCondition", "rails[0].condition" }, { "RailImpact", "rails[0].weight" },
+                { "FirstSectionCondition", "first_condition" }, { "FirstSectionAngle", "first_angle_deg" }, { "FirstSectionImpact", "first_weight" },
+                { "FirstSectionDirectionReversed", "first_direction_reversed" }, { "LastSectionCondition", "last_condition" },
+                { "LastSectionAngle", "last_angle_deg" }, { "LastSectionImpact", "last_weight" },
+                { "LastSectionDirectionReversed", "last_direction_reversed" }, { "LastSectionTangentPlane", "last_tangent_plane" },
+                { "Plane", "last_tangent_plane" }, { "MapPointCurves", "map_curves" }, { "PointCount", "map_curves[0]" },
+                { "SurfaceBodies", "result" }, { "IsSolid", "result[0].solid" }, { "Volume", "result[0].volume_mm3" },
+                { "Faces", "result[0].area_mm2" }, { "Area", "result[0].area_mm2" } };
+            for (int i = 0; i < cases.GetLength(0); i++)
+            {
+                LoftFake.Fail = cases[i, 0];
+                JObj partial = LoftSourceValues.Read(FullLoft(), LoftHost());
+                LoftFake.Fail = null;
+                Check(Unread(partial) == cases[i, 1] + ": " + cases[i, 0] + " failed", "only " + cases[i, 1] + " is unread: " + Unread(partial));
+                foreach (KeyValuePair<string, object> value in full.Items)
+                    Check(partial.Has(value.Key) || value.Key == cases[i, 1] || cases[i, 0] == "LastSectionCondition" && value.Key == "last_tangent_plane",
+                        value.Key + " survives a failing " + cases[i, 0]);
+            }
+            LoftFake.Fail = "GetPosition";
+            JObj mapped = LoftSourceValues.Read(FullLoft(), LoftHost());
+            LoftFake.Fail = "GetPositionPoint";
+            JObj unmapped = LoftSourceValues.Read(FullLoft(), LoftHost());
+            LoftFake.Fail = "Definition";
+            JObj nothing = LoftSourceValues.Read(FullLoft(), LoftHost());
+            LoftFake.Fail = null;
+            Check(W(mapped).Contains("{\"point\":[10,0,0]}") && Unread(mapped).Contains("map_curves[0].points[2].position: GetPosition failed"),
+                "map points survive without their curves");
+            Check(W(unmapped).Contains("{\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25}")
+                && Unread(unmapped).Contains("map_curves[0].points[0].point: GetPositionPoint failed"), "map curves survive without their points");
+            foreach (string key in new[] { "definition", "sections", "rails", "operation", "closed", "first_condition", "last_condition", "map_curves" })
+                Check(("\n" + Unread(nothing)).Contains("\n" + key + ": "), key + " is named when there is no definition");
+            Check(nothing.Has("result"), "the result doesn't need the definition");
+
+            // A section that can't be written keeps its place.
+            LoftFakeFeature edges = new LoftFakeFeature { Loft = new LoftFakeDefinition { SectionList = new LoftFakeList(LoftProfile(),
+                new LoftFake { Type = "kEdgeLoopObject" }, LoftProfile()) } };
+            JObj gap = LoftSourceValues.Read(edges, LoftHost());
+            Check(W(gap.Get("sections")) == "[{\"sketch\":\"t1\"},{},{\"sketch\":\"t1\"}]" && Unread(gap).StartsWith("sections[1]: ")
+                && Unread(gap).Contains("kEdgeLoopObject"), "edge section named in its place");
+            LoftSourceHost host = LoftHost();
+            host.Profile = delegate { throw new InvalidOperationException("open profile path"); };
+            Check(Unread(LoftSourceValues.Read(edges, host)).Contains("sections[2]: open profile path"), "every unreadable section is named");
+            host = LoftHost();
+            host.EnumName = delegate(object value, string type) { return type == "LoftConditionEnum" ? "34999" : (string)value; };
+            JObj unknown = LoftSourceValues.Read(edges, host);
+            Check(!unknown.Has("first_condition") && Unread(unknown).Contains("first_condition: LoftConditionEnum has no name for 34999"), "unknown enum value");
+
+            // Values without a clear number, an odd map, and rails that should be there.
+            LoftFakeFeature odd = FullLoft();
+            odd.Loft.Angle = "30 deg";
+            odd.Loft.RailList = new LoftFakeList();
+            odd.Loft.Maps = new LoftFakeList(new LoftFakeMap { Entities = new object[] { LoftProfile() } });
+            string gaps = Unread(LoftSourceValues.Read(odd, LoftHost()));
+            Check(gaps.Contains("first_angle_deg: ") && gaps.Contains("rails: ") && gaps.Contains("map_curves[0]: it has 1 points"), "odd values are named: " + gaps);
+            odd.Loft.Angle = double.NaN;
+            JObj notFinite = LoftSourceValues.Read(odd, LoftHost());
+            Check(Unread(notFinite).Contains("first_angle_deg: FirstSectionAngle is not finite") && W(notFinite).Length > 0, "a bad number can't stop the export");
+            odd.Loft.RailList = null;
+            Check(Unread(LoftSourceValues.Read(odd, LoftHost())).Contains("rails: LoftRails is null"), "missing rail list named");
+
+            odd.Loft.Kind = "kLoftWithCenterline";
+            JObj centered = LoftSourceValues.Read(odd, LoftHost());
+            Check(W(centered.Get("centerline")) == "{\"sketch\":\"t2\"}" && W(centered.Get("rails")) == "[]", "center line instead of rails");
+            odd.Loft.Kind = "kLoftWithAreaGraphSections";
+            Check(Unread(LoftSourceValues.Read(odd, LoftHost())).Contains("section_dimensions: "), "area graph sections are never dropped silently");
+
+            // Later features change the bodies, so the loft's own result can't be measured.
+            host = LoftHost();
+            host.ResultNote = delegate { return "Hole1 comes after the loft"; };
+            JObj buried = LoftSourceValues.Read(plain, host);
+            Check(!buried.Has("result") && (string)buried.Get("result_note") == "Hole1 comes after the loft" && Unread(buried) == "", "result note is not a gap");
+            plain.Bodies = new LoftFakeList(new LoftFakeBody { Solid = false });
+            Check(W(LoftSourceValues.Read(plain, LoftHost()).Get("result")) == "[{\"solid\":false,\"area_mm2\":300}]", "a surface has no volume");
+
+            // {"sketch": id} only when the profile is the whole sketch.
+            SketchBuilder square = new SketchBuilder("t9", "Square", false);
+            Loop loop = new Loop(true);
+            loop.Curves.Add(square.AddLine(0, 0, 1, 0, false));
+            loop.Curves.Add(square.AddLine(1, 0, 1, 1, false));
+            loop.Curves.Add(square.AddLine(1, 1, 0, 0, false));
+            square.AddLine(0, 0, 5, 5, true);
+            Region region = new Region { Point = new[] { 0.6, 0.3 }, SourceRegionCount = 1 };
+            region.Loops.Add(loop);
+            IList<Region> regions = new List<Region> { region };
+            string chosen = "{\"sketch\":\"t9\",\"profiles\":[{\"point\":[6,3]}]}";
+            Check(W(LoftSourceValues.Profile(square, regions, false)) == "{\"sketch\":\"t9\"}", "whole sketch, construction ignored");
+            Check(W(LoftSourceValues.Profile(square, regions, true)) == chosen, "a sketch with unreadable curves names its region");
+            loop.Trimmed = true;
+            Check(W(LoftSourceValues.Profile(square, regions, false)) == chosen, "a trimmed curve names its region");
+            loop.Trimmed = false;
+            Check(W(LoftSourceValues.Path(square, loop.Curves, false)) == "{\"sketch\":\"t9\"}", "whole sketch as a rail");
+            square.AddCircle(9, 9, 1, false);
+            Check(W(LoftSourceValues.Profile(square, regions, false)) == chosen, "another curve in the sketch names the region");
+            Check(W(LoftSourceValues.Path(square, new[] { "l2", "l1" }, false)) == "{\"sketch\":\"t9\",\"profiles\":[{\"curves\":[\"l2\",\"l1\"]}]}",
+                "part of a sketch as a rail keeps the curve order");
+            Check(Refusal(delegate { LoftSourceValues.Path(square, new string[0], false); }) != null, "empty rail refused");
+
+            // Reading a reversed spline profile twice must not add a second spline.
+            SketchBuilder spline = new SketchBuilder("t8", "Spline", false);
+            string first = spline.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
+            for (int i = 0; i < 2; i++)
+                Check(spline.AddProfileSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false),
+                    SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, true)) == first && spline.EntityCount == 1, "reversed spline read again");
+            Check(spline.FindSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false)) == first, "spline found after its reversal");
+            Check(spline.FindSpline(SketchCurveCompatibility.ReadProfile(new ClosedSplineGeometry(), 5256, false)) == null, "other spline not found");
+        }
+
         private static void SharedKindTests()
         {
             foreach (string kind in new[] { "ThreadFeature", "FaceDraftFeature", "RibFeature", "EmbossFeature", "MoveFaceFeature", "DeleteFaceFeature", "ReplaceFaceFeature" })
@@ -1949,6 +2222,7 @@ namespace Dutchman.Export.Tests
             HemTests();
             HemRefusalTests();
             LoftWallTests();
+            LoftSourceTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
                 int attempts = 0;
