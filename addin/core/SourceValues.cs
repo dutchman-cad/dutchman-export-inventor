@@ -22,19 +22,29 @@ namespace Dutchman.Export
 
         public void Unread(string field, string why) { _unread.Add(field + ": " + why); }
 
+        // For a value that belongs inside another one: the caller places it, a failure is still listed here.
+        // Returns null when the value could not be read.
+        public object Observe(string field, Func<object> read) { return Observe(field, read, false); }
+
         private void Keep(string field, Func<object> read, bool mayBeAbsent)
+        {
+            object value = Observe(field, read, mayBeAbsent);
+            if (value != null) _values.Add(field, value);
+        }
+
+        private object Observe(string field, Func<object> read, bool mayBeAbsent)
         {
             try
             {
                 object value = read();
-                if (value == null && mayBeAbsent) return;
+                if (value == null && mayBeAbsent) return null;
                 if (value == null) throw new InvalidOperationException("value is null");
                 // The writer refuses such a number, which would lose the whole export.
                 if (value is double && (Double.IsNaN((double)value) || Double.IsInfinity((double)value)))
                     throw new InvalidOperationException("value is not a finite number");
-                _values.Add(field, value);
+                return value;
             }
-            catch (Exception ex) { Unread(field, ex.Message); }
+            catch (Exception ex) { Unread(field, ex.Message); return null; }
         }
 
         public JObj Build() { return _values.Add("unread", _unread); }

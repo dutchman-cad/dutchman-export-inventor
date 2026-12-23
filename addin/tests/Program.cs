@@ -677,6 +677,108 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { }
         }
 
+        // A stand-in for a mirror in Inventor: every field can be made to fail on its own.
+        private static JObj MirrorValues(JArr timeline, string compute, string failing, params string[] parents)
+        {
+            Func<string, object, object> give = delegate(string field, object value) {
+                if (field == failing) throw new InvalidOperationException(field + " unavailable");
+                return value;
+            };
+            return ModelBuilder.MirrorSourceValues(delegate(string field) {
+                if (field == "origin") return give(field, new[] { 0.5, -1.0, 2.0 });
+                if (field == "normal") return give(field, new[] { 0.0, 3.0, 4.0 });
+                return give(field, field == "count" ? (object)parents.Length : compute);
+            }, delegate(int index, string field) {
+                string[] parent = parents[index - 1].Split(':');
+                return give(field + index, field == "name" ? parent[0] : parent[1]);
+            }, timeline);
+        }
+
+        private static void MirrorSourceValueTests()
+        {
+            const string plane = "\"plane\":{\"origin\":[5,-10,20],\"normal\":[0,0.6,0.8]}";
+            const string identical = ",\"compute_type\":\"kIdenticalCompute\"";
+            const string flange = "{\"id\":\"f2\",\"name\":\"Flange1\",\"type\":\"FlangeFeature\"}";
+            const string hole = "{\"id\":\"f3\",\"name\":\"Hole1\",\"type\":\"HoleFeature\"}";
+            Func<JArr> parts = delegate { return new JArr(
+                new JObj().Add("id", "f1").Add("name", "Face1").Add("kind", "sheet_face"),
+                new JObj().Add("id", "f2").Add("name", "Flange1").Add("kind", "flange"),
+                new JObj().Add("id", "f3").Add("name", "Hole1").Add("kind", "hole")); };
+            JArr timeline = parts();
+
+            string one = W(MirrorValues(timeline, "kIdenticalCompute", null, "Flange1:FlangeFeature"));
+            Check(one == "{\"replayable\":false," + plane + identical + ",\"features\":[" + flange + "],\"unread\":[]}",
+                "mirrored flange keeps plane, compute type, and source: " + one);
+            string two = W(MirrorValues(timeline, "kIdenticalCompute", null, "Hole1:HoleFeature", "Flange1:FlangeFeature"));
+            Check(two.Contains("\"features\":[" + hole + "," + flange + "]") && two.Contains("\"unread\":[]"),
+                "mirrored hole and flange keep Inventor's order, not the timeline's: " + two);
+            Check(W(MirrorValues(timeline, "kAdjustToModelCompute", null, "Hole1:HoleFeature")).Contains("\"compute_type\":\"kAdjustToModelCompute\""),
+                "a refused compute type keeps its Inventor name");
+
+            string noNormal = W(MirrorValues(timeline, "kIdenticalCompute", "normal", "Flange1:FlangeFeature"));
+            Check(noNormal.Contains("\"plane\":{\"origin\":[5,-10,20]}") && noNormal.Contains(flange)
+                && noNormal.Contains("\"unread\":[\"plane.normal: normal unavailable\"]"), "an unread normal keeps the origin: " + noNormal);
+            JObj noPlane = ModelBuilder.MirrorSourceValues(delegate(string field) {
+                if (field == "count") return 1;
+                if (field == "compute_type") return "kIdenticalCompute";
+                throw new InvalidOperationException("expected a work plane or planar face");
+            }, delegate(int index, string field) { return field == "name" ? "Flange1" : "FlangeFeature"; }, timeline);
+            Check(!noPlane.Has("plane") && W(noPlane).Contains(identical + ",\"features\":[" + flange + "]")
+                && ((JArr)noPlane.Get("unread")).Count == 2, "an unreadable plane keeps everything else: " + W(noPlane));
+            foreach (double[] bad in new[] { null, new double[3], new[] { double.NaN, 0, 1 }, new[] { double.PositiveInfinity, 0, 0 }, new double[2] })
+            {
+                double[] vector = bad;
+                // Writing it proves that no NaN reaches the file.
+                string text = W(ModelBuilder.MirrorSourceValues(delegate(string field) {
+                    return field == "normal" ? vector : field == "origin" ? new double[3] : field == "count" ? (object)1 : "kIdenticalCompute";
+                }, delegate(int index, string field) { return field == "name" ? "Flange1" : "FlangeFeature"; }, timeline));
+                Check(text.Contains("\"plane\":{\"origin\":[0,0,0]}") && text.Contains("\"plane.normal: "), "an invalid normal is unread: " + text);
+            }
+
+            string missing = W(MirrorValues(timeline, "kIdenticalCompute", null, "Flange9:FlangeFeature", "Hole1:HoleFeature"));
+            Check(missing.Contains("\"features\":[{\"name\":\"Flange9\",\"type\":\"FlangeFeature\"}," + hole + "]")
+                && missing.Contains("\"unread\":[\"features[1].id: Flange9 has no exported timeline entry\"]"),
+                "a source without an entry is named and keeps its place: " + missing);
+            timeline.Add(new JObj().Add("id", "f4").Add("name", "Hole1").Add("kind", "hole"));
+            Check(W(MirrorValues(timeline, "kIdenticalCompute", null, "Hole1:HoleFeature")).Contains("features[1].id: Hole1 has 2 timeline entries"),
+                "an ambiguous source gets no guessed id");
+            timeline = parts();
+            timeline.Add(new JObj().Add("id", "f4").Add("name", "Solid1").Add("kind", "hole"));
+            string body = W(MirrorValues(timeline, "kIdenticalCompute", null, "Solid1:SurfaceBody"));
+            Check(body.Contains("{\"name\":\"Solid1\",\"type\":\"SurfaceBody\"}") && body.Contains("Solid1 is a body, not a feature"),
+                "a mirrored body never gets a feature's id: " + body);
+
+            foreach (string failing in new[] { "compute_type", "count", "name1", "type1" })
+            {
+                string text = W(MirrorValues(timeline, "kIdenticalCompute", failing, "Flange1:FlangeFeature", "Hole1:HoleFeature"));
+                Check(text.Contains(failing + " unavailable") && text.Contains(plane), failing + " fails alone: " + text);
+                Check(text.Contains(identical) == (failing != "compute_type"), "compute type unless it failed: " + failing);
+                Check(text.Contains(hole) == (failing != "count"), "the other source survives " + failing);
+            }
+            Check(W(MirrorValues(timeline, "47399", null, "Flange1:FlangeFeature")).Contains("compute_type: Inventor has no name for the value 47399"),
+                "an unknown compute type is unread, not a number");
+            Check(W(MirrorValues(timeline, "kIdenticalCompute", null)).Contains("features: the list of mirrored features is empty"),
+                "an empty list is unread");
+
+            // The refusal and the entry around the values stay as they were.
+            string why = Refusal(delegate { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "FlangeFeature" }); });
+            Check(why == "Mirror_features: mirrored FlangeFeature is not supported yet: no exact replay path", "flange mirror refusal text");
+            string plain = W(ModelBuilder.Unsupported("f5", "Mirror1", false, "MirrorFeature", why));
+            string full = W(ModelBuilder.Unsupported("f5", "Mirror1", false, "MirrorFeature", why)
+                .Add("source_values", MirrorValues(timeline, "kIdenticalCompute", null, "Flange1:FlangeFeature")));
+            Check(full.StartsWith(plain.Substring(0, plain.Length - 1) + ",\"source_values\":{"), "source values only follow the old entry");
+
+            // A replayable mirror: still accepted, its plane is written as before, and looking changes no timeline.
+            timeline = parts();
+            string before = W(timeline);
+            ModelBuilder.MirrorExportedSource("Hole1", timeline);
+            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature" });
+            Check(W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 })) == "{\"origin\":[5,-10,20],\"normal\":[0,0.6,0.8]}",
+                "a replayable mirror's plane is unchanged");
+            MirrorValues(timeline, "kIdenticalCompute", null, "Hole1:HoleFeature");
+            Check(W(timeline) == before, "reading source values leaves the timeline alone");
+        }
+
         public sealed class Shell2016
         {
             public int FaceSetCount { get; set; }
@@ -1832,6 +1934,7 @@ namespace Dutchman.Export.Tests
             HoleTests();
             FeatureInputTests();
             ContourFlangeTests();
+            MirrorSourceValueTests();
             PatternTests();
             UnitTests();
             JsonTests();

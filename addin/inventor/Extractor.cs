@@ -879,6 +879,11 @@ namespace Dutchman.Export.Inv
                 });
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
             }
+            if (type == "MirrorFeature")
+            {
+                JObj source = MirrorValues(feature);
+                return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", source);
+            }
             if (type != "FlangeFeature" && type != "ContourFlangeFeature" && type != "LoftFeature")
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason);
             SourceValues values = new SourceValues();
@@ -1100,6 +1105,33 @@ namespace Dutchman.Export.Inv
                     return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
                         Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
                 });
+        }
+
+        // Members as documented in the Inventor API reference, https://help.autodesk.com/cloudhelp/2025/ENU/Inventor-API/files/:
+        //   MirrorFeatureDefinition.htm: MirrorPlaneEntity (a planar face or a work plane), ParentFeatures, ComputeType
+        //   PatternComputeTypeEnum.htm, WorkPlane_Plane.htm, Plane.htm (RootPoint, Normal)
+        // MirrorFeatureDefinition came with Inventor 2017. FeatureInput also looks on the feature itself, as ReadMirror
+        // does for Inventor 2016.
+        private JObj MirrorValues(PartFeature feature)
+        {
+            return ModelBuilder.MirrorSourceValues(delegate(string field) {
+                if (field == "compute_type")
+                    return EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
+                if (field == "count") return CountOf(EdgeCompatibility.FeatureInput(feature, "ParentFeatures"));
+                if (field != "origin" && field != "normal") throw new InvalidOperationException("unknown source field " + field);
+                object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
+                Face face = entity as Face;
+                // Not WorkPlaneGeometry: it gives up on the whole plane when one half can't be read.
+                Plane plane = (entity is WorkPlane ? Property(entity, "Plane") : face == null ? null : face.Geometry) as Plane;
+                if (plane == null) throw new InvalidOperationException("expected a work plane or planar face");
+                return field == "origin" ? Coordinates(plane.RootPoint) : Coordinates(plane.Normal);
+            }, delegate(int index, string field) {
+                object parent = Indexed(EdgeCompatibility.FeatureInput(feature, "ParentFeatures"), index);
+                if (field == "name") return Convert.ToString(Property(parent, "Name"));
+                if (field != "type") throw new InvalidOperationException("unknown source field " + field);
+                return parent is SurfaceBody ? "SurfaceBody"
+                    : TypeName((ObjectTypeEnum)Enum.ToObject(typeof(ObjectTypeEnum), Property(parent, "Type")));
+            }, _timeline);
         }
 
         private JObj ReadContourFlange(PartFeature f, string name, bool suppressed)

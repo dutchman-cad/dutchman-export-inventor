@@ -14,6 +14,44 @@ joining the original uses `combine: true`. RemoveOriginal is refused as
 Synthetic join/new-body goldens extend the offset-plane body mirror example.
 Windows Inventor extraction must still be verified on the target release.
 
+## What a refused mirror keeps
+
+A refused mirror stays an `unsupported` timeline entry with the same reason. It also
+carries `source_values` (see [source values](source-values.md)), so a reader can see
+what Inventor was asked to mirror:
+
+```json
+"source_values": {
+  "replayable": false,
+  "plane": { "origin": [5, -10, 20], "normal": [0, 0.6, 0.8] },
+  "compute_type": "kIdenticalCompute",
+  "features": [
+    { "id": "f7", "name": "Flange1", "type": "FlangeFeature" },
+    { "name": "Flange2", "type": "FlangeFeature" }
+  ],
+  "unread": ["features[2].id: Flange2 has no exported timeline entry"]
+}
+```
+
+- `plane` is in model space: the origin in millimeters and a unit normal, written
+  like the plane of a mirror that is replayed.
+- `compute_type` is the name in Inventor's `PatternComputeTypeEnum`.
+- `features` lists the mirrored features in Inventor's order. `id` is the ID of the
+  feature's own timeline entry. That entry may itself be refused or suppressed. `type` is
+  Inventor's type name, as in `source_type`.
+- `unread` names every value that is missing, as `field: reason`. Features are counted
+  from 1. A feature without exactly one timeline entry of its name has
+  no `id` and is named here. An unread half of the plane doesn't remove the other half.
+
+Every refusal of a mirror gets the same values: a feature type or compute type that
+can't be replayed, a refused plane, a refused source, or a refused body option. A
+mirrored body is listed with its name and the type `SurfaceBody`, and never has an `id`.
+SolidCraft gets the same script as before.
+
+The members read are `MirrorPlaneEntity`, `ParentFeatures`, and `ComputeType` of
+[MirrorFeatureDefinition](https://help.autodesk.com/cloudhelp/2025/ENU/Inventor-API/files/MirrorFeatureDefinition.htm).
+This hasn't been tried in Inventor yet.
+
 ## Selected-feature replay prerequisites
 
 `solidcraft-emit` writes selected-feature mirrors as `solid.mirror`, which SolidCraft
