@@ -338,6 +338,8 @@ namespace Dutchman.Export.Tests
             var leaf = new JObj().Add("name", "P:1").Add("document", "p").Add("visible", true);
             var items = new JArr(leaf, new JObj().Add("children", new JArr(leaf)),
                 new JObj().Add("suppressed", true));
+            Check(AssemblyFeature.Refusal("", "Hole1") == "Hole1: assembly feature is not translated; the parts arrive without it", "assembly feature named");
+            Check(AssemblyFeature.Refusal("sub:1", "Cut1").StartsWith("sub:1/Cut1: "), "subassembly feature named with its path");
             AssemblyVolume.Validate(docs, items, 2000.0);
             AssemblyVolume.Validate(docs, items, 2000.1);
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
