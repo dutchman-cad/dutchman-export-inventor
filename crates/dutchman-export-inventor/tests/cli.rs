@@ -111,6 +111,43 @@ fn emit_writes_a_script_for_every_model() {
     }
 }
 
+/// A script names its stored shapes relative to its own folder, so each must be there.
+#[test]
+fn emit_saves_every_file_the_script_inserts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut inserted = 0;
+    for entry in std::fs::read_dir(repo_root().join("tests/models")).expect("folder") {
+        let model = entry.expect("entry").path();
+        if model.extension() != Some("json".as_ref()) {
+            continue;
+        }
+        let name = model.file_stem().expect("name").to_string_lossy();
+        let script = dir.path().join(format!("{name}.solidcraft.json"));
+        let out = bin()
+            .arg("emit")
+            .arg(&model)
+            .arg("-o")
+            .arg(&script)
+            .output();
+        if !out.expect("run emit").status.success() {
+            continue;
+        }
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&script).expect("read")).expect("json");
+        for command in v["commands"].as_array().expect("commands") {
+            if matches!(
+                command["command"].as_str(),
+                Some("file.insert_step" | "file.insert_mesh")
+            ) {
+                let path = command["params"]["path"].as_str().expect("path");
+                assert!(dir.path().join(path).is_file(), "{name}: {path} is missing");
+                inserted += 1;
+            }
+        }
+    }
+    assert!(inserted > 0, "no model has a stored shape");
+}
+
 /// Needs SolidCraft: set SOLIDCRAFT_CLI to a solidcraft-cli binary.
 #[test]
 fn emitted_scripts_validate_against_solidcraft() {
