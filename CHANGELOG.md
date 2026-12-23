@@ -15,6 +15,8 @@ All notable changes to this project are listed here.
 - An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
 - Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
 - Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
+- Compile the add-in again: two names in the code for refused features clashed, and the C# compiler stops at that.
+- Keep the bends and the stationary face point of a refused unfold, as for a refold. Both now record where each bend is, its angle, and its inner radius, so a bend can be found without its name. See docs/source-values.md.
 - Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
