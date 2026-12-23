@@ -4,7 +4,8 @@ using System.Collections.Generic;
 namespace Dutchman.Export
 {
     /// <summary>A refused step must not cost the part its shape: when a step that shapes the body is refused,
-    /// the finished shape replaces the history, and each refused step stays named in the notes.</summary>
+    /// the finished shape replaces the history, and each refused step stays named in the notes.
+    /// Everything that was read of the history is kept beside it.</summary>
     public static class StoredFallback
     {
         // Refused steps of these types leave every body as it is. The rebuild check keeps the same list.
@@ -22,8 +23,10 @@ namespace Dutchman.Export
         }
 
         /// <summary>Replace the timeline with the stored shape. False leaves the timeline as it was: nothing
-        /// that shapes a body was refused, or the shape could not be read, which is noted.</summary>
-        public static bool Apply(string document, JArr timeline, IList<string> warnings, Func<JObj> readStored)
+        /// that shapes a body was refused, or the shape could not be read, which is noted.
+        /// <paramref name="replaced"/> gets the whole former timeline: only there do the refused steps'
+        /// source values and the steps before them survive.</summary>
+        public static bool Apply(string document, JArr timeline, JArr replaced, IList<string> warnings, Func<JObj> readStored)
         {
             List<JObj> refused = Refused(timeline);
             if (refused.Count == 0) return false;
@@ -34,6 +37,7 @@ namespace Dutchman.Export
                 warnings.Add("the finished shape could not be kept: " + ex.Message);
                 return false;
             }
+            replaced.AddRange(timeline);
             timeline.Clear();
             timeline.Add(stored);
             // "part/step: type: reason; kept as stored geometry" is the form the rebuild check counts as named.

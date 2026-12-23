@@ -42,7 +42,7 @@ namespace Dutchman.Export.Inv
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
 
-            JArr storedBodies = new JArr();
+            JArr storedBodies = new JArr(), replaced = new JArr();
             string storedKind = null;
             try { storedKind = StoredShape.Kind(def); }
             catch (Exception ex)
@@ -55,7 +55,7 @@ namespace Dutchman.Export.Inv
                 WalkFeatures(def);
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
-                StoredFallback.Apply(part, _timeline, _ctx.Warnings, delegate {
+                StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
                     return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies);
                 });
             }
@@ -85,7 +85,7 @@ namespace Dutchman.Export.Inv
             try { version = _app.SoftwareVersion.DisplayVersion; } catch (Exception) { }
             string document = "";
             try { document = doc.DisplayName; } catch (Exception) { }
-            return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work);
+            return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work, replaced);
         }
 
         // ---- timeline ----

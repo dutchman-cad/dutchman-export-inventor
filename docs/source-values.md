@@ -4,6 +4,10 @@ An `unsupported` timeline entry may include `source_values`. Its existing kind,
 source type, and reason keep their meaning. `replayable` is always `false`:
 these observations do not describe an operation that can be rebuilt.
 
+When the finished shape of a part replaces its history (see
+[stored shapes](inventor-stored-shape.md)), the former timeline, with these values,
+is in the model's `replaced_timeline`.
+
 Lengths are in millimeters and angles are in degrees. Enum values retain Inventor
 names. Sketch references use the model's sketch and curve IDs in source order.
 Edges record a point on the edge and straight edge endpoints in millimeters.

@@ -269,7 +269,16 @@ namespace Dutchman.Export.Tests
             var timeline = new JArr(new JObj().Add("kind", "sketch"), new JObj().Add("kind", "extrude"),
                 refused("Loft1", "LoftFeature", false));
             var warnings = new List<string> { "Loft1: LoftFeature skipped: not supported yet", "Loft10: LoftFeature skipped: x" };
-            Check(StoredFallback.Apply("P1.ipt", timeline, warnings, shape), "a refused shaping step keeps the shape");
+            var replaced = new JArr();
+            JObj loft = (JObj)timeline[2];
+            loft.Add("source_values", new JObj().Add("replayable", false));
+            Check(StoredFallback.Apply("P1.ipt", timeline, replaced, warnings, shape), "a refused shaping step keeps the shape");
+            Check(replaced.Count == 3 && Object.ReferenceEquals(replaced[2], loft) && loft.Get("source_values") != null,
+                "the replaced history keeps every step and the refused step's source values");
+            JObj root = ModelBuilder.Root("1", "P1.ipt", new JArr(), timeline, new JArr(), warnings, null, replaced);
+            Check(Object.ReferenceEquals(root.Get("replaced_timeline"), replaced), "the model has the replaced history");
+            Check(ModelBuilder.Root("1", "P1.ipt", new JArr(), timeline, new JArr(), warnings, null, new JArr()).Get("replaced_timeline") == null,
+                "a model with its own history has no replaced one");
             Check(timeline.Count == 1 && Object.Equals(((JObj)timeline[0]).Get("kind"), "base_step"), "the shape replaces the history");
             Check(warnings.Count == 2 && warnings[0] == "Loft10: LoftFeature skipped: x" &&
                 warnings[1] == "P1.ipt/Loft1: LoftFeature: not supported yet; kept as stored geometry", "the refused step is named once");
@@ -277,14 +286,15 @@ namespace Dutchman.Export.Tests
             foreach (JObj harmless in new[] { refused("Loft1", "LoftFeature", true), refused("Plane1", "ConstructionPlane", false) })
             {
                 var kept = new JArr(new JObj().Add("kind", "extrude"), harmless);
-                Check(!StoredFallback.Apply("P1.ipt", kept, new List<string>(), delegate { throw new Exception("not read"); })
+                Check(!StoredFallback.Apply("P1.ipt", kept, new JArr(), new List<string>(), delegate { throw new Exception("not read"); })
                     && kept.Count == 2, "a suppressed step or one without a shape keeps the history");
             }
 
             var unread = new JArr(refused("Loft1", "LoftFeature", false));
             var notes = new List<string>();
-            Check(!StoredFallback.Apply("P1.ipt", unread, notes, delegate { throw new InvalidOperationException("two bodies"); })
-                && unread.Count == 1 && notes.Count == 1 && notes[0] == "the finished shape could not be kept: two bodies",
+            var none = new JArr();
+            Check(!StoredFallback.Apply("P1.ipt", unread, none, notes, delegate { throw new InvalidOperationException("two bodies"); })
+                && unread.Count == 1 && none.Count == 0 && notes.Count == 1 && notes[0] == "the finished shape could not be kept: two bodies",
                 "an unreadable shape keeps the history and says why");
         }
 

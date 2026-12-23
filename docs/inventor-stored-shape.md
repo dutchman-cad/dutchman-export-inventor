@@ -17,7 +17,9 @@ fakes. The COM binding and the STEP output were checked with an iPart member on
 Inventor 2016 while a shape held one solid; listing several solids and their
 mass properties from the scratch document isn't proven there yet.
 
-A part with a refused step that shapes a body uses the same route. A body with
+A part with a refused step that shapes a body uses the same route. The stored shape
+then replaces the `timeline`, and what was read of the history stays in the model as
+`replaced_timeline`. The emitter and the validator don't use it. A body with
 several lumps is split by copying each outer `FaceShell` with
 `TransientBRep.Copy`. That copy is not proven on a real Inventor yet; the
 exporter refuses the shape when the copies' volumes don't add up to the body's.
