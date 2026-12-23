@@ -233,11 +233,17 @@ namespace Dutchman.Export.Tests
             public readonly StoredBody CopyBody = new StoredBody();
             public StoredBody Copy(object body) { Source = body; return CopyBody; }
         }
+        public sealed class BaseDefinition
+        {
+            public BodyCollection BRepEntities;
+            public int OutputType;
+        }
         public sealed class BaseFeatures
         {
-            public BodyCollection Received;
-            // A body or feature definition cannot bind to this signature.
-            public void Add(BodyCollection entities) { Received = entities; }
+            public BaseDefinition Received;
+            public BaseDefinition CreateDefinition() { return new BaseDefinition(); }
+            // Inventor 2016 takes a transient body only through a definition.
+            public void AddByDefinition(BaseDefinition definition) { Received = definition; }
         }
         private static void StoredBodyTransferTests()
         {
@@ -245,11 +251,12 @@ namespace Dutchman.Export.Tests
             var objects = new TransientObjects();
             var brep = new TransientBRep();
             var features = new BaseFeatures();
-            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source);
+            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source, 7);
             Check(Object.ReferenceEquals(brep.Source, source), "copy the stored body");
-            Check(Object.ReferenceEquals(features.Received, objects.Collection), "Add receives ObjectCollection");
-            Check(features.Received.Bodies.Count == 1 &&
-                Object.ReferenceEquals(features.Received.Bodies[0], brep.CopyBody),
+            Check(Object.ReferenceEquals(features.Received.BRepEntities, objects.Collection), "the definition holds the collection");
+            Check(features.Received.OutputType == 7, "the definition makes the output asked for");
+            Check(features.Received.BRepEntities.Bodies.Count == 1 &&
+                Object.ReferenceEquals(features.Received.BRepEntities.Bodies[0], brep.CopyBody),
                 "collection contains only the transient copy");
         }
 

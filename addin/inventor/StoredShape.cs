@@ -21,7 +21,7 @@ namespace Dutchman.Export.Inv
             string id, string name, string folder)
         {
             string tried = "SurfaceBodies; SurfaceBody.IsSolid; TransientBRep.Copy; "
-                + "TransientObjects.CreateObjectCollection; ObjectCollection.Add; NonParametricBaseFeatures.Add(ObjectCollection); STEP.SaveCopyAs";
+                + "TransientObjects.CreateObjectCollection; ObjectCollection.Add; NonParametricBaseFeatures.CreateDefinition; NonParametricBaseFeatures.AddByDefinition; STEP.SaveCopyAs";
             Document scratch = null;
             string path = null;
             try
@@ -35,7 +35,7 @@ namespace Dutchman.Export.Inv
                 scratch = app.Documents.Add(DocumentTypeEnum.kPartDocumentObject, "", false);
                 dynamic target = ((PartDocument)scratch).ComponentDefinition;
                 StoredBodyTransfer.Add(app.TransientObjects, app.TransientBRep,
-                    target.Features.NonParametricBaseFeatures, body);
+                    target.Features.NonParametricBaseFeatures, body, BaseFeatureOutputTypeEnum.kSolidOutputType);
                 TranslatorAddIn translator = (TranslatorAddIn)app.ApplicationAddIns.ItemById["{90AF7F40-0C01-11D5-8E83-0010B541CD80}"];
                 TranslationContext context = app.TransientObjects.CreateTranslationContext();
                 context.Type = IOMechanismEnum.kFileBrowseIOMechanism;
