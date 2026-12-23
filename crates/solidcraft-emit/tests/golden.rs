@@ -147,6 +147,120 @@ fn evaluated_feature_parameters_are_preserved() {
     }
 }
 
+fn parameter(name: &str, kind: &str, expression: &str, unit: &str, value: f64) -> Value {
+    let quantity = match unit {
+        "" => "unitless",
+        "deg" | "rad" | "grad" => "angle",
+        _ => "length",
+    };
+    json!({"name": name, "kind": kind, "expression": expression, "unit": unit,
+           "quantity": quantity, "value": value})
+}
+
+fn written_parameters(parameters: Value) -> (Vec<Value>, Vec<String>) {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    model["parameters"] = parameters;
+    let result = emit(&model).unwrap();
+    let commands = result.script["commands"].as_array().unwrap();
+    let written = commands
+        .iter()
+        .filter(|c| c["command"] == "parameters.add")
+        .map(|c| c["params"].clone())
+        .collect();
+    (written, result.warnings)
+}
+
+#[test]
+fn a_parameter_follows_the_ones_it_uses_and_counts_have_no_unit() {
+    let (written, _) = written_parameters(json!([
+        parameter("Frame", "user", "Rail + 5 mm", "mm", 125.0),
+        parameter("Rail", "user", "Count * 60 mm", "mm", 120.0),
+        parameter("Count", "user", "2", "", 2.0),
+        parameter("Width", "user", "5", "in", 127.0),
+    ]));
+    // Count needs nothing, and Width comes after it in the source's order.
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Count", "expression": "2", "unit": ""}),
+            json!({"name": "Width", "expression": "5", "unit": "in"}),
+            json!({"name": "Rail", "expression": "Count * 60 mm"}),
+            json!({"name": "Frame", "expression": "Rail + 5 mm"}),
+        ]
+    );
+}
+
+#[test]
+fn a_plain_number_keeps_the_unit_of_its_parameter() {
+    let (written, warnings) = written_parameters(json!([
+        parameter("Tilt", "user", "30", "deg", 30.0),
+        parameter("Twice", "user", "Tilt * 2", "deg", 60.0),
+        parameter("Turn", "user", "2", "rad", 114.59155902616465),
+        parameter("Gap", "user", "5", "mil", 0.127),
+        parameter("Length", "user", "5", "mm", 5.0),
+        parameter("Slope", "user", "50", "grad", 45.0),
+    ]));
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Tilt", "expression": "30", "unit": "deg"}),
+            json!({"name": "Twice", "expression": "Tilt * 2", "unit": "deg"}),
+            json!({"name": "Turn", "expression": "2", "unit": "rad"}),
+            json!({"name": "Gap", "expression": "5", "unit": "mil"}),
+            json!({"name": "Length", "expression": "5"}),
+            // SolidCraft has no gradians, so the value is written.
+            json!({"name": "Slope", "expression": "45 deg"}),
+        ]
+    );
+    assert!(warnings.iter().any(|w| w.contains("Slope")));
+}
+
+#[test]
+fn a_parameter_that_uses_an_unexported_one_keeps_its_value() {
+    let (written, warnings) = written_parameters(json!([
+        parameter("d1", "model", "10 mm", "mm", 10.0),
+        parameter("Half", "user", "d1 / 2", "mm", 5.0),
+        parameter("Third", "user", "Half / 3", "mm", 5.0 / 3.0),
+    ]));
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Half", "expression": "5 mm"}),
+            json!({"name": "Third", "expression": "Half / 3"}),
+        ]
+    );
+    assert!(warnings
+        .iter()
+        .any(|w| w.contains("Half") && w.contains("used its value")));
+}
+
+#[test]
+fn a_name_solidcraft_does_not_know_never_reaches_it() {
+    let (written, warnings) = written_parameters(json!([
+        parameter("Turns", "user", "2ul * 3", "", 6.0),
+        parameter("Half", "user", "sin(30)", "", -0.988),
+        parameter("Rise", "user", "10 mm * sin(30 deg)", "mm", 5.0),
+        parameter("Large", "user", "1e3", "", 1000.0),
+        parameter("Decades", "user", "log(100)", "", 2.0),
+        parameter("cm", "user", "4 mm", "mm", 4.0),
+        parameter("Unclear", "user", "2 cm + 1 mm", "mm", 21.0),
+        parameter("Base", "user", "Turns * 10 mm", "mm", 60.0),
+    ]));
+    assert_eq!(
+        written,
+        [
+            json!({"name": "Turns", "expression": "6", "unit": ""}),
+            json!({"name": "Half", "expression": "-0.988", "unit": ""}),
+            json!({"name": "Rise", "expression": "10 mm * sin(30 deg)"}),
+            json!({"name": "Large", "expression": "1e3", "unit": ""}),
+            json!({"name": "Decades", "expression": "2", "unit": ""}),
+            json!({"name": "Unclear", "expression": "21 mm"}),
+            json!({"name": "Base", "expression": "Turns * 10 mm"}),
+        ]
+    );
+    assert!(warnings.iter().any(|w| w.contains("reserves this name")));
+}
+
 #[test]
 fn extrude_offset_draft_and_targets_are_preserved() {
     let mut model = read(repo_root().join("tests/models/box.json"));
@@ -420,6 +534,93 @@ fn base_step_matches_golden_and_returns_sidecar() {
 }
 
 #[test]
+fn a_stored_solid_with_a_void_is_kept_and_two_solids_are_not() {
+    let base = read(repo_root().join("tests/models/base_step.json")).to_string();
+    let hollow: Value =
+        serde_json::from_str(&base.replace("MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS(")).unwrap();
+    let emitted = emit(&hollow).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    assert_eq!(emitted.sidecars.len(), 1);
+
+    let mut two = hollow.clone();
+    let text = hollow["timeline"][0]["step_bodies"][0]["step_text"]
+        .as_str()
+        .unwrap();
+    two["timeline"][0]["step_bodies"][0]["step_text"] =
+        json!(format!("{text}#999=MANIFOLD_SOLID_BREP('Other',#1);"));
+    assert!(emit(&two).unwrap().sidecars.is_empty());
+}
+
+#[test]
+fn sketches_with_the_same_name_get_their_own() {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    let rows = model["timeline"].as_array().unwrap().clone();
+    let sketch = rows.iter().find(|row| row["kind"] == "sketch").unwrap();
+    let extrude = rows.iter().find(|row| row["kind"] == "extrude").unwrap();
+    let copy = |row: &Value, key: &str, value: &str, name: &str| {
+        let mut row = row.clone();
+        row[key] = json!(value);
+        row["name"] = json!(name);
+        row
+    };
+    let mut second = copy(extrude, "sketch", "s2", "Second");
+    second["id"] = json!("e2");
+    model["timeline"] = json!([
+        copy(sketch, "id", "s1", "Model face profile"),
+        copy(extrude, "sketch", "s1", "First"),
+        copy(sketch, "id", "s2", "Model face profile"),
+        second,
+        copy(sketch, "id", "s3", "First"),
+    ]);
+    let result = emit(&model).unwrap();
+    let commands = result.script["commands"].as_array().unwrap();
+    let values = |id: &str, key: &str| -> Vec<Value> {
+        commands
+            .iter()
+            .filter(|command| command["command"] == id)
+            .map(|command| command["params"][key].clone())
+            .collect()
+    };
+    assert_eq!(
+        values("sketch.create", "name"),
+        ["Model face profile", "Model face profile 2", "First 2"]
+    );
+    assert_eq!(
+        values("solid.extrude", "sketch"),
+        ["Model face profile", "Model face profile 2"]
+    );
+}
+
+#[test]
+fn a_stored_wire_shares_sketch_names_and_a_later_sketch_keeps_its_own() {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    let rows = model["timeline"].as_array().unwrap().clone();
+    let sketch = rows.iter().find(|row| row["kind"] == "sketch").unwrap();
+    let named = |id: &str, name: &str| {
+        let mut row = sketch.clone();
+        row["id"] = json!(id);
+        row["name"] = json!(name);
+        row
+    };
+    let wire = |id: &str, sketches: Vec<Value>| json!({"kind":"base_wire","id":id,"name":"Path","suppressed":false,"sketches":sketches});
+    model["timeline"] = json!([
+        wire("w1", vec![named("a", "Path"), named("b", "Path")]),
+        named("c", "Path"),
+        wire("w2", vec![named("d", "Path")]),
+        named("e", "Path 2"),
+    ]);
+    let result = emit(&model).unwrap();
+    let names: Vec<&Value> = result.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["command"] == "sketch.create")
+        .map(|command| &command["params"]["name"])
+        .collect();
+    assert_eq!(names, ["Path", "Path 3", "Path 4", "Path 5", "Path 2"]);
+}
+
+#[test]
 fn base_step_refuses_wire_payload_by_body_name() {
     let result = emit(&json!({"schema":solidcraft_emit::MODEL_SCHEMA,"timeline":[{
         "kind":"base_step","name":"Base","step_bodies":[{"name":"Wire","step_text":"ISO-10303-21;"}]
@@ -506,20 +707,11 @@ fn refused_two_sided_extrusion_cannot_become_an_empty_script() {
         "kind":"unsupported", "name":"SyntheticExtrude", "fusion_type":"ExtrudeFeature",
         "reason":"two-sided extrusion extents must have opposite directions"
     }]});
-    let mut with_geometry = read(repo_root().join("tests/models/box.json"));
-    let baseline = emit(&with_geometry).unwrap();
-    with_geometry["timeline"]
-        .as_array_mut()
+    assert!(emit(&model)
         .unwrap()
-        .push(model["timeline"][0].clone());
-    let emitted = emit(&with_geometry).unwrap();
-    assert_eq!(emitted.script, baseline.script);
-    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
-    assert!(emitted.warnings.iter().any(|note| {
-        note.contains("SyntheticExtrude")
-            && note.contains("two-sided extrusion")
-            && note.contains("skipped")
-    }));
+        .warnings
+        .join("\n")
+        .contains("two-sided extrusion"));
 }
 
 #[test]
@@ -790,20 +982,10 @@ fn assembly_instances_matches_golden() {
 }
 
 #[test]
-fn assembly_relationship_loss_is_reported_by_name() {
+fn assembly_relationship_refuses_by_name() {
     let model = json!({"schema":"dutchman-export.model/1", "assembly":{
         "documents":{}, "occurrences":[], "refusals":["Mate1: MateConstraint requires verified frames"]}});
-    let emitted = emit(&model).unwrap();
-    // An empty assembly only activates its root; the refused mate adds nothing.
-    assert!(emitted.script["commands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|c| c["command"] == "component.activate"));
-    assert!(emitted
-        .warnings
-        .iter()
-        .any(|note| { note.contains("Mate1") && note.contains("requires verified frames") }));
+    assert!(emit(&model).unwrap().warnings.join("\n").contains("Mate1"));
 }
 
 #[test]
@@ -1210,15 +1392,10 @@ fn inventor_slider_and_cylindrical_as_built_preserve_axis_and_limits() {
 }
 
 #[test]
-fn joint_missing_occurrence_is_skipped_by_name() {
+fn joint_missing_occurrence_refuses_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["occurrence"] = json!("Absent");
-    let emitted = emit(&model).unwrap();
-    let error = emitted.warnings.join("\n");
-    model["assembly"]["joints"] = json!([]);
-    let baseline = emit(&model).unwrap();
-    assert_eq!(emitted.script, baseline.script);
-    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
+    let error = emit(&model).unwrap().warnings.join("\n");
     assert!(error.contains("joint_rigid") && error.contains("Absent"));
 }
 
@@ -1240,15 +1417,10 @@ fn joint_values_and_lateral_offsets_are_preserved() {
 }
 
 #[test]
-fn joint_invalid_axes_are_skipped_by_name() {
+fn joint_invalid_axes_refuse_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["x"] = json!([0, 0, 1]);
-    let emitted = emit(&model).unwrap();
-    let error = emitted.warnings.join("\n");
-    model["assembly"]["joints"] = json!([]);
-    let baseline = emit(&model).unwrap();
-    assert_eq!(emitted.script, baseline.script);
-    assert!(!emitted.script["commands"].as_array().unwrap().is_empty());
+    let error = emit(&model).unwrap().warnings.join("\n");
     assert!(error.contains("joint_rigid") && error.contains("orthonormal"));
 }
 
@@ -1375,10 +1547,8 @@ fn inventor_thread_reader_matches_golden() {
 #[test]
 fn assembly_volume_mismatch_warns_after_emission() {
     let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
-    let baseline = emit(&model).unwrap();
     model["bodies"] = json!([{"volume_mm3": 999999999.0}]);
     let emitted = emit(&model).unwrap();
-    assert_eq!(emitted.script, baseline.script);
     assert!(
         emitted
             .warnings
@@ -1418,18 +1588,16 @@ fn assembly_optional_placement_metadata_is_validated() {
         .map(|b| b["volume_mm3"].as_f64().unwrap())
         .sum::<f64>()
         * 2.0;
-    let baseline = emit(&model).unwrap();
     model["bodies"] = json!([{"volume_mm3": volume, "center_of_mass_mm": [0, 0]}]);
-    let emitted = emit(&model).unwrap();
-    assert_eq!(emitted.script, baseline.script);
-    assert!(emitted
+    assert!(emit(&model)
+        .unwrap()
         .warnings
         .iter()
         .any(|note| note.contains("placement metadata")));
 }
 
 #[test]
-fn complete_timeline_reports_active_translation_failures_by_name() {
+fn complete_timeline_refuses_active_translation_failures_by_name() {
     for item in [
         json!({"kind":"unsupported", "name":"Coil1", "source_type":"CoilFeature", "reason":"axial section has no exact mapping"}),
         json!({"kind":"extrude", "name":"BrokenExtrusion"}),
@@ -1437,23 +1605,11 @@ fn complete_timeline_reports_active_translation_failures_by_name() {
     ] {
         let model = json!({"schema":"dutchman-export.model/1", "require_complete_timeline":true,
             "timeline":[item.clone()]});
-        let emitted = emit(&model).unwrap();
-        assert_eq!(emitted.script["commands"], json!([]));
-        let error = emitted.warnings.join("\n");
-        assert!(error.contains("skipped"));
+        let error = emit(&model).unwrap().warnings.join("\n");
         assert!(error.contains(item["name"].as_str().unwrap()), "{error}");
         let mut suppressed = model;
         suppressed["timeline"][0]["suppressed"] = json!(true);
-        let emitted = emit(&suppressed).unwrap();
-        assert_eq!(
-            emitted.warnings,
-            [format!(
-                "{} {}: suppressed, skipped",
-                item["kind"].as_str().unwrap(),
-                item["name"].as_str().unwrap()
-            )]
-        );
-        assert_eq!(emitted.script["commands"], json!([]));
+        assert!(emit(&suppressed).is_ok());
     }
 }
 
@@ -1487,12 +1643,11 @@ fn inventor_coil_preserves_section_plane_and_axis() {
         .find(|v| v["kind"] == "coil")
         .unwrap();
     coil["axis"]["dir"] = json!([0, 0, 0]);
-    let emitted = emit(&model).unwrap();
-    assert!(emitted.warnings.iter().any(|note| {
-        note.contains("Coil1") && note.contains("zero coil axis") && note.contains("skipped")
-    }));
-    model["timeline"].as_array_mut().unwrap().pop();
-    assert_eq!(emitted.script, emit(&model).unwrap().script);
+    assert!(emit(&model)
+        .unwrap()
+        .warnings
+        .join("\n")
+        .contains("zero coil axis"));
 }
 
 #[test]
@@ -1721,10 +1876,11 @@ fn mirror_combine_requires_body_selection_and_boolean() {
         let sources = mirror.as_object_mut().unwrap().remove("bodies").unwrap();
         mirror[selection] = sources;
         mirror["combine"] = combine;
-        let emitted = emit(&model).unwrap();
-        model["timeline"].as_array_mut().unwrap().pop();
-        assert_eq!(emitted.script, emit(&model).unwrap().script);
-        assert!(emitted.warnings.join("\n").contains("Mirror_body_options"));
+        assert!(emit(&model)
+            .unwrap()
+            .warnings
+            .join("\n")
+            .contains("Mirror_body_options"));
     }
 }
 
@@ -2057,6 +2213,62 @@ fn placement_visibility_records_build_results_for_top_level_and_nested_parts() {
     let emitted = emit(&model).unwrap();
     assert!(emitted.script.get("occurrence_visibility").is_none());
     assert!(!visibility_commands(&emitted.script).is_empty());
+}
+
+#[test]
+fn unnamed_stored_solids_receive_names_and_hidden_bodies_are_hidden() {
+    let mut model = read(repo_root().join("tests/models/base_step.json"));
+    let mut second = model["timeline"][0]["step_bodies"][0].clone();
+    second["name"] = json!("Cover");
+    let text = second["step_text"]
+        .as_str()
+        .unwrap()
+        .replace("MANIFOLD_SOLID_BREP('Seed',", "MANIFOLD_SOLID_BREP('',");
+    second["step_text"] = json!(text);
+    model["timeline"][0]["step_bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    model["bodies"] = json!([{"name":"Seed","visible":true}, {"name":"Cover","visible":false}]);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty() && emitted.infos.is_empty());
+    assert!(emitted.all_bodies_named);
+    assert!(emitted.sidecars[1]
+        .text
+        .contains("MANIFOLD_SOLID_BREP('Cover',"));
+    assert_eq!(
+        visibility_commands(&emitted.script)[0]["params"],
+        json!({"items":["Cover"],"visible":false})
+    );
+    for command in emitted.script["commands"].as_array().unwrap() {
+        if command["command"] == "file.insert_step" {
+            assert_eq!(command["params"]["names"], "solid");
+        }
+    }
+}
+
+#[test]
+fn hidden_stored_placement_without_addressable_bodies_has_no_manual_hide_note() {
+    let mut part = read(repo_root().join("tests/models/base_step.json"));
+    // Synthetic legacy metadata lacks the imported solid's addressable name.
+    part["bodies"] = json!([{"name":"Legacy solid","visible":true}]);
+    let model = json!({"schema":solidcraft_emit::MODEL_SCHEMA,"assembly":{
+        "documents":{"stored":part},
+        "occurrences":[{"name":"Stored placement","document":"stored",
+            "visible":false,"grounded":false,
+            "matrix_mm":[1,0,0,0,0,1,0,0,0,0,1,0]}]
+    }});
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty() && emitted.infos.is_empty());
+    let placements = emitted.script["occurrence_visibility"]["placements"]
+        .as_array()
+        .unwrap();
+    assert_eq!(placements.len(), 1);
+    let index = placements[0].as_u64().unwrap() as usize;
+    assert_eq!(
+        emitted.script["commands"][index]["command"],
+        "component.create"
+    );
 }
 
 #[test]

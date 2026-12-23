@@ -8,6 +8,7 @@ __pycache__/
 /addin/**/obj/
 /addin/**/bin/
 *.model.json
+!/tests/release/*.model.json
 *.solidcraft.json.tmp
 
 /.lane/
