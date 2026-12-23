@@ -16,7 +16,7 @@ standalone only when no unsuppressed feature comes before it: then there is no
 earlier body and no edge to attach to. With an earlier feature and no listed
 edges it is refused by name, because Inventor can consume the attachment edges.
 
-Refused contour flanges keep width, direction, path references, attachment edges,
+Refused contour flanges keep width, direction, the sign of the sketch normal, path references, attachment edges,
 and sheet settings where readable in `source_values`; see [source values](source-values.md).
 A null collection is reported as unread when gathering attachment observations.
 On Inventor 2016 a standalone contour flange has no edge collection at all.

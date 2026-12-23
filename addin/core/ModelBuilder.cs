@@ -42,7 +42,8 @@ namespace Dutchman.Export
         {
             SourceValues values = new SourceValues();
             string[] fields = fold ? new[] { "bends", "stationary_face" }
-                : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
+                : new[] { "profile_sketch_name", "profile_sketch", "profiles", "extent_kind", "distance_mm", "direction",
+                    "normal_flipped", "across_bends" };
             foreach (string field in fields)
             {
                 string key = field;

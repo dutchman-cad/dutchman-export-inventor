@@ -214,6 +214,47 @@ fn unsupported_source_values_do_not_change_emission() {
 }
 
 #[test]
+fn refused_cut_regions_and_sign_do_not_change_emission() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
+    )
+    .expect("json");
+    let golden: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/golden/box.solidcraft.json"))
+            .expect("golden"),
+    )
+    .expect("json");
+    // A file written before the two values existed.
+    model["timeline"]
+        .as_array_mut()
+        .expect("timeline")
+        .push(serde_json::json!({
+            "id": "refused", "name": "Cut1", "kind": "unsupported",
+            "suppressed": false, "fusion_type": "CutFeature",
+            "source_type": "CutFeature", "reason": "SheetCut_unmapped",
+            "source_values": {
+                "replayable": false, "profile_sketch": "t1",
+                "direction": "kNegativeExtentDirection", "unread": []
+            }
+        }));
+    let old = solidcraft_emit::emit(&model).expect("old file");
+    assert_eq!(serde_json::to_value(&old.script).expect("script"), golden);
+    let refused = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    refused["source_values"]["profiles"] = serde_json::json!([
+        {"point": [20, 30]}, {"loops": [{"outer": true, "curves": ["l1", "l2"]}]}
+    ]);
+    refused["source_values"]["normal_flipped"] = true.into();
+    let new = solidcraft_emit::emit(&model).expect("new file");
+    assert_eq!(old.script, new.script);
+    assert_eq!(old.warnings, new.warnings);
+    assert_eq!(old.infos, new.infos);
+}
+
+#[test]
 fn a_refused_loft_keeps_its_sketch_in_the_script() {
     let mut model: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
