@@ -11,6 +11,7 @@ All notable changes to this project are listed here.
 - Report an assembly whose volume differs from Inventor's, even when each of its parts matches. `validate` and the rebuild check called an assembly with a missing hole correct.
 - Save the finished shape of an iPart member or derived part. Inventor 2016 refused the copy of its solid, so the part arrived empty.
 - Name each hole, cut, or other feature made in an assembly itself. It isn't translated, and the export only reported that the volumes didn't match.
+- Write a spline or ellipse that several features use once. When one feature ran along it backward and another used it again, the sketch got a second copy on top of the first, and a third use could turn that copy around. A profile now says in `reversed` which splines it runs along backward. See docs/inventor-sketch-nurbs.md.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.
 - Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
 - Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.

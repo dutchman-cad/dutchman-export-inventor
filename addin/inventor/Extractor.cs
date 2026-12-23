@@ -443,9 +443,9 @@ namespace Dutchman.Export.Inv
                     {
                         try
                         {
-                            loop.Curves.Add(sketch.AddProfileSpline(
+                            sketch.AddProfileSpline(loop,
                                 SketchCurveCompatibility.ReadProfile(curve, curveCode, false),
-                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity)));
+                                SketchCurveCompatibility.ReadProfile(curve, curveCode, pe.OpposedToSketchEntity));
                             ModelBuilder.AddNurbsBoundary(loop, SketchCurveCompatibility.ReadProfileData(curve, curveCode), 0);
                             straight = false;
                         }
@@ -791,7 +791,10 @@ namespace Dutchman.Export.Inv
                         SketchBuilder exported;
                         // An earlier feature may have put the very same record in the timeline.
                         if (_ctx.SketchesByName.TryGetValue(read.Name, out exported) && read.SameRecord(exported))
+                        {
+                            read.ReferTo(exported);
                             return exported.Id;
+                        }
                         record = read.Build();
                         return read.Id;
                     case "sketch_record": return record;
@@ -2886,6 +2889,7 @@ namespace Dutchman.Export.Inv
                 profiles.Add(region.Loops[0].Curves);
             }
             JObj item = LoftWallCompatibility.Emboss(_ctx.NextId(), name, suppressed, sb.Id, profiles, faceCm, depth, mode);
+            LoftWallCompatibility.EmbossReversed(item, regions);
             if (!suppressed) _hasBody = true;
             return item;
         }

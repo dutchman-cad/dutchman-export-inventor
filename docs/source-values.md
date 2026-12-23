@@ -85,7 +85,8 @@ regions needs no guess. It is read and written exactly like the `profiles` of an
 exported extrusion. Each region has one of these:
 
 - `loops`: the curve IDs around it, in `profile_sketch`. `outer` is `false` for a
-  loop that bounds a hole.
+  loop that bounds a hole. `reversed` lists the splines the loop runs along backward;
+  see [inventor-sketch-nurbs.md](inventor-sketch-nurbs.md).
 - `point`: a point inside it in sketch coordinates, in millimeters. It is used when
   whole curves don't bound the region, such as half of a rectangle split by a line.
 
