@@ -920,9 +920,9 @@ namespace Dutchman.Export.Inv
             values.Read("k_factor", delegate {
                 object unfold = type == "ContourFlangeFeature" && ((ContourFlangeFeature)feature).Definition.IsUnfoldMethodOverridden
                     ? (object)((ContourFlangeFeature)feature).Definition.UnfoldMethod : Property(feature.Parent, "UnfoldMethod");
-                if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
-                    throw new InvalidOperationException("UnfoldMethod is not linear");
-                return Convert.ToDouble(Property(unfold, "kFactor"));
+                // UnfoldMethod_kFactor.htm: kFactor is text, so it can't be read by the Windows number format.
+                return ModelBuilder.LinearKFactor(EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum"),
+                    delegate { return Property(unfold, "kFactor"); });
             });
             if (type == "FlangeFeature")
             {
@@ -1158,12 +1158,13 @@ namespace Dutchman.Export.Inv
             SheetMetalComponentDefinition sheet = (SheetMetalComponentDefinition)f.Parent;
             object unfold = d.IsUnfoldMethodOverridden ? (object)d.UnfoldMethod : Property(sheet, "UnfoldMethod");
             if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
-            if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
+            string unfoldType = EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum");
+            if (unfoldType != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
             JObj rule = ContourRelief(d, sheet);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
-                .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))
+                .Add("k_factor", ModelBuilder.LinearKFactor(unfoldType, delegate { return Property(unfold, "kFactor"); }))
                 .Add("unfold_method", "k_factor");
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name)
                 .Add("kind", "sheet_contour").Add("suppressed", suppressed)

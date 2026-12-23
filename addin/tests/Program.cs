@@ -2200,6 +2200,15 @@ namespace Dutchman.Export.Tests
             bool readK = false;
             Check(Refusal(delegate { ModelBuilder.LinearKFactor("kBendTableUnfoldMethod", delegate { readK = true; return 0.44; }); })
                 .Contains("not linear: kBendTableUnfoldMethod") && !readK, "a bend table has no K-factor");
+            // Inventor gives the K-factor as text; a Windows that writes 0,44 must not make it 44.
+            System.Globalization.CultureInfo culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Check(ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return "0.44"; }) == 0.44,
+                    "a K-factor reads the same with a decimal comma");
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
             Check(Refusal(delegate { ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return 44; }); })
                 .Contains("not between 0 and 1"), "an impossible K-factor is not recorded");
 

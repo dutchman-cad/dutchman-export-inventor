@@ -39,7 +39,16 @@ try {
     foreach ($file in @('dutchman-export-inventor.dll', 'dutchman-export-inventor-batch.exe', 'dutchman-export-inventor.addin')) {
         if (-not (Test-Path (Join-Path $dest $file))) { throw "Missing installed file: $file" }
     }
-    Write-Output 'First install and clean replacement passed.'
+    # With no path given, 2022 is chosen although the untested 2026 is installed next to it.
+    $programs = Join-Path $fixture 'programs'
+    New-Item -ItemType Directory -Force (Join-Path $programs 'Autodesk\Inventor 2026') | Out-Null
+    Copy-Item $inventor (Join-Path $programs 'Autodesk') -Recurse
+    # Windows gives a new process its own ProgramFiles, so it is set inside that process.
+    $run = "`$env:ProgramFiles = '$programs'; & '$root\install.ps1'; exit `$LASTEXITCODE"
+    $said = & powershell -ExecutionPolicy Bypass -Command $run 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Replaced the earlier add-in') { throw "Automatic choice failed: $said" }
+    if (Test-Path (Join-Path $env:APPDATA 'Autodesk\Inventor 2026')) { throw 'The installer chose Inventor 2026 over Inventor 2022' }
+    Write-Output 'First install, clean replacement, and automatic choice passed.'
 } finally {
     $env:APPDATA = $originalAppData
     Remove-Item $fixture -Recurse -Force
