@@ -129,3 +129,5 @@ The tests use stand-ins for these members. Still to check in Inventor: that each
 be read from a real loft, `GetPosition` with its two outputs, what the angle
 member returns under each condition, and the same for the weight, whether a rail comes back as a `Profile` or a `Path`, and
 whether `MapPointCurves` is empty for automatic mapping.
+
+Also open: whether `MapPointCurves` can be null for a loft that has a mapping. Null is read as "none", here and when a loft is rebuilt.

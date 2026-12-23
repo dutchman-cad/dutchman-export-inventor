@@ -729,7 +729,9 @@ namespace Dutchman.Export.Inv
         {
             if (value == null) throw new InvalidOperationException("value is null");
             string expression = value as string;
-            if (expression != null) value = sheet.Parameters.GetValueFromExpression(expression, "cm");
+            if (expression != null)
+                return FlangeCompatibility.ExpressionLengthMm("the size", expression,
+                    delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
             return Units.CmToMm(value is IConvertible
                 ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : ParameterValue(value));
         }
@@ -881,7 +883,11 @@ namespace Dutchman.Export.Inv
                 // The section and rail sketches take their ids first, then this entry. The values add nothing.
                 LoftSourceValues.ExportSketches(feature,
                     delegate(object section) { SketchBuilder sb; ReadSelectedProfile(section as Profile, out sb); },
-                    delegate(object rail) { ReadLoftPath(rail, "source rail"); });
+                    delegate(object rail) {
+                        // Only the sketch is wanted here; a rail given as a profile lists its curves one level down.
+                        Profile profile = rail as Profile;
+                        ReadLoftPath(profile != null && profile.Count == 1 ? (object)profile[1] : rail, "source rail");
+                    });
                 JObj loft = LoftValues(feature, suppressed);
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", loft);
             }
