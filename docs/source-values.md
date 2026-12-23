@@ -23,6 +23,9 @@ Reading these values never moves the end of part. A refused edge flange lists it
 edges only when the flange reader had already read all of them; otherwise `unread`
 says why they are missing.
 
+A refused mirror records its plane, its compute type, and the mirrored features; see
+[Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
+
 Refused sheet-metal cuts record `profile_sketch_name` and `profile_sketch` (the
 model sketch ID), `extent_kind`, `distance_mm`, `direction`, and `across_bends`.
 The profile comes from `Definition.Profile.Parent`; the sketch is added to the

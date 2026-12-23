@@ -10,13 +10,21 @@ namespace Dutchman.Export
 
         public void Read(string field, Func<object> read)
         {
+            object value = Observe(field, read);
+            if (value != null) _values.Add(field, value);
+        }
+
+        // For a value that belongs inside another one: the caller places it, a failure is still listed here.
+        // Returns null when the value could not be read.
+        public object Observe(string field, Func<object> read)
+        {
             try
             {
                 object value = read();
                 if (value == null) throw new InvalidOperationException("value is null");
-                _values.Add(field, value);
+                return value;
             }
-            catch (Exception ex) { _unread.Add(field + ": " + ex.Message); }
+            catch (Exception ex) { _unread.Add(field + ": " + ex.Message); return null; }
         }
 
         public JObj Build() { return _values.Add("unread", _unread); }

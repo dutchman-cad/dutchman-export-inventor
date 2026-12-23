@@ -956,6 +956,86 @@ namespace Dutchman.Export
                     throw new InvalidOperationException("Mirror_features: mirrored " + type + " is not supported yet: no exact replay path");
         }
 
+        /// <summary>
+        /// What was read of a refused mirror, for every refusal alike. It never decides replay support.
+        /// <paramref name="read"/> gives "origin" and "normal" (three numbers in Inventor's units), "compute_type",
+        /// and "count"; <paramref name="parent"/> gives "name" and "type" of a mirrored feature, counted from 1.
+        /// </summary>
+        public static JObj MirrorSourceValues(Func<string, object> read, Func<int, string, object> parent, JArr timeline)
+        {
+            SourceValues values = new SourceValues();
+            // MirrorPlane writes both halves; each is read alone, so one failure keeps the other.
+            JObj plane = new JObj();
+            object origin = values.Observe("plane.origin", delegate {
+                return MirrorPlane((double[])read("origin"), new[] { 0.0, 0, 1 }).Get("origin"); });
+            if (origin != null) plane.Add("origin", origin);
+            object normal = values.Observe("plane.normal", delegate {
+                double[] vector = (double[])read("normal");
+                JObj mapped = MirrorPlane(new double[3], vector);
+                // Also false for a normal that isn't a number.
+                double[] unit = Geo.Normalize(vector);
+                if (!(Math.Abs(Geo.Dot(unit, unit) - 1) < 1e-9))
+                    throw new InvalidOperationException("the normal has no direction");
+                return mapped.Get("normal"); });
+            if (normal != null) plane.Add("normal", normal);
+            if (plane.Items.Count > 0) values.Read("plane", delegate { return plane; });
+
+            values.Read("compute_type", delegate { return InventorName(read("compute_type")); });
+
+            object count = values.Observe("features", delegate {
+                int n = Convert.ToInt32(read("count"));
+                if (n < 1) throw new InvalidOperationException("the list of mirrored features is empty");
+                return n; });
+            if (count == null) return values.Build();
+            JArr features = new JArr();
+            for (int i = 1; i <= (int)count; i++)
+            {
+                int index = i;
+                string at = "features[" + i + "].";
+                // An entry stays in the list even when nothing of it could be read: the order counts.
+                JObj feature = new JObj();
+                object name = values.Observe(at + "name", delegate { return parent(index, "name"); });
+                object type = values.Observe(at + "type", delegate { return InventorName(parent(index, "type")); });
+                object id = values.Observe(at + "id", delegate {
+                    if (name == null) throw new InvalidOperationException("the name could not be read");
+                    if (object.Equals(type, "SurfaceBody"))
+                        throw new InvalidOperationException(name + " is a body, not a feature");
+                    return MirrorSourceId((string)name, timeline); });
+                if (id != null) feature.Add("id", id);
+                if (name != null) feature.Add("name", name);
+                if (type != null) feature.Add("type", type);
+                features.Add(feature);
+            }
+            values.Read("features", delegate { return features; });
+            return values.Build();
+        }
+
+        // A refused or suppressed source has an entry too, so it has an id here.
+        private static object MirrorSourceId(string name, JArr timeline)
+        {
+            object id = null;
+            int matches = 0;
+            foreach (object entry in timeline)
+            {
+                JObj item = entry as JObj;
+                if (item == null || Convert.ToString(item.Get("name")) != name) continue;
+                id = item.Get("id");
+                matches++;
+            }
+            if (matches == 0) throw new InvalidOperationException(name + " has no exported timeline entry");
+            if (matches > 1) throw new InvalidOperationException(name + " has " + matches + " timeline entries");
+            return id;
+        }
+
+        // Enum.ToString gives the bare number of a value it has no name for.
+        private static object InventorName(object value)
+        {
+            string name = (string)value;
+            if (!string.IsNullOrEmpty(name) && !char.IsLetter(name[0]))
+                throw new InvalidOperationException("Inventor has no name for the value " + name);
+            return string.IsNullOrEmpty(name) ? null : name;
+        }
+
         public static string MirrorPrincipalPlane(double[] origin, double[] normal)
         {
             double[] n = Geo.Normalize(normal);
