@@ -71,7 +71,7 @@ dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
 writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
 closes a document it did not open.
 
-Refused edge flanges, contour flanges, lofts, sheet-metal cuts, unfolds, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay. Every loft has them, even an exported one, with its sections, rails, conditions, and point mapping.
+Refused edge flanges, contour flanges, faces that join a sheet, lofts, mirrors, sheet-metal cuts, unfolds, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay. Every loft has them, even an exported one, with its sections, rails, conditions, and point mapping.
 
 ## What is covered today
 

@@ -18,6 +18,9 @@ are unchanged. Source values never turn a refused feature into a supported one.
 A loft has these values even when it is exported, and lists every gap in its one
 top-level `unread`. See [Inventor loft section mapping](inventor-loft-mapping.md#source-values).
 
+A refused mirror records its plane, its compute type, and the mirrored features; see
+[Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
+
 A refused loft or contour flange also puts the sketches it uses in the timeline,
 just before its own entry. The IDs in its values then point to something. The
 emitter builds those sketches like any other.
@@ -25,9 +28,6 @@ emitter builds those sketches like any other.
 Reading these values never moves the end of part. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`
 says why they are missing.
-
-A refused mirror records its plane, its compute type, and the mirrored features; see
-[Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
 
 Refused sheet-metal cuts record `profile_sketch_name` and `profile_sketch` (the
 model sketch ID), `profiles`, `extent_kind`, `distance_mm`, `direction`,
@@ -132,20 +132,41 @@ are measured on the cylinders of its front and back faces. The angle needs exact
 two bend lines, and the inner radius needs both sides. A cone, or a bend that runs
 into another curved face, leaves the values it can't give in `unread`.
 
-## Contour flanges
+## Edge flanges and contour flanges
 
-A refused contour flange records these values besides the bend, corner, and
-K-factor settings it shares with edge flanges:
+Both kinds of refused flange record these settings:
 
 | Key | Value |
 | --- | --- |
+| `definition` | `read` when the feature's definition could be read |
+| `bend_radius`, `thickness` | the bend radius and the sheet thickness in millimeters |
+| `k_factor` | only for a linear unfold rule |
+| `miter_gap`, `auto_miter` | the miter gap in millimeters, and whether mitering is automatic |
+| `corner_relief_shape`, `corner_relief_size` | the corner relief: Inventor's name, and the size in millimeters |
+| `bend_relief_shape` | Inventor's name for the bend relief |
+| `relief_width`, `relief_depth`, `relief_remnant` | the bend relief's sizes in millimeters |
+| `edges` | `point`, `start`, and `end` of each attachment edge in model millimeters |
+
+An edge flange adds these:
+
+| Key | Value |
+| --- | --- |
+| `height_mm`, `angle_deg` | the flange's height and angle |
+| `position`, `height_from` | Inventor's names for the bend position and for where the height is measured from |
+| `flip` | the side the flange goes to, as in `sheet_flange` |
+
+## Contour flanges
+
+A refused contour flange also records these values:
+
+| Key | Value |
+| --- | --- |
+| `distance_mm`, `width_direction` | the width of the whole feature when it is a distance, and [which way it goes](#which-way-a-cut-or-contour-flange-goes) |
 | `path` | the profile `sketch` ID and its `curves` in path order |
 | `thickness_side` | `left`, `right`, or `centered`; [exact definition](inventor-contour-flange.md#thickness-side) |
 | `width_extent` | the width of the whole feature |
-| `edges` | `point`, `start`, and `end` of each attachment edge in model millimeters |
 | `edge_width_extents` | the width at each edge, in the order of `edges`; `override` says whether it differs from the whole feature's |
 | `relief` | the bend relief that applies, with the sheet style's values where the flange says "default" |
-| `miter_gap`, `auto_miter` | the miter gap in millimeters, and whether mitering is automatic |
 
 `bend_relief_shape`, `relief_width`, `relief_depth`, and `relief_remnant` stay what
 the flange itself says, so a size left at "default" is unread there.
@@ -169,8 +190,8 @@ listed in `unread`. An attachment edge that can't be read keeps its place in the
 list and carries its own `unread`.
 
 A contour flange that replays carries `source_values` too. It holds only
-`thickness_side` and `unread`. It has no `replayable` key there, and the script for SolidCraft
-is the same with and without it.
+`thickness_side` and `unread`. It has no `replayable` key there, and the script for
+SolidCraft is the same with and without it.
 
 ## A face that joins an existing sheet
 
@@ -212,7 +233,7 @@ the bend settings be read, and what does `BendDefinition.Edges` hold?
 
 ## What a live check must confirm
 
-A live Inventor check must confirm these member paths, the bend identifiers, the
-face point, and the bend geometry, and also the sketch ID's timeline entry, the
-chosen regions, and the direction of refused cuts, and the direction of refused
-contour flanges.
+For cuts, unfolds, and refolds, a live Inventor check must confirm the member paths,
+the bend identifiers, the face point, the bend geometry, the sketch ID's timeline
+entry, and the chosen regions. It must also confirm the direction of refused cuts and
+of refused contour flanges. The other sections name their own open points.
