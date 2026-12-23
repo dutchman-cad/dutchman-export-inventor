@@ -302,6 +302,34 @@ fn source_values_on_an_exported_loft_do_not_change_emission() {
 }
 
 #[test]
+fn the_direction_of_a_profile_does_not_change_emission() {
+    for (name, kind) in [("box", "extrude"), ("emboss", "emboss")] {
+        let path = repo_root().join(format!("tests/models/{name}.json"));
+        let mut model: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("model")).expect("json");
+        let plain = solidcraft_emit::emit(&model).expect("plain");
+        let item = model["timeline"]
+            .as_array_mut()
+            .expect("timeline")
+            .iter_mut()
+            .find(|item| item["kind"] == kind)
+            .expect(kind);
+        if kind == "emboss" {
+            // Beside "parameters", with one list for each profile.
+            item["reversed"] = serde_json::json!([["s1"]]);
+        } else {
+            let region = &mut item["profiles"][0]["loops"][0];
+            assert!(region["curves"].is_array());
+            region["reversed"] = serde_json::json!(["s1"]);
+        }
+        let observed = solidcraft_emit::emit(&model).expect("observed");
+        assert_eq!(plain.script, observed.script, "{name}");
+        assert_eq!(plain.warnings, observed.warnings, "{name}");
+        assert_eq!(plain.infos, observed.infos, "{name}");
+    }
+}
+
+#[test]
 fn a_refused_loft_keeps_its_sketch_in_the_script() {
     let mut model: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
