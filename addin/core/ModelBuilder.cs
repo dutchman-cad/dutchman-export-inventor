@@ -13,8 +13,17 @@ namespace Dutchman.Export
         public List<double[]> Boundary = new List<double[]>();
         public double BoundaryError;
         public List<BoundaryPiece> Pieces = new List<BoundaryPiece>();
+        public SketchBuilder Sketch; // the sketch of the loop's splines; null when it has none
+        // For each spline id, whether the loop runs against the curve as the sketch has it.
+        public Dictionary<string, bool> Opposed = new Dictionary<string, bool>();
 
         public Loop(bool outer) { Outer = outer; }
+
+        /// <summary>See <see cref="SketchBuilder.StateReversed"/>.</summary>
+        public void StateReversed(Action<JArr> write)
+        {
+            if (Sketch != null) Sketch.StateReversed(this, write);
+        }
     }
 
     // Internal topology only; never serialized into the neutral model.
@@ -520,7 +529,9 @@ namespace Dutchman.Export
                 {
                     JArr curves = new JArr();
                     foreach (string c in l.Curves) curves.Add(c);
-                    loops.Add(new JObj().Add("outer", l.Outer).Add("curves", curves));
+                    JObj loop = new JObj().Add("outer", l.Outer).Add("curves", curves);
+                    l.StateReversed(delegate(JArr reversed) { loop.Add("reversed", reversed); });
+                    loops.Add(loop);
                 }
                 result.Add(new JObj().Add("loops", loops));
             }

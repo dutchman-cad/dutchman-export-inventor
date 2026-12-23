@@ -191,6 +191,28 @@ namespace Dutchman.Export
                     .Add("depth", Units.CmToMm(depthCm)).Add("mode", mode));
         }
 
+        /// <summary>
+        /// State which splines of an emboss's profiles run against their sketch record: one list for each profile.
+        /// It stands beside "parameters", which go to SolidCraft as they are.
+        /// </summary>
+        public static void EmbossReversed(JObj item, IList<Region> regions)
+        {
+            for (int i = 0; i < regions.Count; i++)
+            {
+                int index = i;
+                regions[i].Loops[0].StateReversed(delegate(JArr reversed) {
+                    JArr all = item.Get("reversed") as JArr;
+                    if (all == null)
+                    {
+                        all = new JArr();
+                        foreach (Region region in regions) all.Add(new JArr());
+                        item.Add("reversed", all);
+                    }
+                    all[index] = reversed;
+                });
+            }
+        }
+
         private static void CheckOperation(string feature, string operation)
         {
             if (operation != "new" && operation != "join" && operation != "cut" && operation != "intersect")
