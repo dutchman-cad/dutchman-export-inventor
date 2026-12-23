@@ -48,6 +48,11 @@ try {
     $said = & powershell -ExecutionPolicy Bypass -Command $run 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Replaced the earlier add-in') { throw "Automatic choice failed: $said" }
     if (Test-Path (Join-Path $env:APPDATA 'Autodesk\Inventor 2026')) { throw 'The installer chose Inventor 2026 over Inventor 2022' }
+    # A folder without the program is what an uninstalled version left behind. Then 2026 is chosen, and stops for lack of its library.
+    New-Item -ItemType Directory -Force (Join-Path $programs 'Autodesk\Inventor 2026\Bin') | Out-Null
+    'synthetic program' | Set-Content (Join-Path $programs 'Autodesk\Inventor 2026\Bin\Inventor.exe')
+    $said = & powershell -ExecutionPolicy Bypass -Command $run 2>&1 | Out-String
+    if ($said -notmatch 'Inventor 2026 is untested') { throw "A leftover folder was chosen over an installed Inventor: $said" }
     Write-Output 'First install, clean replacement, and automatic choice passed.'
 } finally {
     $env:APPDATA = $originalAppData

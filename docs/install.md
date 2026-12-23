@@ -10,7 +10,7 @@ Inventor 2016 is the tested version; 2017 to 2024 should also install.
 Inventor 2025 and 2026 are untested.
 
 The installer discovers an installation or accepts `-InventorPath` and `-Version`.
-When Inventor 2016 to 2024 is installed next to 2025 or 2026, it picks the older one;
+When Inventor 2016 to 2024 is installed next to 2025 or 2026, it picks the older one, unless only its folder is left;
 pass `-InventorPath` with the 2025 or 2026 folder to install there.
 For 2025 and later it uses that installation's interop in `Bin`.
 The legacy path retains `Bin\Public Assemblies`, then the GAC fallback, and the stdole lookup.

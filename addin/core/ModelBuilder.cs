@@ -121,7 +121,21 @@ namespace Dutchman.Export
         {
             if (method != "kLinearUnfoldMethod")
                 throw new InvalidOperationException("the unfold rule is not linear: " + method);
-            double k = Convert.ToDouble(read(), System.Globalization.CultureInfo.InvariantCulture);
+            return KFactor(read());
+        }
+
+        /// <summary>
+        /// A K-factor, which Inventor can give as text. No page says whether it then follows the number format of
+        /// Windows. A comma after a single 0 can only be a decimal comma; any other comma is refused.
+        /// </summary>
+        public static double KFactor(object value)
+        {
+            if (value == null) throw new InvalidOperationException("the K-factor has no value"); // it would convert to 0
+            string text = value as string;
+            if (text != null && System.Text.RegularExpressions.Regex.IsMatch(text, "^0,[0-9]+$")) value = "0." + text.Substring(2);
+            double k;
+            try { k = Units.Number(value); }
+            catch (FormatException) { throw new InvalidOperationException("the K-factor \"" + text + "\" is no certain number"); }
             if (!(k >= 0 && k <= 1)) throw new InvalidOperationException("the K-factor is not between 0 and 1");
             return k;
         }

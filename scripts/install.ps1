@@ -38,6 +38,9 @@ if (-not $InventorPath) {
     }
     $candidates += @(Get-ChildItem (Join-Path $env:ProgramFiles 'Autodesk') -Directory -Filter 'Inventor 20*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     $found = @($candidates | Where-Object { Test-Path $_ } | Sort-Object { Get-InventorVersion $_ } -Descending)
+    # An uninstalled version can leave its folder behind.
+    $installed = @($found | Where-Object { Test-Path (Join-Path $_ 'Bin\Inventor.exe') })
+    if ($installed.Count -gt 0) { $found = $installed }
     # Prefer the newest version up to 2024 when several are installed, then the untested 2025 and 2026 builds.
     $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstVersion -and $v -lt $firstModern } | Select-Object -First 1
     if (-not $InventorPath) { $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstModern -and $v -le $lastVersion } | Select-Object -First 1 }

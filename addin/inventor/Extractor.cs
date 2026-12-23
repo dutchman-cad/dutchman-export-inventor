@@ -1177,6 +1177,13 @@ namespace Dutchman.Export.Inv
             return value;
         }
 
+        // The K-factor of a rule that is known to be linear.
+        private static double LinearKFactor(object unfold)
+        {
+            try { return ModelBuilder.KFactor(Property(unfold, "kFactor")); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
         private JObj ReadContourFlangeChecked(PartFeature f, string name, bool suppressed)
         {
             ContourFlangeDefinition d = ((ContourFlangeFeature)f).Definition;
@@ -1242,7 +1249,7 @@ namespace Dutchman.Export.Inv
             JObj rule = ContourRelief(d, sheet);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
-                .Add("k_factor", ModelBuilder.LinearKFactor(unfoldType, delegate { return Property(unfold, "kFactor"); }))
+                .Add("k_factor", LinearKFactor(unfold))
                 .Add("unfold_method", "k_factor");
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name)
                 .Add("kind", "sheet_contour").Add("suppressed", suppressed)
@@ -1355,7 +1362,7 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException("flange requires a linear K-factor rule");
             reliefRule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(radius))
-                .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture))
+                .Add("k_factor", LinearKFactor(unfold))
                 .Add("unfold_method", "k_factor");
             // The flange consumes its attachment edges, so they exist only with the end of
             // part rolled back to just before the flange. The library's own interface first: IDispatch
@@ -1863,9 +1870,9 @@ namespace Dutchman.Export.Inv
             // Table and custom equations cannot be represented by one constant K-factor.
             string method = EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum");
             if (method != "kLinearUnfoldMethod") throw new UnsupportedException("sheet-metal unfold rule is not a linear K-factor: " + method);
-            double k = Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture);
-            if (!(thickness > 0) || radius < 0 || !(k >= 0 && k <= 1))
-                throw new UnsupportedException("invalid sheet-metal thickness, bend radius, or K-factor");
+            double k = LinearKFactor(unfold);
+            if (!(thickness > 0) || radius < 0)
+                throw new UnsupportedException("invalid sheet-metal thickness or bend radius");
             bool flip = (direction == "negative") != InventorNormalFlipped(sk);
             JObj item = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_face")
                 .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
