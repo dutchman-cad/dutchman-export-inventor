@@ -30,6 +30,8 @@ namespace Dutchman.Export
         private readonly JArr _points = new JArr();
         private readonly JArr _constraints = new JArr();
         private readonly JArr _dimensions = new JArr();
+        private readonly JObj _formulas = new JObj();
+        private readonly List<string[]> _equalRadii = new List<string[]>();
         private readonly Dictionary<string, string> _keys = new Dictionary<string, string>();
         private readonly List<double[]> _occupiedMm = new List<double[]>();
         private readonly List<KeyValuePair<string, double[]>> _pointCandidates = new List<KeyValuePair<string, double[]>>();
@@ -266,6 +268,67 @@ namespace Dutchman.Export
             _dimensions.Add(new JObj().Add("type", type).Add("entities", ids).Add("value", Units.Clean(valueMmOrDeg)).Add("expression", expression ?? ""));
         }
 
+        /// <summary>
+        /// The formula of the dimension that was added last: null for a plain number, and empty for one that can't be
+        /// stated. <paramref name="circle"/> is the circle whose radius it gives, or null for any other dimension.
+        /// SolidCraft takes the radius of a circle as a dimension. The other dimensions stay numbers.
+        /// </summary>
+        public void DimensionFormula(string circle, bool diameter, string text)
+        {
+            if (text == null) return;
+            int index = CircleIndex(circle);
+            if (index < 0) _formulas.Add("dimensions." + (_dimensions.Count - 1) + ".value", text);
+            else _formulas.Add(RadiusPath(index), diameter ? StepFormulas.Half(text) : text);
+        }
+
+        /// <summary>
+        /// Two curves whose radii a constraint keeps equal. The id of a curve is null when it isn't known.
+        /// </summary>
+        public void EqualRadii(string first, string second) { _equalRadii.Add(new[] { first, second }); }
+
+        /// <summary>
+        /// Give circles with equal radii the same formula, after every dimension was added. A circle that is equal to
+        /// an arc or to an unknown curve keeps its number: it would change without the other one.
+        /// </summary>
+        public void SettleRadii()
+        {
+            // A formula and a refusal both travel along the pairs, and each pass reaches one circle more.
+            for (int pass = 0; pass <= _equalRadii.Count; pass++)
+                foreach (string[] pair in _equalRadii)
+                {
+                    int a = CircleIndex(pair[0]), b = CircleIndex(pair[1]);
+                    string one = a < 0 ? "" : (string)_formulas.Get(RadiusPath(a));
+                    string other = b < 0 ? "" : (string)_formulas.Get(RadiusPath(b));
+                    if (one == null && other == null || a < 0 && other == null || b < 0 && one == null) continue;
+                    string both = one == "" || other == "" ? "" : one ?? other;
+                    if (a >= 0) _formulas.Add(RadiusPath(a), both);
+                    if (b >= 0) _formulas.Add(RadiusPath(b), both);
+                }
+        }
+
+        /// <summary>The formula of a size of the sketch itself, such as the offset of its plane. Null adds nothing.</summary>
+        public void AddFormula(string path, string text) { if (text != null) _formulas.Add(path, text); }
+
+        /// <summary>Whether a size of this sketch can follow a parameter.</summary>
+        public bool Follows
+        {
+            get
+            {
+                foreach (KeyValuePair<string, object> text in _formulas.Items)
+                    if ((string)text.Value != "") return true;
+                return false;
+            }
+        }
+
+        private static string RadiusPath(int circle) { return "circles." + circle + ".radius_mm"; }
+
+        private int CircleIndex(string id)
+        {
+            for (int i = 0; id != null && i < _circles.Count; i++)
+                if ((string)((JObj)_circles[i]).Get("id") == id) return i;
+            return -1;
+        }
+
         public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
 
         /// <summary>Whether both write the same record apart from its id, so that one can stand for the other.</summary>
@@ -286,10 +349,11 @@ namespace Dutchman.Export
                 }
                 if (!used) points.Add(new JObj().Add("id", c.Key).Add("position", new JArr(c.Value[0], c.Value[1])));
             }
-            return new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
+            JObj sketch = new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
                 .Add("plane", Plane)
                 .Add("splines", _splines).Add("lines", _lines).Add("arcs", _arcs).Add("circles", _circles).Add("points", points)
                 .Add("constraints", _constraints).Add("dimensions", _dimensions);
+            return _formulas.Items.Count == 0 ? sketch : sketch.Add("formulas", _formulas);
         }
     }
 }

@@ -91,8 +91,8 @@ namespace Dutchman.Export
             string law = Convert.ToString(Read(set, "RadiusInterpolation", "InterpolationType", "RadiusLaw"));
             if (law != "Linear" && law != "kLinearInterpolation" && law != "kLinearRadiusLaw")
                 throw new InvalidOperationException("Variable-radius fillet: unsupported radius law " + law);
-            double r1 = Length(Read(set, "StartRadius", "RadiusOne", "Radius1"));
-            double r2 = Length(Read(set, "EndRadius", "RadiusTwo", "Radius2"));
+            double r1 = Length(StartRadius(set));
+            double r2 = Length(EndRadius(set));
             double[] start = point(Read(set, "StartVertex", "StartPoint"));
             return VariableEnds(id, name, suppressed, Count(intermediate), r1, r2, start, edges);
         }
@@ -116,6 +116,35 @@ namespace Dutchman.Export
                 new KeyValuePair<double, List<double[]>>(r1, edges) })
                 .Add("fillet_type", "variable").Add("radius2_mm", Units.CmToMm(r2))
                 .Add("start", Units.Point3Mm(start[0], start[1], start[2]));
+        }
+
+        public static object StartRadius(object set) { return Read(set, "StartRadius", "RadiusOne", "Radius1"); }
+
+        public static object EndRadius(object set) { return Read(set, "EndRadius", "RadiusTwo", "Radius2"); }
+
+        /// <summary>
+        /// The formulas of the setbacks that <see cref="Setbacks"/> wrote. SolidCraft has one distance for a corner, so
+        /// it can only follow when every edge there has the same formula.
+        /// </summary>
+        public static void SetbackFormulas(StepFormulas formulas, object vertices, Func<Func<object>, string> text)
+        {
+            int count = Count(vertices);
+            for (int i = 1; i <= count; i++)
+            {
+                string shared = "";
+                try
+                {
+                    object distances = Read(Item(vertices, i), "SetbackDistances", "Distances");
+                    shared = text(delegate { return Item(distances, 1); });
+                    for (int k = 2; k <= Count(distances); k++)
+                    {
+                        int index = k;
+                        if (text(delegate { return Item(distances, index); }) != shared) { shared = ""; break; }
+                    }
+                }
+                catch (Exception) { shared = ""; }
+                formulas.Add("setbacks." + (i - 1) + ".distance", shared);
+            }
         }
 
         public static JObj Setbacks(JObj result, object vertices, Func<object, double[]> point)

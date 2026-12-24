@@ -23,6 +23,10 @@ namespace Dutchman.Export.Inv
         private List<string> _extrudeTargets;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
+        // The part's parameters, for the formulas of the step sizes, and the steps that Inventor places on the part.
+        private readonly PartParameters _parameters = new PartParameters();
+        private readonly List<string> _fixedSteps = new List<string>();
+        private bool _follows;
 
         public Extractor(Inventor.Application app, string snapshotFolder = null)
         {
@@ -39,8 +43,10 @@ namespace Dutchman.Export.Inv
             PartComponentDefinition def = doc.ComponentDefinition;
             _partDefinition = def;
             JArr parameters = new JArr();
-            try { ReadParameters(def, parameters); }
+            try { ReadParameters(def); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
+            try { _parameters.Settle(parameters, _ctx.Warn); }
+            catch (Exception ex) { _ctx.Warn("parameters could not be written: " + ex.Message); }
 
             JArr storedBodies = new JArr(), replaced = new JArr();
             string storedKind = null;
@@ -53,6 +59,7 @@ namespace Dutchman.Export.Inv
             if (storedKind == null)
             {
                 WalkFeatures(def);
+                PartParameters.FixedNote(_ctx.Warn, _fixedSteps, _follows);
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
                 StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
@@ -222,6 +229,68 @@ namespace Dutchman.Export.Inv
             }
         }
 
+        // ---- formulas ----
+
+        /// <summary>
+        /// The formula of a size: null for a plain number, and empty for one that can't be stated. It never throws, so
+        /// a size keeps its number when its parameter can't be read.
+        /// </summary>
+        private string FormulaOf(Func<object> size)
+        {
+            return _parameters.TextOfSize(size, delegate(object parameter) { return Convert.ToString(Property(parameter, "Name")); });
+        }
+
+        private StepFormulas Formulas() { return new StepFormulas(_parameters); }
+
+        private JObj WithFormulas(JObj item, StepFormulas formulas)
+        {
+            if (formulas.Follows) _follows = true;
+            return formulas.Write(item);
+        }
+
+        private void StaysFixed(string step) { if (!_fixedSteps.Contains(step)) _fixedSteps.Add(step); }
+
+        // The formula of the offset of a sketch's plane. Null when the plane has none.
+        // Only a plane offset from one through the origin has the offset that the export states. A sketch on a face or
+        // on any other plane moves with the part in Inventor, and stands still in the export.
+        private string PlaneOffsetFormula(PlanarSketch sk, JObj frame)
+        {
+            object entity = null;
+            try { entity = Property(sk, "PlanarEntity"); } catch (Exception) { }
+            WorkPlane work = entity as WorkPlane;
+            object offset = frame.Get("offset_mm");
+            try
+            {
+                if (work != null)
+                {
+                    object definition = Property(work, "Definition"), size = null;
+                    Plane start = null;
+                    try
+                    {
+                        size = Property(definition, "Offset");
+                        WorkPlane from = Property(definition, "Plane") as WorkPlane;
+                        if (from != null) start = WorkPlaneGeometry(from);
+                    }
+                    catch (Exception) { size = null; }
+                    if (size == null)
+                    {
+                        // A plane through the origin that states no offset is most likely one of the part's own.
+                        if (offset == null || (double)offset != 0) StaysFixed(sk.Name);
+                        return null;
+                    }
+                    string text = FormulaOf(delegate { return size; });
+                    if (text == null && start != null && offset != null && WorkGeometryCompatibility.ThroughOrigin(
+                        Coordinates(start.RootPoint), Coordinates(start.Normal))) return null;
+                    if (offset != null && start != null && WorkGeometryCompatibility.ThroughOrigin(
+                        Coordinates(start.RootPoint), Coordinates(start.Normal)))
+                        return WorkGeometryCompatibility.OffsetFormula(text, Units.CmToMm(ParameterValue(size)), (double)offset);
+                }
+            }
+            catch (Exception) { }
+            StaysFixed(sk.Name);
+            return null;
+        }
+
         // ---- sketches ----
 
         /// <summary>The builder of a sketch, reading it the first time it is needed so it lands just before its first feature.</summary>
@@ -302,6 +371,11 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
             try { ReadDimensions(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": dimensions could not be read: " + ex.Message); }
+            try { ReadEqualRadii(sk, sb); }
+            catch (Exception) { sb.EqualRadii(null, null); }
+            sb.SettleRadii();
+            sb.AddFormula("plane.offset_mm", PlaneOffsetFormula(sk, sb.Plane));
+            if (sb.Follows) _follows = true;
             _ctx.SketchesByName[sk.Name] = sb;
             _timeline.Add(sb.Build());
             return sb;
@@ -395,6 +469,33 @@ namespace Dutchman.Export.Inv
                 string q = ModelBuilder.Quantity(unit);
                 double value = q == "angle" ? Units.RadToDeg(v) : (q == "length" ? Units.CmToMm(v) : v);
                 sb.AddDimension(type, new string[0], value, p.Expression);
+                string name = p.Name;
+                if (_parameters.Measures(name)) continue; // a driven dimension only shows a size
+                bool diameter = type == "DiameterDim";
+                string circle = diameter || type == "RadiusDim" ? CircleOf(sb, delegate { return Property(d, "Entity"); }) : null;
+                sb.DimensionFormula(circle, diameter, FormulaOf(delegate { return p; }));
+            }
+        }
+
+        /// <summary>The id of a sketch circle, or null for any other curve and for one that can't be read.</summary>
+        private static string CircleOf(SketchBuilder sb, Func<object> read)
+        {
+            try
+            {
+                SketchCircle circle = read() as SketchCircle;
+                return circle == null ? null : sb.Find(KeyOf((SketchEntity)circle));
+            }
+            catch (Exception) { return null; }
+        }
+
+        private void ReadEqualRadii(PlanarSketch sk, SketchBuilder sb)
+        {
+            foreach (GeometricConstraint c in sk.GeometricConstraints)
+            {
+                if (TypeName(c.Type) != "EqualRadiusConstraint") continue;
+                object pair = c;
+                sb.EqualRadii(CircleOf(sb, delegate { return Property(pair, "EntityOne"); }),
+                    CircleOf(sb, delegate { return Property(pair, "EntityTwo"); }));
             }
         }
 
@@ -1207,6 +1308,9 @@ namespace Dutchman.Export.Inv
                 .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
                 .Add("symmetric", direction == "symmetric")
                 .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
+            WithFormulas(item, Formulas().Add("distance_mm", FormulaOf(delegate { return extent.Distance; }))
+                .Add("rule.thickness", FormulaOf(delegate { return Property(sheet, "Thickness"); }))
+                .Add("rule.bend_radius", FormulaOf(delegate { return d.BendRadius; })));
             // An observation beside the replay: the emitter and the script don't use it.
             SourceValues observed = SourceValues.OnReplayedFeature();
             observed.Read("thickness_side", delegate { return ContourThicknessSide(f, item); });
@@ -1417,8 +1521,12 @@ namespace Dutchman.Export.Inv
             }
             parameters.Add("type", "edge").Add("edges", points).Add("flip", flip)
                 .Add("bend_relief_shape", reliefRule.Get("bend_relief_shape")).Add("name", name);
-            return new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
+            JObj flange = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("kind", "sheet_flange")
                 .Add("suppressed", suppressed).Add("parameters", parameters).Add("relief_rule", reliefRule);
+            return WithFormulas(flange, Formulas()
+                .Add("parameters.height", FormulaOf(delegate { return extent.Distance; }))
+                .Add("parameters.angle", FormulaOf(delegate { return ReadFlangeField(d, "angle", "FlangeAngle", "Angle"); }))
+                .Add("parameters.radius", FormulaOf(delegate { return ReadFlangeField(d, "bend radius", "BendRadius"); })));
         }
 
         private JObj ReadSheetFold(PartFeature feature, string name, bool suppressed, bool refold)
@@ -1648,6 +1756,7 @@ namespace Dutchman.Export.Inv
             for (int i = 0; i < skipped.Length; i++)
                 skipped[i] = Convert.ToBoolean(Property(Indexed(elements, i + 1), "Suppressed"));
             JObj parameters = new JObj().Add("join", !bodies.GetValueOrDefault());
+            StepFormulas formulas = Formulas();
             double[] origin;
             if (circular)
             {
@@ -1658,6 +1767,7 @@ namespace Dutchman.Export.Inv
                 if (count < 2 || count != Math.Truncate(count) || count > 10000)
                     throw new UnsupportedException("pattern_count: invalid circular count");
                 double angle = Units.RadToDeg(ParameterValue(EdgeCompatibility.FeatureInput(feature, "Angle")));
+                double stated = angle;
                 bool fit = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "FitWithinAngle"));
                 if (!fit)
                 {
@@ -1666,6 +1776,8 @@ namespace Dutchman.Export.Inv
                 }
                 if (angle <= 0 || angle > 360)
                     throw new UnsupportedException("pattern_angle: overlapping or invalid angular range");
+                formulas.Circular(FormulaOf(delegate { return EdgeCompatibility.FeatureInput(feature, "Count"); }), (int)count,
+                    FormulaOf(delegate { return EdgeCompatibility.FeatureInput(feature, "Angle"); }), stated, fit, angle == 360);
                 parameters.Add("axis", new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
                     .Add("dir", Units.Vector3(axis[0], axis[1], axis[2])))
                     .Add("count", (int)count).Add("angle", angle)
@@ -1687,7 +1799,13 @@ namespace Dutchman.Export.Inv
                         throw new UnsupportedException("pattern_count: XCount is not readable");
                     }
                     double count = ParameterValue(countParameter);
-                    if (axis == "Y" && count == 1) continue;
+                    string countFormula = FormulaOf(delegate { return countParameter; });
+                    if (axis == "Y" && count == 1)
+                    {
+                        // The export has no second direction, so a formula of its count can't be kept.
+                        if (countFormula != null) formulas.Add("parameters.count2", "");
+                        continue;
+                    }
                     ModelBuilder.RectangularPatternOptions(compute,
                         Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
                             axis + "DirectionMidPlanePattern", axis + "MidPlanePattern")));
@@ -1702,6 +1820,10 @@ namespace Dutchman.Export.Inv
                     string suffix = axis == "X" ? "1" : "2";
                     foreach (KeyValuePair<string, object> pair in d.Items)
                         parameters.Add(pair.Key + suffix, pair.Value);
+                    string spacing = axis + "Spacing";
+                    formulas.Add("parameters.count" + suffix, countFormula)
+                        .Add("parameters." + (extent ? "extent" : "spacing") + suffix,
+                            FormulaOf(delegate { return EdgeCompatibility.FeatureInput(feature, spacing); }));
                 }
             }
             // Parent bounds enclose all selected seed geometry. Work in emitted millimetres.
@@ -1727,8 +1849,8 @@ namespace Dutchman.Export.Inv
                 Convert.ToInt32(parameters.Get(circular ? "count" : "count1")),
                 circular || parameters.Get("count2") == null ? 1 : Convert.ToInt32(parameters.Get("count2")));
             if (skip.Count > 0) parameters.Add("skip", skip);
-            return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
-                bodies.GetValueOrDefault(), parents, parameters);
+            return WithFormulas(ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
+                bodies.GetValueOrDefault(), parents, parameters), formulas);
         }
 
         private JObj ReadMirror(PartFeature feature, string name, bool suppressed)
@@ -1810,6 +1932,8 @@ namespace Dutchman.Export.Inv
                 .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
                 .Add("thickness_mm", Units.CmToMm(thickness)).Add("bend_radius_mm", Units.CmToMm(radius))
                 .Add("k_factor", k).Add("flip", flip);
+            WithFormulas(item, Formulas().Add("thickness_mm", FormulaOf(delegate { return Property(sheet, "Thickness"); }))
+                .Add("bend_radius_mm", FormulaOf(delegate { return Property(sheet, "BendRadius"); })));
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -1890,12 +2014,15 @@ namespace Dutchman.Export.Inv
             double distance;
             double? second = null;
             object reference = null;
+            StepFormulas formulas = Formulas();
             if (two)
             {
                 var def = (TwoDistancesChamferDef)definition;
                 distance = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceOne", delegate { return ParameterValue(def.DistanceOne); });
                 second = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceTwo", delegate { return ParameterValue(def.DistanceTwo); });
                 reference = EdgeRead("Chamfer", "TwoDistancesChamferDef.Face", delegate { return def.Face; });
+                formulas.Add("distance_mm", FormulaOf(delegate { return def.DistanceOne; }))
+                    .Add("distance2_mm", FormulaOf(delegate { return def.DistanceTwo; }));
             }
             else if (angle)
             {
@@ -1903,11 +2030,14 @@ namespace Dutchman.Export.Inv
                 distance = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
                 second = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Angle", delegate { return ParameterValue(def.Angle); });
                 reference = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Face", delegate { return def.Face; });
+                formulas.Add("distance_mm", FormulaOf(delegate { return def.Distance; }))
+                    .Add("angle_deg", FormulaOf(delegate { return def.Angle; }));
             }
             else
             {
                 var def = (DistanceChamferDef)definition;
                 distance = EdgeRead("Chamfer", "DistanceChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
+                formulas.Add("distance_mm", FormulaOf(delegate { return def.Distance; }));
             }
             bool? flip = null;
             object edges = EdgeRead("Chamfer", "edge fallback chain", delegate {
@@ -1934,7 +2064,7 @@ namespace Dutchman.Export.Inv
                     flip = selectedFlip;
                 }
             }
-            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points, second, flip); }
+            try { return WithFormulas(ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points, second, flip), formulas); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
@@ -2000,7 +2130,9 @@ namespace Dutchman.Export.Inv
                     int direction = ShellStep("Definition.Direction", delegate { return Convert.ToInt32(Property(d, "Direction")); });
                     double thickness = ShellStep("Definition.Thickness", delegate { return ParameterValue(Property(d, "Thickness")); });
                     JArr faces = ShellStep("Definition.InputFaces", delegate { return FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)); });
-                    return SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces);
+                    return WithFormulas(
+                        SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces),
+                        Formulas().Add("thickness_mm", FormulaOf(delegate { return Property(d, "Thickness"); })));
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             });
@@ -2028,6 +2160,7 @@ namespace Dutchman.Export.Inv
                     bool vertical = ShellStep("CreateVerticalSurfaces", delegate { return Convert.ToBoolean(Property(f, "CreateVerticalSurfaces")); });
                     bool blending = ShellStep("AutomaticBlending", delegate { return Convert.ToBoolean(Property(f, "AutomaticBlending")); });
                     object inputFaces = ShellStep("InputFaces", delegate { return Property(f, "InputFaces"); });
+                    string distanceFormula = FormulaOf(delegate { return Property(f, "Distance"); });
                     if (operation == 20485)
                     {
                         // Only a single replayed extrusion has a proven body identity here.
@@ -2063,11 +2196,14 @@ namespace Dutchman.Export.Inv
                         JObj result = SurfaceCompatibility.Thicken(_ctx.NextId(), name, suppressed,
                             Units.CmToMm(distance), direction, operation, chain, blending, sources);
                         producer.Add("body_name", ((JObj)sources[0]).Get("body"));
-                        return result;
+                        return WithFormulas(result, Formulas().Add("thickness_mm",
+                            StepFormulas.Signed(distanceFormula, (double)result.Get("thickness_mm") < 0)));
                     }
                     JArr faces = ShellStep("InputFaces", delegate { return FacePoints(inputFaces); });
-                    return SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
+                    JObj moved = SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
                         direction, operation, chain, vertical, blending, faces);
+                    return WithFormulas(moved, Formulas().Add("distance_mm",
+                        StepFormulas.Signed(distanceFormula, (double)moved.Get("distance_mm") < 0)));
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message.Replace("Shell:", "Thicken:")); }
             });
@@ -2195,6 +2331,7 @@ namespace Dutchman.Export.Inv
             return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                 CornerRoundDefinition definition = ((CornerRoundFeature)f).Definition;
+                StepFormulas formulas = Formulas();
                 try
                 {
                     var groups = EdgeCompatibility.CornerRoundGroups(definition.EdgeSetCount,
@@ -2204,10 +2341,11 @@ namespace Dutchman.Export.Inv
                             EdgeCollection edges = set.Edges;
                             for (int i = 1; i <= edges.Count; i++)
                                 points.Add(PointOn((Edge)edges[i]));
+                            formulas.Add("edge_sets." + (index - 1) + ".radius_mm", FormulaOf(delegate { return set.Radius; }));
                             return new KeyValuePair<double, List<double[]>>(
                                 ParameterValue(set.Radius), points);
                         });
-                    return ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, groups);
+                    return WithFormulas(ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, groups), formulas);
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             });
@@ -2307,6 +2445,7 @@ namespace Dutchman.Export.Inv
 
             bool reverseTaperSides = false;
             double startOffset = 0;
+            StepFormulas formulas = Formulas();
             JObj extent;
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
             {
@@ -2318,12 +2457,19 @@ namespace Dutchman.Export.Inv
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
                     reverseTaperSides = (dir == "positive") == flip;
                     DistanceExtent d2 = (DistanceExtent)f.ExtentTwo;
-                    try { extent = ModelBuilder.InventorTwoSidesExtent(d, (double)d2.Distance.Value, dir, flip); }
+                    double other = (double)d2.Distance.Value;
+                    try { extent = ModelBuilder.InventorTwoSidesExtent(d, other, dir, flip); }
                     catch (InvalidOperationException ex) { throw new UnsupportedException("two-sided extrusion: " + ex.Message); }
+                    // The model's first side is the one along the sketch normal, as for the tapers.
+                    formulas.Add(reverseTaperSides ? "extent.distance2_mm" : "extent.distance_mm",
+                            StepFormulas.Signed(FormulaOf(delegate { return de.Distance; }), d < 0))
+                        .Add(reverseTaperSides ? "extent.distance_mm" : "extent.distance2_mm",
+                            StepFormulas.Signed(FormulaOf(delegate { return d2.Distance; }), other < 0));
                 }
                 else
                 {
                     extent = ModelBuilder.DistanceExtent(d, flip ? ModelBuilder.FlipDirection(dir) : dir);
+                    formulas.Add("extent.distance_mm", StepFormulas.Signed(FormulaOf(delegate { return de.Distance; }), d < 0));
                 }
             }
             else if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
@@ -2342,6 +2488,7 @@ namespace Dutchman.Export.Inv
                 if (work != null)
                 {
                     extent = ModelBuilder.ParallelPlaneExtent(0, ExtrusionPlaneOffset(work, sk));
+                    StaysFixed(name);
                 }
                 else
                 {
@@ -2367,6 +2514,7 @@ namespace Dutchman.Export.Inv
                     throw new UnsupportedException("FromToExtent: only parallel work planes are mapped; finite/curved faces require exact start-surface support");
                 startOffset = ExtrusionPlaneOffset((WorkPlane)from, sk);
                 extent = ModelBuilder.ParallelPlaneExtent(startOffset, ExtrusionPlaneOffset((WorkPlane)to, sk));
+                StaysFixed(name);
             }
             else if (f.ExtentType.ToString() == "kDistanceFromFaceExtent")
             {
@@ -2380,6 +2528,9 @@ namespace Dutchman.Export.Inv
                 string direction = Direction((PartFeatureExtentDirectionEnum)ExtrusionInput(source, "Direction"));
                 if (direction == "symmetric") throw new UnsupportedException("DistanceFromFaceExtent: symmetric direction");
                 extent = ModelBuilder.DistanceExtent(distance, flip ? ModelBuilder.FlipDirection(direction) : direction);
+                formulas.Add("extent.distance_mm",
+                    StepFormulas.Signed(FormulaOf(delegate { return ExtrusionInput(source, "Distance"); }), distance < 0));
+                StaysFixed(name); // its start is the measured place of the plane
             }
             else
             {
@@ -2397,6 +2548,9 @@ namespace Dutchman.Export.Inv
                     taperTwo = Units.RadToDeg((double)f.TaperAngleTwo.Value);
             }
             catch (Exception ex) { throw new UnsupportedException("the extrusion side taper could not be read: " + ex.Message); }
+            formulas.Add(taperTwo.HasValue && reverseTaperSides ? "taper2_deg" : "taper_deg", FormulaOf(delegate { return f.TaperAngle; }));
+            if (taperTwo.HasValue)
+                formulas.Add(reverseTaperSides ? "taper_deg" : "taper2_deg", FormulaOf(delegate { return f.TaperAngleTwo; }));
 
             JObj item;
             try { item = ModelBuilder.Extrude(_ctx.NextId(), name, suppressed, sb.Id, regions, op, extent, taper, taperTwo, reverseTaperSides); }
@@ -2408,6 +2562,7 @@ namespace Dutchman.Export.Inv
                 foreach (string target in _extrudeTargets) targetNames.Add(target);
                 item.Add("targets", targetNames);
             }
+            WithFormulas(item, formulas);
             if (!suppressed && op == "new") NameNewBody(f, item);
             if (!suppressed) _hasBody = true;
             return item;
@@ -2448,8 +2603,8 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { throw new UnsupportedException("CoilFeature: unreadable AxisEntity: " + ex.Message); }
             Point center = sk.SketchToModelSpace(circle.CenterSketchPoint.Geometry);
             double[] frame = CoilCompatibility.Frame(origin, axis, new[] { center.X, center.Y, center.Z });
-            double[] dimensions = CoilCompatibility.Dimensions(
-                Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType", "CoilType")),
+            int coilMode = Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType", "CoilType"));
+            double[] dimensions = CoilCompatibility.Dimensions(coilMode,
                 delegate(string member) {
                     return ParameterValue(CoilCompatibility.Dimension(f, member));
                 });
@@ -2467,6 +2622,9 @@ namespace Dutchman.Export.Inv
             item.Add("axis", new JObj()
                 .Add("origin", Units.Point3Mm(frame[0], frame[1], frame[2]))
                 .Add("dir", new JArr(frame[3], frame[4], frame[5])));
+            WithFormulas(item, CoilCompatibility.Formulas(Formulas(), coilMode,
+                delegate(string member) { return FormulaOf(delegate { return CoilCompatibility.Dimension(f, member); }); },
+                delegate(string member) { return ParameterValue(CoilCompatibility.Dimension(f, member)); }));
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2863,6 +3021,11 @@ namespace Dutchman.Export.Inv
             bool extend = IsTrue(Need("RibFeature", f, "ExtendProfile", "ExtendProfileToBody", "Extend"));
             JObj item = LoftWallCompatibility.Wall(_ctx.NextId(), name, suppressed, web, sb.Id, curves, thickness, depth,
                 !parallel, extend, symmetric, flip);
+            StepFormulas formulas = Formulas().Add("thickness_mm",
+                FormulaOf(delegate { return Need("RibFeature", f, "Thickness", "RibThickness"); }));
+            if (depth.HasValue)
+                formulas.Add("depth_mm", FormulaOf(delegate { return Need("RibFeature", Need("RibFeature", f, "Extent"), "Distance"); }));
+            WithFormulas(item, formulas);
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2891,6 +3054,8 @@ namespace Dutchman.Export.Inv
             }
             JObj item = LoftWallCompatibility.Emboss(_ctx.NextId(), name, suppressed, sb.Id, profiles, faceCm, depth, mode);
             LoftWallCompatibility.EmbossReversed(item, regions);
+            WithFormulas(item, Formulas().Add("parameters.depth",
+                FormulaOf(delegate { return Need("EmbossFeature", f, "Depth", "EmbossDepth"); })));
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2919,6 +3084,7 @@ namespace Dutchman.Export.Inv
             if (axisId == null) throw new UnsupportedException("the revolve axis is not a line of the profile's sketch");
             double angle, second = 0;
             bool symmetric = false;
+            StepFormulas formulas = Formulas();
             if (f.ExtentType == PartFeatureExtentEnum.kFullSweepExtent) angle = 2 * Math.PI;
             else if (f.ExtentType == PartFeatureExtentEnum.kAngleExtent)
             {
@@ -2929,6 +3095,8 @@ namespace Dutchman.Export.Inv
                 if (!symmetric && direction != "kPositiveExtentDirection" && direction != "kNegativeExtentDirection")
                     throw new UnsupportedException("RevolveFeature: Extent.Direction " + direction);
                 angle = PathCompatibility.RevolveAngle(ParameterValue(extent.Angle), direction);
+                bool turned = angle < 0; // both sides are then written with the other sign
+                formulas.Add("angle_deg", StepFormulas.Signed(FormulaOf(delegate { return extent.Angle; }), turned));
                 if (f.IsTwoDirectional)
                 {
                     if (f.ExtentTwoType != PartFeatureExtentEnum.kAngleExtent)
@@ -2941,6 +3109,7 @@ namespace Dutchman.Export.Inv
                         throw new UnsupportedException("RevolveFeature: ExtentTwo.Direction " + directionTwo);
                     second = ParameterValue(extentTwo.Angle);
                     if (angle < 0) second = -second;
+                    formulas.Add("angle2_deg", StepFormulas.Signed(FormulaOf(delegate { return extentTwo.Angle; }), turned));
                 }
             }
             else throw new UnsupportedException("RevolveFeature: ExtentType " + f.ExtentType + ": to/from face extents lack an exact angular boundary mapping");
@@ -2948,6 +3117,7 @@ namespace Dutchman.Export.Inv
             JObj item = PathCompatibility.RevolveAngles(
                 ModelBuilder.Revolve(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId, angle, op),
                 angle, second, symmetric);
+            WithFormulas(item, formulas);
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2992,9 +3162,13 @@ namespace Dutchman.Export.Inv
                     points.Add(EdgeRead("Fillet", "FilletFeature.Edges.PointOnEdge (input fallback)", delegate { return PointOn((Edge)edges[i]); }));
                 double radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; });
                 foreach (string failure in failures) _ctx.Warn(name + ": " + failure);
-                return FilletCompatibility.Setbacks(ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
+                StepFormulas formulas = Formulas().Add("edge_sets.0.radius_mm", FormulaOf(delegate { return es.Radius; }));
+                object vertices = FilletCompatibility.SetbackVertices(fd);
+                JObj result = FilletCompatibility.Setbacks(ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
                     new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) }),
-                    FilletCompatibility.SetbackVertices(fd), FilletPoint);
+                    vertices, FilletPoint);
+                FilletCompatibility.SetbackFormulas(formulas, vertices, FormulaOf);
+                return WithFormulas(result, formulas);
             }
             catch (Exception ex)
             {
@@ -3026,6 +3200,7 @@ namespace Dutchman.Export.Inv
                     ": face/full-round fillet has no verified exact input edge-list mapping");
             var sets = new List<KeyValuePair<double, List<double[]>>>();
             JObj variable = null;
+            StepFormulas formulas = Formulas();
             var ownerBodies = new List<string>();
             int n = fd.EdgeSetCount;
             for (int i = 1; i <= n; i++)
@@ -3046,7 +3221,10 @@ namespace Dutchman.Export.Inv
                     if (owner != null && !ownerBodies.Contains(owner)) ownerBodies.Add(owner);
                 }
                 if (constant != null)
+                {
+                    formulas.Add("edge_sets." + sets.Count + ".radius_mm", FormulaOf(delegate { return constant.Radius; }));
                     sets.Add(new KeyValuePair<double, List<double[]>>((double)constant.Radius.Value, points));
+                }
                 else
                 {
                     if (n != 1) throw new UnsupportedException("Variable-radius fillet: mixed/multiple edge sets");
@@ -3063,9 +3241,13 @@ namespace Dutchman.Export.Inv
                             Convert.ToDouble(typedVariable.StartRadius.Value),
                             Convert.ToDouble(typedVariable.EndRadius.Value),
                             FilletPoint(edge1.StartVertex), points);
+                        formulas.Add("edge_sets.0.radius_mm", FormulaOf(delegate { return typedVariable.StartRadius; }))
+                            .Add("radius2_mm", FormulaOf(delegate { return typedVariable.EndRadius; }));
                         continue;
                     }
                     variable = FilletCompatibility.Variable(_ctx.NextId(), name, suppressed, set, points, FilletPoint);
+                    formulas.Add("edge_sets.0.radius_mm", FormulaOf(delegate { return FilletCompatibility.StartRadius(set); }))
+                        .Add("radius2_mm", FormulaOf(delegate { return FilletCompatibility.EndRadius(set); }));
                 }
             }
             JObj result = variable ?? ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
@@ -3074,7 +3256,9 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException("Fillet: the selected edges lie on " + ownerBodies.Count + " bodies (" + string.Join(", ", ownerBodies.ToArray()) + ")");
             // Missing metadata must not silently turn a setback into a plain fillet.
             object setbacks = FilletCompatibility.SetbackVertices(fd);
-            return FilletCompatibility.Setbacks(result, setbacks, FilletPoint);
+            FilletCompatibility.Setbacks(result, setbacks, FilletPoint);
+            FilletCompatibility.SetbackFormulas(formulas, setbacks, FormulaOf);
+            return WithFormulas(result, formulas);
         }
 
         /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>
@@ -3130,6 +3314,7 @@ namespace Dutchman.Export.Inv
             if (InventorNormalFlipped(sk)) normal = Geo.Negate(normal);
             string dir;
             JObj extent;
+            StepFormulas formulas = Formulas().Add("diameter_mm", FormulaOf(delegate { return f.HoleDiameter; }));
             if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
             {
                 dir = Direction(((ThroughAllExtent)f.Extent).Direction);
@@ -3140,6 +3325,8 @@ namespace Dutchman.Export.Inv
                 DistanceExtent de = (DistanceExtent)f.Extent;
                 dir = Direction(de.Direction);
                 extent = new JObj().Add("type", "distance").Add("distance_mm", Units.CmToMm(Math.Abs((double)de.Distance.Value)));
+                formulas.Add("extent.distance_mm",
+                    StepFormulas.Signed(FormulaOf(delegate { return de.Distance; }), (double)de.Distance.Value < 0));
             }
             else throw new UnsupportedException("the hole extent type " + f.ExtentType + " is not supported");
             if (dir == "symmetric") throw new UnsupportedException("a symmetric hole");
@@ -3157,31 +3344,86 @@ namespace Dutchman.Export.Inv
                         cbh = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDepth", "CBoreDepth"), "Value"));
                     }
                     catch (Exception ex) { throw new UnsupportedException(ex.Message); }
+                    formulas.Add("counterbore_diameter_mm",
+                            FormulaOf(delegate { return HoleCompatibility.Read(f, "SpotFaceDiameter", "CBoreDiameter"); }))
+                        .Add("counterbore_depth_mm",
+                            FormulaOf(delegate { return HoleCompatibility.Read(f, "SpotFaceDepth", "CBoreDepth"); }));
                 }
-                else { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
+                else
+                {
+                    cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value;
+                    formulas.Add("counterbore_diameter_mm", FormulaOf(delegate { return f.CBoreDiameter; }))
+                        .Add("counterbore_depth_mm", FormulaOf(delegate { return f.CBoreDepth; }));
+                }
             }
-            if (holeType == "countersink") { csd = (double)f.CSinkDiameter.Value; csa = (double)f.CSinkAngle.Value; }
+            if (holeType == "countersink")
+            {
+                csd = (double)f.CSinkDiameter.Value; csa = (double)f.CSinkAngle.Value;
+                formulas.Add("countersink_diameter_mm", FormulaOf(delegate { return f.CSinkDiameter; }))
+                    .Add("countersink_angle_deg", FormulaOf(delegate { return f.CSinkAngle; }));
+            }
             JObj hole = ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
             {
                 try { hole.Add("tip_angle_deg", HoleCompatibility.TipAngleDegrees(f, holeType)); }
                 catch (Exception ex) { throw new UnsupportedException(ex.Message); }
+                formulas.Add("tip_angle_deg", FormulaOf(delegate { return HoleCompatibility.TipAngle(f); }));
             }
-            return hole;
+            return WithFormulas(hole, formulas);
         }
 
         // ---- parameters, bodies, work geometry ----
 
-        private void ReadParameters(PartComponentDefinition def, JArr outList)
+        private void ReadParameters(PartComponentDefinition def)
         {
             foreach (UserParameter p in def.Parameters.UserParameters)
             {
-                outList.Add(ModelBuilder.Parameter(p.Name, "user", p.Expression, (string)p.get_Units(), (double)p.Value, p.Comment));
+                UserParameter user = p;
+                ReadParameter(delegate { return user.Name; }, delegate { return user.Value; }, delegate(string name, double value) {
+                    _parameters.AddUser(name, user.Expression, (string)user.get_Units(), value, user.Comment);
+                    // A choice of values: the expression is the one that is chosen now.
+                    try { if (CountOf(Property(user, "ExpressionList")) > 0) _parameters.HasList(name); } catch (Exception) { }
+                });
             }
             foreach (ModelParameter p in def.Parameters.ModelParameters)
             {
-                outList.Add(ModelBuilder.Parameter(p.Name, "model", p.Expression, (string)p.get_Units(), (double)p.Value, p.Comment));
+                ModelParameter model = p;
+                ReadParameter(delegate { return model.Name; }, delegate { return model.Value; }, delegate(string name, double value) {
+                    _parameters.AddModel(name, model.Expression, (string)model.get_Units(), value, model.Comment);
+                });
             }
+            // The rest: dimensions that only measure, and parameters from a spreadsheet or another part.
+            try
+            {
+                foreach (object other in (System.Collections.IEnumerable)def.Parameters)
+                {
+                    object p = other;
+                    ReadParameter(delegate { return Convert.ToString(Property(p, "Name")); }, delegate { return Property(p, "Value"); },
+                        delegate(string name, double value) {
+                            string type = EnumName(Property(p, "ParameterType"), "ParameterTypeEnum");
+                            string unit = Convert.ToString(Property(p, "Units"));
+                            if (type.Contains("Table") || type.Contains("Derived"))
+                                _parameters.AddLinked(name, unit, value, Convert.ToString(Property(p, "Comment")));
+                            else if (type.Contains("Reference")) _parameters.AddReference(name, unit, value);
+                        });
+                }
+            }
+            catch (Exception ex) { _ctx.Warn("Info: linked and measuring parameters could not be read: " + ex.Message); }
+        }
+
+        /// <summary>Read one parameter. One that can't be read never costs the others.</summary>
+        private void ReadParameter(Func<string> readName, Func<object> readValue, Action<string, double> add)
+        {
+            string name = "a parameter";
+            try
+            {
+                name = readName();
+                if (_parameters.Has(name)) return;
+                object value = readValue();
+                if (value is string || value is bool) _parameters.NotANumber(name);
+                else add(name, Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture));
+            }
+            catch (Exception ex) { _ctx.Warn("Info: " + name + ": this parameter could not be read: " + ex.Message); }
         }
 
         private void ReadBodies(PartComponentDefinition def, JArr outList)

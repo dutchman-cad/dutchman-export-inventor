@@ -39,5 +39,22 @@ namespace Dutchman.Export
             if (Math.Abs(Geo.Dot(Geo.Normalize(x), Geo.Normalize(y))) > 1e-6)
                 throw new InvalidOperationException("non-orthogonal sketch frame");
         }
+
+        /// <summary>Whether a plane, given by a point in centimeters and its normal, goes through the origin.</summary>
+        public static bool ThroughOrigin(double[] point, double[] normal)
+        {
+            return Math.Abs(Geo.Dot(point, normal)) <= 1e-9;
+        }
+
+        /// <summary>
+        /// The formula of a sketch plane's offset, from the formula and the value of the work plane's own offset. The two
+        /// can have different signs. Empty when it isn't the same distance, or when a zero leaves the sign open.
+        /// </summary>
+        public static string OffsetFormula(string text, double planeOffsetMm, double sketchOffsetMm)
+        {
+            if (String.IsNullOrEmpty(text)) return text;
+            if (planeOffsetMm == 0 || !Formula.Near(Math.Abs(planeOffsetMm), Math.Abs(sketchOffsetMm))) return "";
+            return StepFormulas.Signed(text, (planeOffsetMm < 0) != (sketchOffsetMm < 0));
+        }
     }
 }

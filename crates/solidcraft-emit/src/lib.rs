@@ -294,9 +294,9 @@ fn parameter_command(p: &Value, name: &str, expression: &str) -> Value {
     cmd("parameters.add", Value::Object(params))
 }
 
-/// Write the user parameters and the named ones of features, each after the ones its expression uses. The source lists them in the
-/// order they were made, but an older one can use a newer one, and SolidCraft refuses the whole
-/// script at a name it doesn't know yet.
+/// Write the user parameters and the named ones of features, each after the ones its expression uses.
+/// The source lists them in the order they were made, but an older one can use a newer one, and
+/// SolidCraft refuses the whole script at a name it doesn't know yet.
 fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Vec<String>) {
     let listed: HashMap<&str, Option<&str>> = parameters
         .iter()
@@ -3030,6 +3030,8 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             formulas.write(item, &mut commands[checkpoint..]);
         }
     }
+
+    formulas.finish(&mut commands);
 
     // Hidden solids are written like visible ones and then hidden, so geometry and
     // mass match. SolidCraft finds a body by name, and only bodies that a command

@@ -69,6 +69,22 @@ namespace Dutchman.Export
             return new[] { pitch, turns };
         }
 
+        /// <summary>
+        /// The formulas of the pitch and the turns, with the same quotients as <see cref="Dimensions"/>.
+        /// <paramref name="text"/> gives the formula of a member, and <paramref name="read"/> its value.
+        /// </summary>
+        public static StepFormulas Formulas(StepFormulas formulas, int mode, Func<string, string> text, Func<string, double> read)
+        {
+            string pitch = mode == 20745 ? null : text("Pitch"), turns = mode == 20746 ? null : text("Revolutions");
+            if (mode == 20745)
+                pitch = StepFormulas.Quotient(text("Height"), StepFormulas.Millimeters(read("Height")),
+                    turns, StepFormulas.Plain(read("Revolutions")));
+            else if (mode == 20746)
+                turns = StepFormulas.Quotient(text("Height"), StepFormulas.Millimeters(read("Height")),
+                    pitch, StepFormulas.Millimeters(read("Pitch")));
+            return formulas.Add("pitch_mm", pitch).Add("revolutions", turns);
+        }
+
         // Project the section centre onto the infinite axis. Axis root points are
         // arbitrary; the section, not the root, determines the helix's start.
         public static double[] Frame(double[] origin, double[] axis, double[] center)

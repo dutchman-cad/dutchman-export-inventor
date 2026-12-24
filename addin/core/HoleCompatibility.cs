@@ -22,6 +22,13 @@ namespace Dutchman.Export
             throw new InvalidOperationException("HoleFeature: " + string.Join("; ", failures));
         }
 
+        /// <summary>What gives the tip angle of a hole: a parameter or a number. Null for a flat bottom.</summary>
+        public static object TipAngle(object feature)
+        {
+            return (bool)Read(feature, "FlatBottom", "FlatBottomed") ? null
+                : Read(feature, "BottomTipAngle", "DrillPointAngle", "TipAngle");
+        }
+
         public static double TipAngleDegrees(object feature, string holeType)
         {
             object flat = Read(feature, "FlatBottom", "FlatBottomed");

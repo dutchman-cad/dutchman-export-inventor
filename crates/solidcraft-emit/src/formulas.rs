@@ -11,6 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 
 /// How far a formula may be from the size, as a share of it.
 const SAME: f64 = 1e-9;
+/// The model rounds a size to nine decimals, which is more than that share of a very small one.
+const ROUNDED: f64 = 5.1e-10;
 /// The longest formula that is written, and how deep one may go through dimensions of other steps.
 const LONGEST: usize = 1000;
 const DEEPEST: usize = 12;
@@ -61,7 +63,7 @@ impl Quantity {
 }
 
 fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= SAME * a.abs().max(b.abs())
+    (a - b).abs() <= (SAME * a.abs().max(b.abs())).max(ROUNDED)
 }
 
 /// The size of a unit in millimeters or radians.
@@ -434,6 +436,19 @@ fn is_stated(parameter: &Value, value: Quantity) -> bool {
     matches!((found, num_of(parameter, "value")), (Some(a), Some(b)) if near(a, b))
 }
 
+/// The command for the thickness and the bend radius of a sheet.
+const SHEET_RULE: &str = "sheet.manage_rules";
+
+/// The text of a size as the command takes it. A symmetric contour flange states its half width.
+fn as_written(item: &Value, path: &str, text: &str) -> String {
+    let symmetric = item.get("symmetric").and_then(Value::as_bool) == Some(true);
+    let halved = symmetric && path == "distance_mm" && str_of(item, "kind") == Some("sheet_contour");
+    if halved && !text.is_empty() {
+        return format!("({text}) / 2");
+    }
+    text.to_string()
+}
+
 /// The command and the parameters of it that a size of a step goes to, and what it is measured in.
 fn places(item: &Value, path: &str) -> Option<(Measure, String, Vec<String>)> {
     use Measure::{Angle, Length, Number};
@@ -504,6 +519,12 @@ fn places(item: &Value, path: &str) -> Option<(Measure, String, Vec<String>)> {
         ("sheet_flange", "height" | "radius") => (Length, "sheet.flange", key),
         ("sheet_flange", "angle") => (Angle, "sheet.flange", key),
         ("sheet_contour", "distance_mm") => (Length, "sheet.flange", "distance"),
+        ("sheet_face", "thickness_mm") | ("sheet_contour", "rule.thickness") => {
+            (Length, SHEET_RULE, "thickness")
+        }
+        ("sheet_face", "bend_radius_mm") | ("sheet_contour", "rule.bend_radius") => {
+            (Length, SHEET_RULE, "bend_radius")
+        }
         _ => return None,
     };
     Some((measure, command.into(), vec![format!("/params/{name}")]))
@@ -579,6 +600,9 @@ pub(super) struct Formulas {
     followed: usize,
     kept: usize,
     kept_steps: Vec<String>,
+    /// The formulas of the sheet rules: the name of the rule, the place in its command, and the text.
+    /// Later flanges compare their own sizes with the numbers there, so these go in at the end.
+    rules: Vec<(String, String, String)>,
 }
 
 impl Formulas {
@@ -610,6 +634,7 @@ impl Formulas {
             followed: 0,
             kept: 0,
             kept_steps: Vec::new(),
+            rules: Vec::new(),
         }
     }
 
@@ -726,7 +751,8 @@ impl Formulas {
         let mut linked: Vec<(&str, Vec<(usize, String)>, String)> = Vec::new();
         let mut kept: Vec<&str> = Vec::new();
         for (path, text) in formulas {
-            let found = match self.read(text.as_str().unwrap_or("")) {
+            let text = as_written(item, path, text.as_str().unwrap_or(""));
+            let found = match self.read(&text) {
                 Text::Plain => continue,
                 Text::Kept => None,
                 Text::Linked(text, value) => {
@@ -760,8 +786,29 @@ impl Formulas {
         }
         for (_, slots, text) in linked {
             for (index, name) in slots {
+                if commands[index]["command"] == SHEET_RULE {
+                    if let Some(rule) = str_of(&commands[index]["params"], "name") {
+                        self.rules.push((rule.to_string(), name, text.clone()));
+                    }
+                    continue;
+                }
                 if let Some(slot) = commands[index].pointer_mut(&name) {
                     *slot = json!(text);
+                }
+            }
+        }
+    }
+
+    /// Put the formulas of the sheet rules in, after the last step.
+    pub(super) fn finish(&mut self, commands: &mut [Value]) {
+        for (rule, place, text) in self.rules.drain(..) {
+            for command in commands.iter_mut() {
+                if command["command"] == SHEET_RULE
+                    && str_of(&command["params"], "name") == Some(rule.as_str())
+                {
+                    if let Some(slot) = command.pointer_mut(&place) {
+                        *slot = json!(text);
+                    }
                 }
             }
         }
@@ -1026,6 +1073,47 @@ mod tests {
         for (item, command, before, after) in cases {
             assert_eq!(written(item, command, before), (after, None));
         }
+    }
+
+    #[test]
+    fn the_rule_of_a_sheet_follows_after_the_last_step() {
+        let (mut found, _) = formulas(&parameters());
+        let item = json!({"kind": "sheet_face", "name": "Face1",
+            "formulas": {"thickness_mm": "wall / 5", "bend_radius_mm": "wall / 2"}});
+        let mut commands = vec![
+            json!({"command": "sheet.manage_rules", "params": {"name": "Dutchman Face1", "thickness": 1.0,
+                "bend_radius": 2.5}}),
+            json!({"command": "sheet.flange", "params": {"type": "base", "rule": "Dutchman Face1"}}),
+        ];
+        found.write(&item, &mut commands);
+        // A flange that comes later compares its thickness with this number.
+        assert_eq!(commands[0]["params"]["thickness"], 1.0);
+        found.finish(&mut commands);
+        assert_eq!(commands[0]["params"]["thickness"], "wall / 5");
+        assert_eq!(commands[0]["params"]["bend_radius"], "wall / 2");
+        assert_eq!(found.note(), None);
+    }
+
+    #[test]
+    fn a_symmetric_contour_flange_follows_with_its_half_width() {
+        let (params, note) = written(
+            json!({"kind": "sheet_contour", "symmetric": true, "formulas": {"distance_mm": "d7"}}),
+            "sheet.flange",
+            json!({"type": "contour", "distance": 5.0, "symmetric": true}),
+        );
+        assert_eq!(params["distance"], "((wall * 2)) / 2");
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn a_small_size_that_the_model_rounds_still_follows() {
+        // width / 1200 is 0.0333..., and the model has nine decimals of it.
+        let (params, _) = written(
+            json!({"kind": "shell", "formulas": {"thickness_mm": "width / 1200"}}),
+            "solid.shell",
+            json!({"thickness": 0.033333333}),
+        );
+        assert_eq!(params["thickness"], "width / 1200");
     }
 
     #[test]
