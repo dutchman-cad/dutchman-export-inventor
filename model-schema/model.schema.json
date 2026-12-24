@@ -241,6 +241,10 @@
           ],
           "description": "user: made by the person; model: made by a feature."
         },
+        "named": {
+          "type": "boolean",
+          "description": "For a model parameter: true when it has a name that the person gave it or when another formula uses it, so that a reader should keep it as a parameter."
+        },
         "expression": {
           "type": "string"
         },
@@ -382,6 +386,13 @@
         },
         "suppressed": {
           "type": "boolean"
+        },
+        "formulas": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The formulas of this step's sizes, beside the numbers: the path of a number within the step, such as \"extent.distance_mm\" or \"edge_sets.0.radius_mm\", and the text that gives it. The text states its units, and may use every name in the model's parameters. An empty text: the size follows a formula that can't be stated. The number always counts; a reader may use a text only when it gives that number."
         }
       },
       "oneOf": [

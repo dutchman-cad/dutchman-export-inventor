@@ -4,6 +4,8 @@
 //! The command ids and parameters come from `solidcraft-cli commands --id <id>`
 //! and the `solidcraft-modeling` skill that ships with SolidCraft.
 
+mod formulas;
+
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -208,11 +210,12 @@ fn is_simple_expression(expr: &str) -> bool {
 }
 
 // Names that SolidCraft reads as units, constants, or functions, so no parameter can have them.
-const RESERVED_NAMES: [&str; 46] = [
+const RESERVED_NAMES: [&str; 55] = [
     "mm", "cm", "m", "um", "nm", "mil", "in", "inch", "ft", "yd", "km", "deg", "rad", "g", "kg",
     "lb", "ml", "PI", "pi", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh",
     "tanh", "sqrt", "abs", "floor", "ceil", "round", "min", "max", "if", "pow", "ln", "log",
-    "log10", "exp", "sign", "mod", "hypot", "trunc",
+    "log10", "exp", "sign", "mod", "hypot", "trunc", "lt", "le", "gt", "ge", "eq", "ne", "asinh",
+    "acosh", "atanh",
 ];
 
 // The ones that surely mean the same in the source program. An expression with any other name, such
@@ -258,6 +261,18 @@ fn is_portable_expression(expr: &str, quantities: &HashMap<&str, Option<&str>>) 
 /// The units of a parameter that SolidCraft knows, apart from millimeters, which it assumes.
 const STATED_UNITS: [&str; 9] = ["um", "cm", "m", "mil", "in", "ft", "yd", "deg", "rad"];
 
+/// Whether a parameter can have this name: letters, digits, and "_", with no digit in front.
+fn is_parameter_name(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_numeric())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether the script adds a parameter: the user's own ones, and those of a feature that have a name
+/// of their own or that another formula uses.
+fn is_written_parameter(p: &Value) -> bool {
+    str_of(p, "kind") == Some("user") || p.get("named").and_then(Value::as_bool) == Some(true)
+}
+
 /// Whether SolidCraft reads a plain number in the parameter's expression as the source does.
 fn has_known_unit(p: &Value) -> bool {
     let unit = str_of(p, "unit").unwrap_or("");
@@ -279,7 +294,7 @@ fn parameter_command(p: &Value, name: &str, expression: &str) -> Value {
     cmd("parameters.add", Value::Object(params))
 }
 
-/// Write the user parameters, each after the ones its expression uses. The source lists them in the
+/// Write the user parameters and the named ones of features, each after the ones its expression uses. The source lists them in the
 /// order they were made, but an older one can use a newer one, and SolidCraft refuses the whole
 /// script at a name it doesn't know yet.
 fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Vec<String>) {
@@ -291,10 +306,14 @@ fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Ve
     let mut waiting: Vec<(&Value, &str)> = Vec::new();
     for p in parameters {
         match str_of(p, "name") {
-            Some(name) if !name.is_empty() && str_of(p, "kind") == Some("user") => {
+            Some(name) if !name.is_empty() && is_written_parameter(p) => {
                 if RESERVED_NAMES.contains(&name) {
                     warnings.push(format!(
                         "parameter {name}: SolidCraft reserves this name; left out"
+                    ));
+                } else if !is_parameter_name(name) {
+                    warnings.push(format!(
+                        "parameter {name}: SolidCraft doesn't take this name; left out"
                     ));
                 } else {
                     waiting.push((p, name));
@@ -2509,6 +2528,11 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     let mut named_bodies: HashSet<String> = HashSet::new();
 
     emit_parameters(arr_of(model, "parameters"), &mut commands, &mut warnings);
+    let mut formulas = formulas::Formulas::new(
+        arr_of(model, "parameters"),
+        &commands,
+        model.get("source").and_then(|source| str_of(source, "app")),
+    );
 
     let mut sidecars = Vec::new();
     let timeline = arr_of(model, "timeline");
@@ -3003,6 +3027,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     named_bodies.insert(body.to_string());
                 }
             }
+            formulas.write(item, &mut commands[checkpoint..]);
         }
     }
 
@@ -3029,6 +3054,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         }
     }
     let mut infos = Vec::new();
+    infos.extend(formulas.note());
     let features = if !unnamed_hidden.is_empty() && all_hidden(model) {
         name_body_features(&mut commands, "")
     } else {
