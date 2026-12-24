@@ -14,6 +14,8 @@ namespace Dutchman.Export
         public Func<object, JObj> Profile;
         /// <summary>A planar face used as a section, by its place in the list from 0: its outline as it was before the loft.</summary>
         public Func<int, JObj> Face;
+        /// <summary>A corner of the body used as a section, by its place from 0: where it was before the loft, in cm, or null.</summary>
+        public Func<int, double[]> Corner;
         /// <summary>A sketch path or open profile used as a rail or center line.</summary>
         public Func<object, JObj> Path;
         /// <summary>The model's sketch and curve ids of one sketch curve.</summary>
@@ -240,6 +242,9 @@ namespace Dutchman.Export
         {
             string type = TypeOf(host, section);
             string member = PointMember(type);
+            // The finished part may not have the corner any more.
+            double[] corner = type == "kVertexObject" && host.Corner != null ? host.Corner(index) : null;
+            if (corner != null) return new JObj().Add("point", Units.Point3Mm(corner[0], corner[1], corner[2]));
             if (member != null) return new JObj().Add("point", PointMm(Member(section, member), member));
             if (type == "kFaceObject") return host.Face(index);
             if (type != "kProfileObject")

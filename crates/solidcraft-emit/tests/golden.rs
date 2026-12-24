@@ -1286,6 +1286,49 @@ fn loft_guides_resolve_timeline_sketch_ids() {
     assert_eq!(params["connectors"][0][0]["at"], 0.5);
 }
 
+fn loft_params(change: impl Fn(&mut Vec<Value>)) -> Value {
+    let mut model = read(repo_root().join("tests/models/loft.json"));
+    change(model["timeline"].as_array_mut().unwrap());
+    let result = emit(&model).unwrap();
+    let last = result.script["commands"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["command"], "solid.loft", "{:?}", result.warnings);
+    last["params"].clone()
+}
+
+#[test]
+fn loft_ends_on_a_sketch_point() {
+    let params = loft_params(|timeline| {
+        let upper = &mut timeline[1];
+        upper["lines"] = json!([]);
+        upper["points"] = json!([{"id": "p1", "position": [1, 1]}]);
+        timeline[2]["sections"][1] = json!({"sketch": "upper", "point": "p1"});
+    });
+    // SolidCraft's section takes exactly these two keys for a point.
+    assert_eq!(params["sections"][1], json!({"sketch": "Upper", "point": "p1"}));
+    assert_eq!(params["sections"][0]["sketch"], "Sketch1");
+}
+
+#[test]
+fn loft_follows_a_center_line() {
+    let params = loft_params(|timeline| {
+        let mut path = timeline[1].clone();
+        path["id"] = json!("path");
+        path["name"] = json!("Path");
+        path["plane"] = json!({"origin": [20, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+        path["lines"] = json!([{"id": "l1", "start": [0, 0], "end": [0, 20], "construction": false}]);
+        timeline.insert(2, path);
+        timeline[3]["centerline"] = json!({"sketch": "path", "curves": ["l1"]});
+    });
+    assert_eq!(params["centerline"], json!({"sketch": "Path", "curves": ["l1"]}));
+}
+
+#[test]
+fn loft_leaves_an_end_tangent() {
+    let params = loft_params(|timeline| timeline[2]["continuity"] = json!(["g1", "g0"]));
+    assert_eq!(params["continuity"], json!(["g1", "g0"]));
+    assert!(params.get("leave").is_none());
+}
+
 #[test]
 fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");

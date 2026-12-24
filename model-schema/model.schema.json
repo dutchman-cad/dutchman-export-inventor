@@ -1854,8 +1854,7 @@
           "items": {
             "type": "object",
             "required": [
-              "sketch",
-              "profiles"
+              "sketch"
             ],
             "properties": {
               "sketch": {
@@ -1864,8 +1863,58 @@
               "profiles": {
                 "type": "array",
                 "minItems": 1
+              },
+              "point": {
+                "type": "string",
+                "description": "The id of a point of the sketch. Only the first or the last section can be one, and only one of them."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "profiles"
+                ]
+              },
+              {
+                "required": [
+                  "point"
+                ]
+              }
+            ]
+          }
+        },
+        "centerline": {
+          "type": "object",
+          "description": "One chain of curves without corners that meets each section's plane, in the order of the sections.",
+          "required": [
+            "sketch",
+            "curves"
+          ],
+          "properties": {
+            "sketch": {
+              "type": "string"
+            },
+            "curves": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
               }
             }
+          }
+        },
+        "continuity": {
+          "type": "array",
+          "description": "How the loft leaves its first section and arrives at its last. g0 is free; g1 is square to the section's plane.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "g0",
+              "g1",
+              "g2",
+              "g3"
+            ]
           }
         }
       }

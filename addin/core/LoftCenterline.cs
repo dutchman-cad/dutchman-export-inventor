@@ -41,12 +41,14 @@ namespace Dutchman.Export
             return LoftWallCompatibility.Rail(sketch.Id, curves);
         }
 
-        // Where the chain meets a section's plane, counted in chords. Of several places the one nearest the section's
-        // middle is taken, as SolidCraft does; two that are about as near are refused.
+        // Where the chain meets a section's plane, counted in chords. Of several places SolidCraft takes the one nearest
+        // the centroid of the section's area. Any point inside the outline's circle around its middle could be that
+        // centroid, so a second place has to be farther off by more than the width of that circle.
         private static double Meets(List<double[]> points, LoftSectionRead section, int number)
         {
             LoftFrame plane = new LoftFrame(section.Sketch.Plane);
-            double[] middle = Middle(section, plane);
+            double reach;
+            double[] middle = Middle(section, plane, out reach);
             double[] heights = new double[points.Count];
             for (int i = 0; i < heights.Length; i++)
             {
@@ -70,8 +72,8 @@ namespace Dutchman.Export
                 else if (distance < next) next = distance;
             }
             if (best < 0) throw Refuse("doesn't reach the plane of section " + number);
-            if (next < Double.MaxValue && next - nearest <= 1e-3 * (1 + nearest))
-                throw Refuse("meets the plane of section " + number + " at two places as near to it");
+            if (next < Double.MaxValue && next - nearest <= 2 * reach)
+                throw Refuse("meets the plane of section " + number + " at two places near it");
             // The chords turn by up to 0.006 rad on an arc, so this can't be tighter.
             double[] lean = Geo.Cross(Geo.Normalize(way), plane.Normal);
             if (Math.Sqrt(Geo.Dot(lean, lean)) > 0.007)
@@ -79,8 +81,8 @@ namespace Dutchman.Export
             return best;
         }
 
-        // The middle of the section's outline by length.
-        private static double[] Middle(LoftSectionRead section, LoftFrame plane)
+        // The middle of the section's outline by length, and how far from it the outline reaches, in mm.
+        private static double[] Middle(LoftSectionRead section, LoftFrame plane, out double reach)
         {
             double x = 0, y = 0, length = 0;
             foreach (Region region in section.Regions)
@@ -93,7 +95,15 @@ namespace Dutchman.Export
                         length += l;
                     }
             if (!(length > 0)) throw new InvalidOperationException("LoftFeature: a section without an outline");
-            return plane.World(new[] { Units.CmToMmFactor * x / length, Units.CmToMmFactor * y / length });
+            x /= length;
+            y /= length;
+            reach = 0;
+            foreach (Region region in section.Regions)
+                foreach (Loop loop in region.Loops)
+                    foreach (double[] b in loop.Boundary)
+                        reach = Math.Max(reach, Units.CmToMmFactor * Math.Max(LoftFrame.Distance(new[] { b[0], b[1] }, new[] { x, y }),
+                            LoftFrame.Distance(new[] { b[2], b[3] }, new[] { x, y })));
+            return plane.World(new[] { Units.CmToMmFactor * x, Units.CmToMmFactor * y });
         }
 
         private static List<Piece> Join(SketchBuilder sketch, IList<string> curves)

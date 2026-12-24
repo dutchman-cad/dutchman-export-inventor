@@ -2629,6 +2629,11 @@ namespace Dutchman.Export.Inv
                     if (read.Source == null) throw new InvalidOperationException(read.Gap ?? "the face was not read");
                     return read.Source;
                 },
+                Corner = delegate(int index) {
+                    LoftFaceRead read = null;
+                    if (_loftFaces != null) _loftFaces.TryGetValue(index + 1, out read);
+                    return read == null ? null : read.Corner;
+                },
                 Path = ReadSourcePath,
                 Curve = delegate(object entity) {
                     SketchEntity curve = entity as SketchEntity;
@@ -2866,6 +2871,21 @@ namespace Dutchman.Export.Inv
             added.Add(own);
         }
 
+        private string LoftSketchName(string wanted)
+        {
+            HashSet<string> taken = new HashSet<string>(_ctx.SketchesByName.Keys);
+            foreach (PlanarSketch sketch in _partDefinition.Sketches) taken.Add(sketch.Name);
+            return LoftSections.FreeName(wanted, taken);
+        }
+
+        private JObj ReadLoftCenterline(object source, IList<LoftSectionRead> sections)
+        {
+            List<string> curves = new List<string>();
+            SketchBuilder path = ReadSourceCurves(source, curves);
+            if (path == null) throw new UnsupportedException("LoftFeature: the center line is empty");
+            return LoftCenterline.Check(path, curves, sections);
+        }
+
         // The faces beside a tangent end, from the face the section is or lies on just before the loft.
         private void RequireTangentWalls(PartFeature f, LoftSectionRead section, LoftFaceRead picked, string what)
         {
@@ -2946,7 +2966,7 @@ namespace Dutchman.Export.Inv
                         reads.Add(new LoftSectionRead { PointCm = taken.Corner });
                         continue;
                     }
-                    LoftSectionRead outline = LoftSections.Outline(taken.Face, new SketchBuilder(_ctx.NextId(), name + " " + what, false), what);
+                    LoftSectionRead outline = LoftSections.Outline(taken.Face, new SketchBuilder(_ctx.NextId(), LoftSketchName(name + " " + what), false), what);
                     added.Add(outline.Sketch);
                     reads.Add(outline);
                     continue;
@@ -2989,28 +3009,26 @@ namespace Dutchman.Export.Inv
                 rails.Add(ReadLoftPath(Property(rail, "Rail"), "rail " + i));
             }
             JArr connectors = ReadLoftConnectors(maps, reads);
-            JObj centerline = null;
+            // Read aside first: a refused loft must not leave its center line's sketch in the timeline.
             if (centerSource != null)
-            {
-                List<string> along = new List<string>();
-                SketchBuilder path = ReadSourceCurves(centerSource, along);
-                if (path == null) throw new UnsupportedException("LoftFeature: the center line is empty");
-                centerline = LoftCenterline.Check(path, along, reads);
-            }
-            for (int end = 0; end < 2; end++)
-            {
-                int place = end == 0 ? 0 : count - 1;
-                if (reads[place].IsPoint)
-                    PlaceLoftPoint(Indexed(sections, place + 1), reads[place], reads[end == 0 ? 1 : count - 2], name + " point", added);
-            }
-            string operation = Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation")));
-            // Last, because moving the end of part can make the objects above unusable.
+                _state.Aside<JObj>(new ExportContext("aside"), delegate { return ReadLoftCenterline(centerSource, reads); });
+            PartFeatureOperationEnum combine = (PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"));
+            // A tangent end has no center line and no point beside it, so nothing read above is used after this move.
             for (int end = 0; end < 2; end++)
             {
                 int place = end == 0 ? 0 : count - 1;
                 LoftFaceRead picked;
                 _loftFaces.TryGetValue(place + 1, out picked);
                 if (tangent[end]) RequireTangentWalls(f, reads[place], picked, "section " + (place + 1));
+            }
+            string operation = Operation(combine); // it counts new bodies, so only for a loft that is exported
+            JObj centerline = centerSource == null ? null : ReadLoftCenterline(centerSource, reads);
+            for (int end = 0; end < 2; end++)
+            {
+                int place = end == 0 ? 0 : count - 1;
+                if (reads[place].IsPoint)
+                    PlaceLoftPoint(Indexed(sections, place + 1), reads[place], reads[end == 0 ? 1 : count - 2],
+                        LoftSketchName(name + " point"), added);
             }
 
             List<JObj> outSections = new List<JObj>();

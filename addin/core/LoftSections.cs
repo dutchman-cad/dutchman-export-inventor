@@ -147,6 +147,20 @@ namespace Dutchman.Export
         /// <summary>Draw a planar face's outline in an empty sketch. A face with a hole in it is refused.</summary>
         public static LoftSectionRead Outline(LoftFace face, SketchBuilder sketch, string what)
         {
+            Loop loop = new Loop(true);
+            Draw(face, delegate { return Chain(face, what); }, sketch, loop, what);
+            Region region = new Region();
+            region.Loops.Add(loop);
+            List<Region> regions = new List<Region> { region };
+            return new LoftSectionRead {
+                Sketch = sketch, Regions = regions, Curves = new List<string>(loop.Curves), Edges = face.Edges.Count,
+                Item = LoftWallCompatibility.Section(sketch.Id, ModelBuilder.Profiles(regions))
+            };
+        }
+
+        // Puts the sketch in the face's plane and draws the edges into it and into the loop.
+        private static void Draw(LoftFace face, Func<IList<LoftEdge>> edges, SketchBuilder sketch, Loop loop, string what)
+        {
             if (face.Edges.Count == 0) throw Refuse(what, "is a face without edges");
             WorkGeometryCompatibility.Vector(face.Point, false);
             WorkGeometryCompatibility.Vector(face.Normal, true);
@@ -157,13 +171,12 @@ namespace Dutchman.Export
 
             Func<double[], double[]> local = delegate(double[] point) {
                 WorkGeometryCompatibility.Vector(point, false);
-                double[] from = LoftFrame.Minus(point, origin);
-                if (Math.Abs(Geo.Dot(from, normal)) > Together) throw Refuse(what, "is a face with an edge off its plane");
-                return new[] { Geo.Dot(from, x), Geo.Dot(from, y) };
+                double[] offset = LoftFrame.Minus(point, origin);
+                if (Math.Abs(Geo.Dot(offset, normal)) > Together) throw Refuse(what, "is a face with an edge off its plane");
+                return new[] { Geo.Dot(offset, x), Geo.Dot(offset, y) };
             };
 
-            Loop loop = new Loop(true);
-            foreach (LoftEdge edge in Chain(face, what))
+            foreach (LoftEdge edge in edges())
             {
                 if (edge.Center == null)
                 {
@@ -191,13 +204,6 @@ namespace Dutchman.Export
                 loop.Curves.Add(sketch.AddArc(c[0], c[1], s[0], s[1], e[0], e[1], edge.Radius, sweep, false));
                 ModelBuilder.AddArcBoundary(loop, c[0], c[1], edge.Radius, Math.Atan2(s[1] - c[1], s[0] - c[0]), sweep);
             }
-            Region region = new Region();
-            region.Loops.Add(loop);
-            List<Region> regions = new List<Region> { region };
-            return new LoftSectionRead {
-                Sketch = sketch, Regions = regions, Curves = new List<string>(loop.Curves), Edges = face.Edges.Count,
-                Item = LoftWallCompatibility.Section(sketch.Id, ModelBuilder.Profiles(regions))
-            };
         }
 
         // The edges in order around the face. Ends that meet are written as one point, so that the outline closes.
@@ -239,14 +245,30 @@ namespace Dutchman.Export
             return result;
         }
 
-        /// <summary>The same outline as a record beside the timeline, for the source values of a loft that is refused.</summary>
+        /// <summary>
+        /// The curves around a face, with those around its holes, as a record beside the timeline. A refused loft keeps
+        /// this in its source values, so it holds faces that an exported loft can't start from, too.
+        /// </summary>
         public static JObj FaceRecord(LoftFace face)
         {
             SketchBuilder sketch = new SketchBuilder("face", "face", false);
-            Outline(face, sketch, "a section");
+            Draw(face, delegate {
+                foreach (LoftEdge edge in face.Edges)
+                    if (edge.Start == null && edge.Center == null)
+                        throw Refuse("a section", "is a face with an edge that isn't a line, an arc, or a circle");
+                return face.Edges;
+            }, sketch, new Loop(true), "a section");
             JObj built = sketch.Build(), record = new JObj();
             foreach (string field in new[] { "plane", "lines", "arcs", "circles" }) record.Add(field, built.Get(field));
             return new JObj().Add("face", record);
+        }
+
+        /// <summary>A name no sketch of the part has. SolidCraft finds a loft's sketch by its name.</summary>
+        public static string FreeName(string wanted, ICollection<string> taken)
+        {
+            string name = wanted;
+            for (int i = 2; taken.Contains(name); i++) name = wanted + " (" + i + ")";
+            return name;
         }
 
         /// <summary>
