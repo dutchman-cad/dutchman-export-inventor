@@ -1423,6 +1423,13 @@
             }
           ]
         },
+        "measure_from": {
+          "enum": [
+            "entry_face",
+            "position"
+          ],
+          "description": "Where a distance extent and a counterbore's depth start: at the face the hole enters (the default), or at the position itself, which may then lie above that face or inside the body."
+        },
         "tip_angle_deg": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -1466,6 +1473,20 @@
             },
             "right_handed": {
               "type": "boolean"
+            },
+            "nominal_size": {
+              "type": "string",
+              "description": "The size alone, as the CAD program writes it. Recorded, not used when emitting."
+            },
+            "pitch_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Recorded, not used when emitting: the designation names the pitch."
+            },
+            "depth_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "How far the thread goes from where the hole starts. Left out when it runs the whole wall."
             }
           }
         }
@@ -1790,7 +1811,13 @@
             "faces",
             "designation",
             "modeled"
-          ]
+          ],
+          "properties": {
+            "standard": {
+              "type": "string",
+              "description": "The CAD program's name for the thread's standard. With it, a cosmetic thread is a label: its designation is the CAD program's, and it is left out with a note when SolidCraft doesn't take it."
+            }
+          }
         }
       }
     },

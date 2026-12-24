@@ -1478,9 +1478,106 @@ fn countersink_conical_bottom_is_preserved() {
     }
 }
 
+fn one_hole(extra: Value) -> Value {
+    let mut hole = json!({
+        "kind": "hole", "name": "Hole1", "positions": [[10,10,10]], "direction": [0,0,-1],
+        "diameter_mm": 5, "hole_type": "simple", "tip_angle_deg": 118,
+        "extent": {"type": "distance", "distance_mm": 6}
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        hole[key] = value.clone();
+    }
+    json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [hole]})
+}
+
+#[test]
+fn a_counterbore_keeps_its_drill_point_and_where_it_is_measured_from() {
+    let emitted = emit(&one_hole(json!({
+        "hole_type": "counterbore", "counterbore_diameter_mm": 10, "counterbore_depth_mm": 2,
+        "measure_from": "position"
+    })))
+    .unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let hole = &emitted.script["commands"][0]["params"];
+    assert_eq!(hole["type"], "counterbore");
+    assert_eq!(hole["tip_angle"], 118.0);
+    assert_eq!(hole["measure_from"], "position");
+
+    let emitted = emit(&one_hole(json!({"measure_from": "axis"}))).unwrap();
+    assert!(emitted.warnings[0].contains("measure_from"));
+    assert!(emitted.script["commands"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_tapped_hole_keeps_its_cut_diameter_and_names_its_thread() {
+    let thread = |standard: &str, designation: &str| {
+        json!({"thread": {"modeled": false, "standard": standard, "designation": designation,
+            "class": "6H", "right_handed": false, "depth_mm": 4.0}})
+    };
+    for (standard, designation, written) in [
+        ("ISO Metric profile", "M6x1", "M6x1"),
+        ("ANSI Unified Screw Threads", "10-24 UNC", "#10-24 UNC"),
+        ("ANSI Unified Screw Threads", "1/4-20 UNC", "1/4-20 UNC"),
+    ] {
+        let emitted = emit(&one_hole(thread(standard, designation))).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let hole = &emitted.script["commands"][0]["params"];
+        assert_eq!(hole["diameter"], 5.0);
+        assert_eq!(hole["thread"], written);
+        assert_eq!(hole["thread_class"], "6H");
+        assert_eq!(hole["hand"], "left");
+        assert_eq!(hole["thread_depth"], 4.0);
+        assert!(hole.get("modeled").is_none());
+    }
+    let emitted = emit(&one_hole(thread("ISO Pipe Threads", "G1/4"))).unwrap();
+    assert!(emitted.warnings[0].starts_with("Info: Hole1") && emitted.warnings[0].contains("G1/4"));
+    let hole = &emitted.script["commands"][0]["params"];
+    assert_eq!(hole["diameter"], 5.0);
+    assert!(hole.get("thread").is_none());
+}
+
+#[test]
+fn a_thread_label_is_written_as_solidcraft_names_it_or_left_out_with_a_note() {
+    let model = |standard: &str, faces: Value| {
+        json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [
+            {"kind": "thread", "id": "t", "name": "Thread1", "parameters": {"standard": standard,
+             "designation": "M10x1.5", "class": "6g", "hand": "left", "modeled": false,
+             "length": 12.0, "offset": 3.0, "from": [0, 0, 20], "faces": faces}}]})
+    };
+    // Without a body the one cylinder is found by its point.
+    let emitted = emit(&model(
+        "ISO Metric profile",
+        json!([{"point": [5, 0, 10]}]),
+    ))
+    .unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let command = &emitted.script["commands"][0];
+    assert_eq!(command["command"], "solid.thread");
+    let label = &command["params"];
+    assert_eq!(label["face"], json!([5, 0, 10]));
+    assert_eq!(label["name"], "Thread1");
+    assert_eq!(label["modeled"], false);
+    assert_eq!(label["length"], 12.0);
+    assert_eq!(label["offset"], 3.0);
+    assert!(label.get("faces").is_none() && label.get("standard").is_none());
+
+    for (standard, faces) in [
+        ("ISO Pipe Threads", json!([{"point": [5, 0, 10]}])),
+        (
+            "ISO Metric profile",
+            json!([{"point": [5, 0, 10]}, {"point": [-5, 0, 10]}]),
+        ),
+    ] {
+        let emitted = emit(&model(standard, faces)).unwrap();
+        assert!(emitted.script["commands"].as_array().unwrap().is_empty());
+        assert_eq!(emitted.warnings.len(), 1);
+        assert!(emitted.warnings[0].starts_with("Info: Thread1"));
+    }
+}
+
 #[test]
 fn unsupported_hole_bottoms_refuse_by_name() {
-    for (kind, angle) in [("counterbore", 118), ("simple", 0), ("simple", 181)] {
+    for (kind, angle) in [("counterbore", 0), ("simple", 0), ("simple", 181)] {
         let model = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [{
             "kind": "hole", "name": "BlindHole", "positions": [[0,0,10]],
             "direction": [0,0,-1], "diameter_mm": 6, "hole_type": kind,
@@ -1490,12 +1587,7 @@ fn unsupported_hole_bottoms_refuse_by_name() {
         assert_eq!(emitted.warnings.len(), 1);
         let warning = &emitted.warnings[0];
         assert!(warning.contains("BlindHole"), "{warning}");
-        let reason = if kind == "counterbore" {
-            "conical bottom"
-        } else {
-            "invalid tip_angle_deg"
-        };
-        assert!(warning.contains(reason), "{warning}");
+        assert!(warning.contains("invalid tip_angle_deg"), "{warning}");
         assert!(emitted.script["commands"].as_array().unwrap().is_empty());
     }
 }

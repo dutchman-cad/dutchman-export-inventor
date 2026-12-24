@@ -192,7 +192,8 @@ namespace Dutchman.Export.Inv
             string[] emitArgs = cli != null && cli.Problem == null
                 ? new string[] { "emit", r.ModelPath, "-o", r.ScriptPath, "--solidcraft-cli", cli.Path }
                 : new string[] { "emit", r.ModelPath, "-o", r.ScriptPath };
-            int code = Run(program, emitArgs, out err, 120000);
+            // Emit tries a script with cosmetic threads in SolidCraft, so it can take as long as a build.
+            int code = Run(program, emitArgs, out err, 600000);
             if (code != 0)
             {
                 r.Messages.Add("emit failed: " + err.Trim());

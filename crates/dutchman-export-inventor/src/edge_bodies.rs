@@ -41,6 +41,8 @@ pub fn name(commands: &mut Vec<Value>, single: &[String]) {
             let body = match kind.as_str() {
                 "solid.hole" => "targets",
                 "solid.fillet" | "solid.chamfer" => "body",
+                // A thread that names no body says where its cylinder is with `face`.
+                "solid.thread" if command["params"].get("face").is_some() => "faces",
                 _ => "",
             };
             if others && !body.is_empty() && command["params"].get(body).is_none() {
@@ -107,8 +109,15 @@ impl Part {
                     command["params"]["targets"] = json!([body]);
                 }
             }
-            "solid.shell" | "solid.draft" | "solid.thread" | "solid.offset_face"
-            | "sheet.manage_rules" => {}
+            "solid.thread" => {
+                let known = self.body.as_ref().filter(|_| !self.uncertain);
+                if let (Some(body), Some(params)) = (known, command["params"].as_object_mut()) {
+                    if let Some(point) = params.remove("face") {
+                        params.insert("faces".into(), json!([{"body": body, "point": point}]));
+                    }
+                }
+            }
+            "solid.shell" | "solid.draft" | "solid.offset_face" | "sheet.manage_rules" => {}
             "solid.extrude" | "solid.revolve" | "solid.sweep" | "solid.loft" => {
                 let operation = command["params"]["operation"].as_str().unwrap_or("new");
                 if operation != "join" && operation != "cut" {
@@ -179,6 +188,23 @@ mod tests {
             fillet(),
         ];
         assert_eq!(fillet_bodies(script), ["Body1 (first)", "Body1 (second)"]);
+    }
+
+    #[test]
+    fn a_thread_names_its_body_or_keeps_its_point() {
+        let thread =
+            || json!({"command": "solid.thread", "params": {"face": [5, 0, 10], "modeled": false}});
+        for (body, wanted) in [
+            (
+                Some("Body1 (first)"),
+                json!({"faces": [{"body": "Body1 (first)", "point": [5, 0, 10]}], "modeled": false}),
+            ),
+            (None, json!({"face": [5, 0, 10], "modeled": false})),
+        ] {
+            let mut script = vec![create("first"), extrude(body), thread()];
+            name(&mut script, &[]);
+            assert_eq!(script[2]["params"], wanted);
+        }
     }
 
     #[test]

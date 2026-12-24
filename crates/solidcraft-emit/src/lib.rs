@@ -1384,12 +1384,94 @@ fn emit_fillet(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     Ok(())
 }
 
-fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+/// The Unified threads that are named by a number instead of a size in inches. SolidCraft writes
+/// them with a "#": without it, "1-64" would be a size in inches.
+const NUMBER_SIZES: [&str; 21] = [
+    "0-80", "1-64", "1-72", "2-56", "2-64", "3-48", "3-56", "4-40", "4-48", "5-40", "5-44", "6-32",
+    "6-40", "8-32", "8-36", "10-24", "10-32", "12-24", "12-28", "12-32", "10-28",
+];
+
+/// SolidCraft's name for the size of a cosmetic thread, or None for a standard whose sizes it may
+/// not know by the CAD program's name for them.
+fn thread_size(thread: &Value) -> Option<String> {
+    let standard = str_of(thread, "standard")?;
+    if !["ISO Metric profile", "ANSI Unified Screw Threads"].contains(&standard) {
+        return None;
+    }
+    let designation = str_of(thread, "designation")?;
+    let numbered = standard == "ANSI Unified Screw Threads"
+        && NUMBER_SIZES.contains(&designation.split(' ').next().unwrap_or(""));
+    let sign = if numbered { "#" } else { "" };
+    Some(format!("{sign}{designation}"))
+}
+
+/// Whether a step only labels cylinders that already have their size: a cosmetic thread that states
+/// its standard. The shape doesn't depend on it, so it never costs a part its steps.
+fn is_thread_label(item: &Value) -> bool {
+    let params = &item["parameters"];
+    str_of(item, "kind") == Some("thread")
+        && params["modeled"].as_bool() == Some(false)
+        && params["standard"].is_string()
+}
+
+/// The parameters for a hole's cosmetic thread, or None when SolidCraft may not know its size.
+/// SolidCraft then only lists the thread; the hole keeps the diameter it is given.
+fn cosmetic_thread(thread: &Value) -> Option<Map<String, Value>> {
+    let mut p = Map::new();
+    p.insert("thread".into(), json!(thread_size(thread)?));
+    if let Some(class) = str_of(thread, "class").filter(|class| !class.is_empty()) {
+        p.insert("thread_class".into(), json!(class));
+    }
+    if thread.get("right_handed").and_then(Value::as_bool) == Some(false) {
+        p.insert("hand".into(), json!("left"));
+    }
+    if let Some(depth) = num_of(thread, "depth_mm") {
+        p.insert("thread_depth".into(), json!(depth));
+    }
+    Some(p)
+}
+
+/// A label's faces as `solid.thread` takes them. A face without a body is found by its point alone,
+/// which the command only does for a single one.
+fn label_faces(p: &mut Map<String, Value>) -> Result<(), String> {
+    let faces = p
+        .get("faces")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if faces.iter().all(|face| str_of(face, "body").is_some()) && !faces.is_empty() {
+        return Ok(());
+    }
+    let [face] = faces.as_slice() else {
+        return Err("a thread on several faces needs the body of each".into());
+    };
+    let point = face
+        .get("point")
+        .cloned()
+        .ok_or("its cylinder has no point")?;
+    p.remove("faces");
+    p.insert("face".into(), point);
+    Ok(())
+}
+
+fn emit_hole(
+    item: &Value,
+    out: &mut Vec<Value>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let name = need_str(item, "name", "hole")?;
     let what = format!("hole {name}");
+    let mut tapped = Map::new();
     if let Some(thread) = item.get("thread") {
         if thread.get("modeled").and_then(Value::as_bool) != Some(false) {
             return Err(format!("{what}: modeled or unknown tapped thread geometry"));
+        }
+        match cosmetic_thread(thread) {
+            Some(params) => tapped = params,
+            None => warnings.push(format!(
+                "Info: {name}: its cosmetic thread {} isn't carried over; the hole has the diameter it was cut with",
+                str_of(thread, "designation").unwrap_or("")
+            )),
         }
     }
     let positions = arr_of(item, "positions");
@@ -1413,12 +1495,7 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             if !angle.is_finite() || angle <= 0.0 || angle > 180.0 {
                 return Err(format!("{what}: invalid tip_angle_deg {angle}"));
             }
-            // Countersinks preserve drill tips; counterbores require flat bottoms.
-            if hole_type == "counterbore" && angle < 180.0 {
-                return Err(format!(
-                    "{what}: conical bottom for {hole_type} is unsupported"
-                ));
-            }
+            // Under a counterbore or countersink the drill point ends the narrow hole.
             p.insert("tip_angle".into(), json!(angle));
             if hole_type == "simple" && angle < 180.0 {
                 p.insert("type".into(), json!("drilled"));
@@ -1454,6 +1531,15 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
                     "depth".into(),
                     json!(need_num(extent, "distance_mm", &what)?),
                 );
+                match str_of(item, "measure_from") {
+                    None | Some("entry_face") => {}
+                    Some("position") => {
+                        p.insert("measure_from".into(), json!("position"));
+                    }
+                    Some(other) => {
+                        return Err(format!("{what}: unknown measure_from {other:?}"));
+                    }
+                }
             }
         }
         let hole_name = if positions.len() == 1 {
@@ -1462,6 +1548,7 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             format!("{name}_{}", i + 1)
         };
         p.insert("name".into(), json!(hole_name));
+        p.extend(tapped.clone());
         out.push(cmd("solid.hole", Value::Object(p)));
     }
     Ok(())
@@ -1601,8 +1688,24 @@ fn qualify_commands(commands: &[Value], id: u64, component: &str) -> Vec<Value> 
             }
             Value::Object(values) => {
                 for (key, value) in values {
-                    if !["command", "operation", "type", "unit", "quantity", "path"]
-                        .contains(&key.as_str())
+                    // A thread's size and its other words are no names either: a design can have a
+                    // parameter that is called M6.
+                    if ![
+                        "command",
+                        "operation",
+                        "type",
+                        "unit",
+                        "quantity",
+                        "path",
+                        "designation",
+                        "class",
+                        "thread",
+                        "thread_class",
+                        "hand",
+                        "extent",
+                        "measure_from",
+                    ]
+                    .contains(&key.as_str())
                     {
                         rewrite(value, names, parameters);
                     }
@@ -1724,6 +1827,8 @@ fn is_body_feature(command: &Value) -> bool {
         .iter()
         .any(|group| kind.starts_with(group))
         && kind != "sheet.manage_rules"
+        // A cosmetic thread is only a label, which can still be taken out of the script.
+        && !(kind == "solid.thread" && command["params"]["modeled"] == false)
 }
 
 /// The names of a part's features, which together hide all its bodies. A feature
@@ -2880,6 +2985,15 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                             .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
                         p.insert("sketch".into(), json!(sketch));
                     }
+                    if is_thread_label(item) {
+                        let size = thread_size(&item["parameters"]).ok_or_else(|| {
+                            "SolidCraft may not know a size of this standard".to_string()
+                        })?;
+                        label_faces(&mut p)?;
+                        p.insert("name".into(), json!(name));
+                        p.insert("designation".into(), json!(size));
+                        p.remove("standard");
+                    }
                     let command = if kind == "coil_native" { "coil" } else { kind };
                     commands.push(cmd(&format!("solid.{command}"), Value::Object(p)));
                 }
@@ -2887,7 +3001,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 "loft" | "rib" | "web" => emit_loft_wall(item, &sketches, &mut commands)?,
                 "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
-                "hole" => emit_hole(item, &mut commands)?,
+                "hole" => emit_hole(item, &mut commands, &mut warnings)?,
                 // Sketches carry evaluated frames; no standalone plane command is needed.
                 "construction_plane" => {
                     need_val(item, "plane", "construction plane")?;
@@ -2996,6 +3110,13 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         if let Err(reason) = result {
             commands.truncate(checkpoint);
             named_bodies = body_checkpoint;
+            if is_thread_label(item) {
+                warnings.push(format!(
+                    "Info: {name}: the label of its cosmetic thread {} isn't carried over; the cylinder keeps its diameter: {reason}",
+                    str_of(&item["parameters"], "designation").unwrap_or("")
+                ));
+                continue;
+            }
             warnings.push(format!("{kind} {name}: {reason}; skipped"));
         } else {
             for c in &commands[checkpoint..] {

@@ -4,6 +4,7 @@
 
 mod edge_bodies;
 mod install;
+mod threads;
 mod validate;
 
 use clap::{Parser, Subcommand};
@@ -46,7 +47,7 @@ enum Cmd {
         model: PathBuf,
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
-        /// SolidCraft executable selection retained for compatibility; build probes its schema.
+        /// Path to solidcraft-cli, to try the cosmetic threads with. Without it they are left out.
         #[arg(long)]
         solidcraft_cli: Option<PathBuf>,
     },
@@ -142,22 +143,29 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     Ok(here.join(path))
 }
 
-fn run_emit(model: &Path, output: &Path, _cli: Option<PathBuf>) -> Result<(), String> {
+fn write_script(script: &Value, output: &Path) -> Result<(), String> {
+    let mut text = serde_json::to_string_pretty(script).map_err(|e| e.to_string())?;
+    text.push('\n');
+    std::fs::write(output, text).map_err(|e| format!("cannot write {}: {e}", output.display()))
+}
+
+fn run_emit(model: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
     let model = read_json(model)?;
     let mut emitted = solidcraft_emit::emit(&model)?;
     if let Some(commands) = emitted.script["commands"].as_array_mut() {
         edge_bodies::name(commands, &emitted.single_body_parts);
     }
     write_sidecars(&mut emitted, output)?;
+    let save = |script: &Value| write_script(script, output);
+    let notes = threads::settle(&mut emitted.script, cli.as_deref(), output, save)?;
+    emitted.infos.extend(notes);
     for note in &emitted.infos {
         eprintln!("warning: {note}");
     }
     for w in &emitted.warnings {
         eprintln!("warning: {w}");
     }
-    let mut text = serde_json::to_string_pretty(&emitted.script).map_err(|e| e.to_string())?;
-    text.push('\n');
-    std::fs::write(output, text).map_err(|e| format!("cannot write {}: {e}", output.display()))
+    write_script(&emitted.script, output)
 }
 
 fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
