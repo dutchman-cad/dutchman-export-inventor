@@ -5,15 +5,17 @@ namespace Dutchman.Export.Inv
     internal static class StoredBodyTransfer
     {
         internal static void Add(dynamic transientObjects, dynamic transientBRep,
-            dynamic baseFeatures, object storedBody)
+            dynamic baseFeatures, object storedBody, object solidOutput)
         {
-            // Copy accepts a SurfaceBody; ObjectCollection.Add accepts that copy.
-            // NonParametricBaseFeatures.Add accepts the collection, not a body or
-            // a NonParametricBaseFeatureDefinition. No linked definition is needed.
+            // A transient copy goes in through a definition: Inventor 2016 refuses it
+            // in NonParametricBaseFeatures.Add. No linked definition is needed.
             object copy = transientBRep.Copy(storedBody);
             dynamic entities = transientObjects.CreateObjectCollection();
             entities.Add(copy);
-            baseFeatures.Add(entities);
+            dynamic definition = baseFeatures.CreateDefinition();
+            definition.BRepEntities = entities;
+            definition.OutputType = (dynamic)solidOutput;
+            baseFeatures.AddByDefinition(definition);
         }
     }
 }

@@ -226,6 +226,18 @@ namespace Dutchman.Export.Inv
                 }
             }
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+            operation = "AssemblyComponentDefinition.Features enumeration"; Progress.Report(operation);
+            try
+            {
+                dynamic owner = def;
+                foreach (dynamic feature in owner.Features)
+                    if (!feature.Suppressed) refusals.Add(AssemblyFeature.Refusal(path, (string)feature.Name));
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException || ex is System.Runtime.InteropServices.COMException)) throw;
+                refusals.Add(AssemblyFeature.Refusal(path, "assembly features unreadable (" + ex.Message + ")"));
+            }
             var result = new JArr();
             foreach (dynamic occ in resolved ?? (System.Collections.IEnumerable)ExpandedOccurrences(def))
             {

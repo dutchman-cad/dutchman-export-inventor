@@ -1274,7 +1274,8 @@ namespace Dutchman.Export
             return body;
         }
 
-        public static JObj Root(string appVersion, string document, JArr parameters, JArr timeline, JArr bodies, IList<string> warnings, JArr workGeometry)
+        public static JObj Root(string appVersion, string document, JArr parameters, JArr timeline, JArr bodies, IList<string> warnings, JArr workGeometry,
+            JArr replacedTimeline = null)
         {
             JArr w = new JArr();
             foreach (string s in warnings) w.Add(s);
@@ -1282,6 +1283,8 @@ namespace Dutchman.Export
                 .Add("source", new JObj().Add("app", "inventor").Add("app_version", appVersion).Add("document", document).Add("up_axis", "Y"))
                 .Add("units", "mm").Add("require_complete_timeline", true).Add("parameters", parameters).Add("timeline", timeline).Add("bodies", bodies).Add("warnings", w);
             if (workGeometry != null && workGeometry.Count > 0) root.Add("work_geometry", workGeometry);
+            // For readers only: the steps that a stored shape stands for. Nothing is built from them.
+            if (replacedTimeline != null && replacedTimeline.Count > 0) root.Add("replaced_timeline", replacedTimeline);
             return root;
         }
 
