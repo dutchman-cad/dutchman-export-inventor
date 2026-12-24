@@ -1821,6 +1821,9 @@ namespace Dutchman.Export.Inv
                 object info = ThreadChamferCompatibility.Read(name + ": ThreadFeature", f, "ThreadInfo", "ThreadInformation");
                 string designation = Convert.ToString(ThreadChamferCompatibility.Read(name + ": ThreadFeature.ThreadInfo", info,
                     "ThreadDesignation", "Designation"), System.Globalization.CultureInfo.InvariantCulture);
+                Func<string, object> read = delegate(string member) { return Property(info, member); };
+                string standard = HoleThread.Text(HoleThread.First(read, "ThreadType"));
+                HoleThread.RefuseTaper(EntityTypeName(info), standard, designation);
                 // Inventor ThreadFeature is cosmetic. A release exposing a modeled flag must
                 // not silently have that flag discarded; modeled geometry needs a full profile.
                 bool modeled = false;
@@ -1842,16 +1845,26 @@ namespace Dutchman.Export.Inv
                 }
                 if (face == null || !(face.Geometry is Cylinder))
                     throw new UnsupportedException(name + ": ThreadFeature.ThreadedFace: cylindrical face required");
-                // Restrict to the sole replay body, whose identity is established by the
-                // primitive readers. Multi-body source names are not replay identifiers.
-                int solids = 0;
-                foreach (SurfaceBody body in _partDefinition.SurfaceBodies) if (body.IsSolid) solids++;
-                if (solids != 1) throw new UnsupportedException(name + ": ThreadFeature: unique replay body required");
-                Point p = face.PointOnFace;
-                JObj thread = ThreadChamferCompatibility.Thread(_ctx.NextId(), name, suppressed, designation,
-                    modeled, "Body1", new[] { p.X, p.Y, p.Z });
-                if (thread == null) _ctx.Warn(ThreadChamferCompatibility.CosmeticLoss(name, designation));
-                return thread;
+                ThreadChamferCompatibility.RefuseModeled(name, modeled);
+                try
+                {
+                    object right = HoleThread.First(read, "RightHanded");
+                    if (!(right is bool)) throw new InvalidOperationException("ThreadInfo.RightHanded could not be read");
+                    ThreadRun run = ThreadRun.Read(delegate(string member) { return Property(f, member); }, delegate {
+                        double[] center;
+                        double radius;
+                        // Only how far along the axis it lies counts.
+                        return RoundEdge(Property(f, "StartEdge"), out center, out radius) ? center : null;
+                    });
+                    Point p = face.PointOnFace;
+                    return ThreadChamferCompatibility.Label(_ctx.NextId(), name, suppressed, standard, designation,
+                        HoleThread.Text(HoleThread.First(read, "Class", "ThreadClass")), (bool)right, new[] { p.X, p.Y, p.Z }, run);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _ctx.Warn(ThreadChamferCompatibility.CosmeticLoss(name, designation, ex.Message));
+                    return null;
+                }
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
@@ -3102,72 +3115,367 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadHole(HoleFeature f, string name, bool suppressed)
         {
-            if (f.PlacementType != HolePlacementTypeEnum.kSketchPlacementType) throw new UnsupportedException("HoleFeature.PlacementType " + f.PlacementType + ": linear, concentric, and on-point placement require an evaluated entry plane; only sketch placement is supported");
-            PlanarSketch sk = f.Sketch;
+            try { return ReadHoleValues(f, name, suppressed); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private JObj ReadHoleValues(HoleFeature f, string name, bool suppressed)
+        {
             string holeType;
+            bool spotface = false;
             switch (f.HoleType)
             {
                 case HoleTypeEnum.kDrilledHole: holeType = "simple"; break;
                 case HoleTypeEnum.kCounterBoreHole: holeType = "counterbore"; break;
                 case HoleTypeEnum.kCounterSinkHole: holeType = "countersink"; break;
                 default:
-                    if (f.HoleType.ToString() == "kSpotFaceHole") holeType = "counterbore";
-                    else throw new UnsupportedException("HoleFeature.HoleType " + f.HoleType);
+                    spotface = f.HoleType.ToString() == "kSpotFaceHole";
+                    if (!spotface) throw new UnsupportedException("HoleFeature.HoleType " + f.HoleType);
+                    holeType = "counterbore";
                     break;
             }
             CheckBooleanBodyScope("cut");
-            if (f.Tapped) throw new UnsupportedException("a tapped hole requires thread geometry that is not translated");
+            List<HoleFace> faces = HoleFaces(f);
 
-            List<double[]> positions = new List<double[]>();
-            foreach (object o in f.HoleCenterPoints)
+            // Where the holes start, and the way Inventor calls positive.
+            bool onSketch = f.PlacementType == HolePlacementTypeEnum.kSketchPlacementType;
+            List<double[]> starts = new List<double[]>();
+            double[] positive;
+            if (onSketch)
             {
-                SketchPoint sp = o as SketchPoint;
-                if (sp == null) throw new UnsupportedException("a hole center that is not a sketch point");
-                Point p = sp.Geometry3d;
-                positions.Add(new double[] { p.X, p.Y, p.Z });
+                foreach (object o in f.HoleCenterPoints)
+                {
+                    SketchPoint sp = o as SketchPoint;
+                    if (sp == null) throw new UnsupportedException("a hole center that is not a sketch point");
+                    Point p = sp.Geometry3d;
+                    starts.Add(new double[] { p.X, p.Y, p.Z });
+                }
+                double[] normal = SketchNormal(f.Sketch);
+                if (InventorNormalFlipped(f.Sketch)) normal = Geo.Negate(normal);
+                // For a hole, Inventor's positive direction runs into the material, against the sketch normal that points out of the face.
+                positive = Geo.Negate(normal);
             }
-            double[] normal = SketchNormal(sk);
-            if (InventorNormalFlipped(sk)) normal = Geo.Negate(normal);
-            string dir;
-            JObj extent;
-            if (f.ExtentType == PartFeatureExtentEnum.kThroughAllExtent)
+            else
             {
-                dir = Direction(((ThroughAllExtent)f.Extent).Direction);
-                extent = new JObj().Add("type", "through_all");
+                HolePlacement placed = ReadHolePlacement(f, faces);
+                starts.Add(placed.Start);
+                positive = placed.Direction;
             }
-            else if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+
+            double headDiameter = 0, headDepth = 0, headAngle = 0;
+            if (spotface)
             {
-                DistanceExtent de = (DistanceExtent)f.Extent;
-                dir = Direction(de.Direction);
-                extent = new JObj().Add("type", "distance").Add("distance_mm", Units.CmToMm(Math.Abs((double)de.Distance.Value)));
+                headDiameter = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDiameter", "CBoreDiameter"), "Value"));
+                headDepth = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDepth", "CBoreDepth"), "Value"));
+                // A spotface without a depth only touches the face.
+                if (headDepth <= HoleShape.Tol) holeType = "simple";
+            }
+            else if (holeType == "counterbore") { headDiameter = (double)f.CBoreDiameter.Value; headDepth = (double)f.CBoreDepth.Value; }
+            else if (holeType == "countersink") { headDiameter = (double)f.CSinkDiameter.Value; headAngle = (double)f.CSinkAngle.Value; }
+
+            double[] direction = positive;
+            double depth = Double.NaN; // stays so for a hole through all
+            double tip = 180;
+            bool bothWays = false, fromPosition = false;
+            string extentType = f.ExtentType.ToString();
+            List<HoleShape> shapes;
+            if (extentType == "kThroughAllExtent" || extentType == "kDistanceExtent")
+            {
+                bool through = extentType == "kThroughAllExtent";
+                string dir = Direction(through ? ((ThroughAllExtent)f.Extent).Direction : ((DistanceExtent)f.Extent).Direction);
+                if (!through) depth = Math.Abs((double)((DistanceExtent)f.Extent).Distance.Value);
+                bothWays = dir == "symmetric";
+                if (bothWays && holeType != "simple")
+                    throw new UnsupportedException("HoleFeature: a " + (spotface ? "spotface" : holeType) + " in two directions: on which side its wider part lies is not known");
+                if (onSketch && dir == "negative") direction = Geo.Negate(positive);
+                if (bothWays)
+                {
+                    double half = through ? HoleReach(starts) : depth / 2;
+                    starts = MovedStarts(starts, direction, -half);
+                    depth = 2 * half;
+                    shapes = HoleShapes(starts, direction, faces);
+                    fromPosition = true;
+                    if (!through)
+                    {
+                        HoleEnds ends = HoleEnds.Confirm(depth, shapes, "half its distance on each side");
+                        if (Units.RadToDeg(ends.TipAngle) < 180)
+                            throw new UnsupportedException("HoleFeature: a drill point in two directions: which end has it is not known");
+                        foreach (HoleShape shape in shapes)
+                            if (shape.Start < -HoleShape.Tol) throw new UnsupportedException("HoleFeature: the hole goes past half its distance");
+                        WarnHoleStart(name, suppressed, starts, direction);
+                    }
+                }
+                else
+                {
+                    shapes = HoleShapes(starts, direction, faces);
+                    // The faces are the proof: in a mirrored part the sketch can state the other side.
+                    if (shapes.Exists(delegate(HoleShape s) { return s.Behind; })
+                        && shapes.TrueForAll(delegate(HoleShape s) { return s.Behind || Double.IsNaN(s.End); }))
+                    {
+                        direction = Geo.Negate(direction);
+                        shapes = HoleShapes(starts, direction, faces);
+                    }
+                    if (!through)
+                    {
+                        tip = HoleCompatibility.TipAngleDegrees(f);
+                        if (spotface && holeType != "simple") depth = HoleEnds.SpotFaceDepth(depth, headDepth, shapes);
+                        fromPosition = HoleEnds.FromPosition(shapes);
+                    }
+                    else if (HoleEnds.StartsApart(shapes))
+                    {
+                        // SolidCraft drills through all only from a point on a face.
+                        depth = HoleReach(starts);
+                        fromPosition = true;
+                    }
+                    WarnHoleStart(name, suppressed, starts, direction);
+                }
+            }
+            else if (extentType == "kToExtent" || extentType == "kFromToExtent")
+            {
+                double from = 0;
+                object to;
+                if (extentType == "kToExtent") to = ExtrusionTarget(f.Extent);
+                else
+                {
+                    from = HoleTargetDepth(ExtrusionInput(f.Extent, "FromFace", "FromEntity", "FromPlane"), starts, positive, "the face the hole starts at");
+                    to = ExtrusionInput(f.Extent, "ToFace", "ToEntity", "ToPlane");
+                }
+                depth = HoleTargetDepth(to, starts, positive, "the face the hole ends at") - from;
+                starts = MovedStarts(starts, positive, from);
+                if (onSketch && depth < 0) { depth = -depth; direction = Geo.Negate(positive); }
+                shapes = HoleShapes(starts, direction, faces);
+                HoleEnds ends = HoleEnds.Confirm(depth, shapes, "the face it is drilled to");
+                depth = ends.Depth;
+                tip = Units.RadToDeg(ends.TipAngle);
+                fromPosition = HoleEnds.FromPosition(shapes);
+                WarnHoleStart(name, suppressed, starts, direction);
             }
             else throw new UnsupportedException("the hole extent type " + f.ExtentType + " is not supported");
-            if (dir == "symmetric") throw new UnsupportedException("a symmetric hole");
-            // For a hole, Inventor's positive direction runs into the material, against the sketch normal that points out of the face.
-            double[] direction = dir == "positive" ? Geo.Negate(normal) : normal;
+            if (holeType == "countersink" && HoleEnds.CountersinkApart(shapes, headDiameter, headAngle))
+                throw new UnsupportedException("HoleFeature: a countersink whose point is away from the face it enters");
 
-            double cbd = 0, cbh = 0, csd = 0, csa = 0;
-            if (holeType == "counterbore")
+            double diameter = f.Tapped ? 2 * HoleThread.CutRadius(shapes) : (double)f.HoleDiameter.Value;
+            JObj extent = Double.IsNaN(depth) ? new JObj().Add("type", "through_all")
+                : new JObj().Add("type", "distance").Add("distance_mm", Units.CmToMm(depth));
+            JObj hole = ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, starts, direction, diameter, extent,
+                headDiameter, headDepth, headDiameter, headAngle);
+            if (!Double.IsNaN(depth))
             {
-                if (f.HoleType.ToString() == "kSpotFaceHole")
-                {
-                    try
-                    {
-                        cbd = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDiameter", "CBoreDiameter"), "Value"));
-                        cbh = Convert.ToDouble(HoleCompatibility.Read(HoleCompatibility.Read(f, "SpotFaceDepth", "CBoreDepth"), "Value"));
-                    }
-                    catch (Exception ex) { throw new UnsupportedException(ex.Message); }
-                }
-                else { cbd = (double)f.CBoreDiameter.Value; cbh = (double)f.CBoreDepth.Value; }
+                hole.Add("tip_angle_deg", tip);
+                if (fromPosition) hole.Add("measure_from", "position");
             }
-            if (holeType == "countersink") { csd = (double)f.CSinkDiameter.Value; csa = (double)f.CSinkAngle.Value; }
-            JObj hole = ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
-            if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
+            if (f.Tapped)
             {
-                try { hole.Add("tip_angle_deg", HoleCompatibility.TipAngleDegrees(f, holeType)); }
-                catch (Exception ex) { throw new UnsupportedException(ex.Message); }
+                JObj thread = ReadTap(f, name, holeType == "simple");
+                if (thread != null) hole.Add("thread", thread);
             }
+            else NoteClearance(f, name, diameter);
             return hole;
+        }
+
+        private JObj ReadTap(HoleFeature f, string name, bool plain)
+        {
+            object tap = HoleThread.First(delegate(string member) { return Property(f, member); }, "TapInfo");
+            Func<string, object> read = delegate(string member) { return Property(tap, member); };
+            HoleThread.RefuseTaper(tap == null ? null : EntityTypeName(tap),
+                HoleThread.Text(HoleThread.First(read, "ThreadType")), HoleThread.Text(HoleThread.First(read, "ThreadDesignation")));
+            return HoleThread.Tapped(name, read, delegate(string member) { return Property(f, member); }, plain, _ctx.Warn);
+        }
+
+        private void NoteClearance(HoleFeature f, string name, double diameter)
+        {
+            object clearance = HoleThread.First(delegate(string member) { return Property(f, member); }, "ClearanceInfo");
+            if (clearance == null) return;
+            string note = HoleThread.ClearanceNote(name, delegate(string member) {
+                object value = Property(clearance, member);
+                return member == "FastenerFitType" ? EnumName(value, "FastenerFitTypeEnum") : value; }, diameter);
+            if (note != null) _ctx.Warn(note);
+        }
+
+        /// <summary>
+        /// The round faces the hole left in the finished part. Empty when one of them can't be read: the others alone
+        /// could show a hole that is too short or too narrow.
+        /// </summary>
+        private static List<HoleFace> HoleFaces(HoleFeature f)
+        {
+            List<HoleFace> found = new List<HoleFace>();
+            try
+            {
+                object faces = Property(f, "Faces");
+                int count = CountOf(faces);
+                for (int i = 1; i <= count; i++)
+                {
+                    object face = Indexed(faces, i), geometry = Property(face, "Geometry");
+                    string surface = EnumName(Property(face, "SurfaceType"), "SurfaceTypeEnum");
+                    if (surface != "kCylinderSurface" && surface != "kConeSurface") continue;
+                    HoleFace one = new HoleFace();
+                    one.Cone = surface == "kConeSurface";
+                    one.Point = Coordinates((Point)Property(geometry, "BasePoint"));
+                    one.Axis = Coordinates((UnitVector)Property(geometry, "AxisVector"));
+                    if (one.Cone) one.HalfAngle = Convert.ToDouble(Property(geometry, "HalfAngle"));
+                    else one.Radius = Convert.ToDouble(Property(geometry, "Radius"));
+                    object edges = Property(face, "Edges");
+                    int edgeCount = CountOf(edges);
+                    for (int k = 1; k <= edgeCount; k++)
+                    {
+                        double[] center;
+                        double radius;
+                        if (RoundEdge(Indexed(edges, k), out center, out radius)) one.AddRim(center, radius);
+                        else one.OtherEdges = true;
+                    }
+                    found.Add(one);
+                }
+                return found;
+            }
+            catch (Exception) { return new List<HoleFace>(); }
+        }
+
+        // Only a circle and an arc have both a center and a radius.
+        private static bool RoundEdge(object edge, out double[] center, out double radius)
+        {
+            center = null;
+            radius = 0;
+            try
+            {
+                object geometry = Property(edge, "Geometry");
+                center = Coordinates((Point)Property(geometry, "Center"));
+                radius = Convert.ToDouble(Property(geometry, "Radius"));
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static List<HoleShape> HoleShapes(List<double[]> starts, double[] direction, List<HoleFace> faces)
+        {
+            List<HoleShape> shapes = new List<HoleShape>();
+            foreach (double[] start in starts) shapes.Add(HoleShape.At(start, direction, faces));
+            return shapes;
+        }
+
+        private static List<double[]> MovedStarts(List<double[]> starts, double[] direction, double by)
+        {
+            List<double[]> moved = new List<double[]>();
+            foreach (double[] start in starts) moved.Add(HoleShape.Move(start, direction, by));
+            return moved;
+        }
+
+        private double HoleReach(List<double[]> starts)
+        {
+            double[] lo = { Double.PositiveInfinity, Double.PositiveInfinity, Double.PositiveInfinity };
+            double[] hi = { Double.NegativeInfinity, Double.NegativeInfinity, Double.NegativeInfinity };
+            foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+            {
+                if (!body.IsSolid) continue;
+                Box box = body.RangeBox;
+                double[] min = Coordinates(box.MinPoint), max = Coordinates(box.MaxPoint);
+                for (int i = 0; i < 3; i++) { lo[i] = Math.Min(lo[i], min[i]); hi[i] = Math.Max(hi[i], max[i]); }
+            }
+            return HoleEnds.Reach(starts, lo, hi);
+        }
+
+        private void WarnHoleStart(string name, bool suppressed, List<double[]> starts, double[] direction)
+        {
+            if (suppressed) return;
+            string note = HoleEnds.CheckStart(name, starts, direction, PlaceInBodies);
+            if (note != null) _ctx.Warn(note);
+        }
+
+        /// <summary>Whether a point lies inside, on, or outside the part's solids.</summary>
+        private string PlaceInBodies(double[] point)
+        {
+            Point at = _tg.CreatePoint(point[0], point[1], point[2]);
+            string place = "outside";
+            foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+            {
+                if (!body.IsSolid) continue;
+                object value = body.GetType().InvokeMember("IsPointInside",
+                    System.Reflection.BindingFlags.InvokeMethod | System.Reflection.BindingFlags.GetProperty, null, body, new object[] { at, true });
+                string where = EnumName(value, "ContainmentEnum");
+                if (where == "kInsideContainment") return "inside";
+                if (where == "kOnContainment") place = "on";
+                else if (where != "kOutsideContainment") return "IsPointInside gives " + where;
+            }
+            return place;
+        }
+
+        /// <summary>How far a face, plane, or point that ends a hole is from its starts.</summary>
+        private double HoleTargetDepth(object entity, List<double[]> starts, double[] direction, string what)
+        {
+            Vertex vertex = entity as Vertex;
+            WorkPoint workPoint = entity as WorkPoint;
+            if (vertex != null || workPoint != null)
+                return HoleEnds.ToPlane(starts, direction, Coordinates(vertex != null ? vertex.Point : WorkPointGeometry(workPoint)), direction, what);
+            Plane plane = FlatEntity(entity, what);
+            return HoleEnds.ToPlane(starts, direction, Coordinates(plane.RootPoint), Coordinates(plane.Normal), what);
+        }
+
+        private static Plane FlatEntity(object entity, string what)
+        {
+            WorkPlane work = entity as WorkPlane;
+            if (work != null) return WorkPlaneGeometry(work);
+            Face face = entity as Face;
+            Plane plane = face == null ? null : face.Geometry as Plane;
+            if (plane == null) throw new UnsupportedException("HoleFeature: " + what + " is not flat (" + EntityTypeName(entity) + ")");
+            return plane;
+        }
+
+        private HolePlacement ReadHolePlacement(HoleFeature f, List<HoleFace> faces)
+        {
+            string type = f.PlacementType.ToString();
+            object definition = HoleInput(f, "PlacementDefinition");
+            if (type.Contains("Linear"))
+            {
+                Plane plane = FlatEntity(HoleInput(definition, "Plane"), "its placement plane");
+                List<double[][]> edges = new List<double[][]>();
+                List<double> distances = new List<double>();
+                foreach (string which in new[] { "One", "Two" })
+                {
+                    double[] origin;
+                    double[] along = PatternVector(HoleInput(definition, "ReferenceEdge" + which), out origin);
+                    edges.Add(new[] { origin, along });
+                    distances.Add(ParameterValue(HoleInput(definition, "Distance" + which)));
+                }
+                return HolePlacement.Linear(Coordinates(plane.RootPoint), Coordinates(plane.Normal), edges, distances, faces);
+            }
+            if (type.Contains("Concentric"))
+            {
+                Plane plane = FlatEntity(HoleInput(definition, "Plane"), "its placement plane");
+                object reference = HoleInput(definition, "ConcentricReference");
+                double[] center;
+                double radius;
+                if (!RoundEdge(reference, out center, out radius))
+                {
+                    Face face = reference as Face;
+                    Cylinder cylinder = face == null ? null : face.Geometry as Cylinder;
+                    if (cylinder == null)
+                        throw new UnsupportedException("HoleFeature.PlacementDefinition.ConcentricReference: a round edge or a cylinder is required, not " + EntityTypeName(reference));
+                    double[] axis = Coordinates(cylinder.AxisVector);
+                    if (Math.Abs(Math.Abs(Geo.Dot(axis, Coordinates(plane.Normal))) - 1) > 1e-9)
+                        throw new UnsupportedException("HoleFeature.PlacementDefinition.ConcentricReference: the cylinder is slanted to the placement plane");
+                    center = Coordinates(cylinder.BasePoint);
+                }
+                return HolePlacement.Concentric(Coordinates(plane.RootPoint), Coordinates(plane.Normal), center, faces);
+            }
+            if (type.Contains("Point"))
+            {
+                WorkPoint work = HoleInput(definition, "Point") as WorkPoint;
+                if (work == null) throw new UnsupportedException("HoleFeature.PlacementDefinition.Point: a work point is required");
+                object toward = HoleInput(definition, "Direction");
+                double[] unused;
+                double[] along = toward is Face || toward is WorkPlane
+                    ? Coordinates(FlatEntity(toward, "its direction").Normal) : PatternVector(toward, out unused);
+                return HolePlacement.OnPoint(Coordinates(WorkPointGeometry(work)), along, faces);
+            }
+            throw new UnsupportedException("HoleFeature.PlacementType " + type + " is not supported");
+        }
+
+        private static object HoleInput(object source, string member)
+        {
+            object value;
+            try { value = Property(source, member); }
+            catch (Exception ex) { throw new UnsupportedException("HoleFeature: " + member + " could not be read: " + ex.Message); }
+            if (value == null) throw new UnsupportedException("HoleFeature: " + member + " could not be read: it is empty");
+            return value;
         }
 
         // ---- parameters, bodies, work geometry ----

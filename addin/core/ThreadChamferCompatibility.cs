@@ -42,27 +42,44 @@ namespace Dutchman.Export
             }
         }
 
-        public static string CosmeticLoss(string name, string designation)
+        public static string CosmeticLoss(string name, string designation, string why)
         {
-            return name + ": ThreadFeature: cosmetic thread " + designation
-                + " adds no solid geometry and is not replayed; the designation is recorded here as a loss";
+            return "Info: " + name + ": ThreadFeature: cosmetic thread " + designation
+                + " adds no solid geometry and is not replayed (" + why + "); the designation is recorded here as a loss";
         }
 
-        /// <summary>The thread's timeline item, or null for a cosmetic thread (a loss, not a failure).</summary>
-        public static JObj Thread(string id, string name, bool suppressed, string designation,
-            bool modeled, string body, double[] pointCm)
+        public static void RefuseModeled(string name, bool modeled)
         {
             if (modeled)
                 throw new InvalidOperationException(name + ": ThreadFeature.Modeled: modeled thread profile, handedness, and limits are not mapped exactly");
-            if (string.IsNullOrWhiteSpace(designation) || string.IsNullOrWhiteSpace(body)
-                || pointCm == null || pointCm.Length != 3)
-                throw new InvalidOperationException(name + ": ThreadFeature: designation and unique cylindrical face required");
-            foreach (double v in pointCm)
+        }
+
+        /// <summary>
+        /// The step that labels a cylinder with its cosmetic thread. It never changes the cylinder: SolidCraft sets a
+        /// face to its thread's size only for a modeled thread.
+        /// </summary>
+        public static JObj Label(string id, string name, bool suppressed, string standard, string designation,
+            string tolerance, bool rightHanded, double[] pointCm, ThreadRun run)
+        {
+            if (string.IsNullOrEmpty(standard) || string.IsNullOrEmpty(designation) || string.IsNullOrEmpty(tolerance))
+                throw new InvalidOperationException("ThreadInfo.ThreadType, ThreadDesignation, and Class are required");
+            JObj parameters = new JObj().Add("standard", standard).Add("designation", designation).Add("class", tolerance)
+                .Add("hand", rightHanded ? "right" : "left").Add("modeled", false)
+                .Add("faces", new JArr(new JObj().Add("point", FinitePoint(pointCm, "ThreadedFace"))));
+            if (!run.Full)
+                parameters.Add("length", Units.CmToMm(run.Length)).Add("offset", Units.CmToMm(run.Offset))
+                    .Add("from", FinitePoint(run.From, "StartEdge"));
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "thread").Add("suppressed", suppressed)
+                .Add("parameters", parameters);
+        }
+
+        private static JArr FinitePoint(double[] point, string member)
+        {
+            if (point == null || point.Length != 3) throw new InvalidOperationException("ThreadFeature." + member + ": a point is required");
+            foreach (double v in point)
                 if (double.IsNaN(v) || double.IsInfinity(v))
-                    throw new InvalidOperationException(name + ": ThreadFeature.ThreadedFace: non-finite point");
-            // A cosmetic thread adds no solid geometry (replaying it changed mass in P17e), so it
-            // has no timeline item: the caller records CosmeticLoss as a named model warning.
-            return null;
+                    throw new InvalidOperationException("ThreadFeature." + member + ": non-finite point");
+            return Units.Point3Mm(point[0], point[1], point[2]);
         }
     }
 }

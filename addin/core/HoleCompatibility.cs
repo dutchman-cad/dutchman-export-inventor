@@ -22,7 +22,8 @@ namespace Dutchman.Export
             throw new InvalidOperationException("HoleFeature: " + string.Join("; ", failures));
         }
 
-        public static double TipAngleDegrees(object feature, string holeType)
+        /// <summary>The included angle of the drill point, below any counterbore, spotface, or countersink; 180 is a flat bottom.</summary>
+        public static double TipAngleDegrees(object feature)
         {
             object flat = Read(feature, "FlatBottom", "FlatBottomed");
             if (!(flat is bool)) throw new InvalidOperationException("HoleFeature.FlatBottom/FlatBottomed: expected boolean");
@@ -33,9 +34,6 @@ namespace Dutchman.Export
             double degrees = Units.RadToDeg(radians);
             if (double.IsNaN(degrees) || double.IsInfinity(degrees) || degrees <= 0 || degrees >= 180)
                 throw new InvalidOperationException("HoleFeature.BottomTipAngle/DrillPointAngle/TipAngle: invalid included angle");
-            // The shared command supports conical bottoms only for the drilled variant.
-            if (holeType != "simple")
-                throw new InvalidOperationException("HoleFeature " + holeType + ": conical bottom is not represented by the shared hole command");
             return degrees;
         }
     }
