@@ -1460,6 +1460,41 @@ fn inventor_hole_variants_match_goldens() {
     check("box_blind_countersink");
 }
 
+/// A 40 x 30 x 20 mm block with one hole. Each volume is what the hole takes, worked out by hand:
+/// cylinders pi r^2 l, drill points pi r^3 / (3 tan(angle / 2)), and a countersink's frustum.
+#[test]
+fn hole_ends_and_heads_match_goldens_and_volumes_by_hand() {
+    use std::f64::consts::PI;
+    let point = |r: f64, degrees: f64| PI * r.powi(3) / (3.0 * (degrees / 2.0).to_radians().tan());
+    let cylinder = |r: f64, l: f64| PI * r * r * l;
+    for (name, taken) in [
+        (
+            "hole_counterbore_point",
+            cylinder(5.0, 2.0) + cylinder(2.5, 8.0) + point(2.5, 118.0),
+        ),
+        (
+            "hole_countersink_point",
+            PI * 2.5 / 3.0 * (25.0 + 12.5 + 6.25) + cylinder(2.5, 9.5) + point(2.5, 90.0),
+        ),
+        // 10 mm from 3 mm above the face.
+        ("hole_start_above_face", cylinder(3.0, 7.0)),
+        // Started 4 mm inside the block and extended back to its face.
+        (
+            "hole_start_extended",
+            cylinder(5.0, 7.0) + cylinder(2.5, 6.0),
+        ),
+        ("hole_axis_x", cylinder(3.0, 10.0) + point(3.0, 118.0)),
+        ("hole_two_directions", cylinder(3.0, 20.0)),
+        // A cosmetic thread takes nothing: the hole has the diameter it was cut with.
+        ("hole_tapped_length", cylinder(2.5, 12.0) + point(2.5, 118.0)),
+    ] {
+        check(name);
+        let model = read(repo_root().join(format!("tests/models/{name}.json")));
+        let volume = model["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        assert!((volume - (24000.0 - taken)).abs() < 1e-6, "{name}: {volume}");
+    }
+}
+
 #[test]
 fn countersink_conical_bottom_is_preserved() {
     let mut model = read(repo_root().join("tests/models/box_hole_countersink.json"));

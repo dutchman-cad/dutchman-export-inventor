@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Export more Inventor holes: spotfaces, drill points under a counterbore or countersink, holes to a face, between two faces, or in two directions, holes placed by edges or on a work point, and tapped and clearance holes. Threads of holes, shafts, and bores come over as cosmetic threads. See docs/inventor-holes.md.
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Keep every solid of a stored shape, including each lump of a body that has several. A part with more than one solid had no shape to fall back on.
 - Keep the finished shape of a part when a step that shapes its body is refused. The part arrived without that shape; the refused step is still named in the notes.

@@ -83,7 +83,12 @@ Read from the part, in feature order, with each sketch placed just before the fi
   two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
-- **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
+- **Hole**: drilled, counterbore, spotface, and countersink, with a drill point or a flat bottom. Placed on
+  sketch points, by distances from two edges, on a round edge, or on a work point. It goes to a depth, through
+  all, to a flat face, between two flat faces, or in two directions. A tapped hole keeps its thread as a
+  cosmetic one, and a note names the screw of a clearance hole. Tapered threads are refused by name.
+  See [holes and threads](docs/inventor-holes.md).
+- **Thread**: ISO metric and Unified threads on a shaft or in a bore, as cosmetic threads with their length and offset.
 - **Parameters**: user and model parameters with expression, value, and unit.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name, and the export keeps the plane, compute type, and mirrored features it read.

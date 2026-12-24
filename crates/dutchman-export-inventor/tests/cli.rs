@@ -4,13 +4,20 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
 
-const MODELS: [&str; 6] = [
+const MODELS: [&str; 13] = [
     "box",
     "revolve",
     "box_fillet",
     "box_hole",
     "box_counterbore",
     "assembly_hole",
+    "hole_counterbore_point",
+    "hole_countersink_point",
+    "hole_start_above_face",
+    "hole_start_extended",
+    "hole_axis_x",
+    "hole_two_directions",
+    "hole_tapped_length",
 ];
 
 fn bin() -> Command {

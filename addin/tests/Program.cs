@@ -123,16 +123,26 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing reference refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("Face1")
                 && ex.Message.Contains("Face:") && ex.Message.Contains("ReferenceFace"), "all reference probes named"); }
-            Check(ThreadChamferCompatibility.Thread("t", "Thread1", false, "10-32 UNF", false,
-                "Body1", new[] { 1.952158007, -1.418325814, 10.0 }) == null, "cosmetic thread has no timeline item");
-            string loss = ThreadChamferCompatibility.CosmeticLoss("Thread1", "10-32 UNF");
-            Check(loss.Contains("Thread1") && loss.Contains("10-32 UNF") && loss.Contains("cosmetic"), "cosmetic loss named");
-            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", true, "Body1", new[] { 1.0, 0.0, 0.5 });
-                Check(false, "modeled thread refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Thread1") && ex.Message.Contains("Modeled"), "modeled refusal named"); }
-            try { ThreadChamferCompatibility.Thread("t", "Thread1", false, "M20", false, "Body1", new[] { double.NaN, 0.0, 0.5 });
-                Check(false, "invalid thread point refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("ThreadedFace"), "invalid selector named"); }
+            ThreadRun whole = new ThreadRun { Full = true };
+            string label = W(ThreadChamferCompatibility.Label("t", "Thread1", false, "ISO Metric profile", "M10x1.5", "6g", false,
+                new[] { 0.5, 0.0, 1.0 }, whole));
+            Check(label.Contains("\"kind\":\"thread\"") && label.Contains("\"modeled\":false") && label.Contains("\"hand\":\"left\"")
+                && label.Contains("\"faces\":[{\"point\":[5,0,10]}]") && !label.Contains("length"), "full cosmetic thread: " + label);
+            var members = new Dictionary<string, object> { { "FullDepth", false }, { "ThreadDepth", new LimitParameter { Value = 1.2 } }, { "ThreadOffset", 0.3 } };
+            ThreadRun part = ThreadRun.Read(delegate(string m) { return members[m]; }, delegate { return new[] { 0.0, 0.0, 2.0 }; });
+            label = W(ThreadChamferCompatibility.Label("t", "Thread1", false, "ISO Metric profile", "M10x1.5", "6g", true, new[] { 0.5, 0.0, 1.0 }, part));
+            Check(label.Contains("\"length\":12") && label.Contains("\"offset\":3") && label.Contains("\"from\":[0,0,20]") && label.Contains("\"right\""), "partial thread: " + label);
+            Check(Refusal(delegate { ThreadRun.Read(delegate(string m) { return members[m]; }, delegate { return null; }); }).Contains("StartEdge"), "unread start edge named");
+            members["DirectionReversed"] = true;
+            Check(Refusal(delegate { ThreadRun.Read(delegate(string m) { return members[m]; }, delegate { return new[] { 0.0, 0.0, 2.0 }; }); }).Contains("DirectionReversed"), "reversed partial thread named");
+            members.Remove("ThreadDepth");
+            Check(Refusal(delegate { ThreadRun.Read(delegate(string m) { return members[m]; }, delegate { return null; }); }).Contains("ThreadDepth"), "unread length named");
+            string loss = ThreadChamferCompatibility.CosmeticLoss("Thread1", "10-32 UNF", "a reason");
+            Check(loss.StartsWith("Info: Thread1") && loss.Contains("10-32 UNF") && loss.Contains("cosmetic") && loss.Contains("a reason"), "cosmetic loss named");
+            string modeled = Refusal(delegate { ThreadChamferCompatibility.RefuseModeled("Thread1", true); });
+            Check(modeled.Contains("Thread1") && modeled.Contains("Modeled"), "modeled refusal named");
+            Check(Refusal(delegate { ThreadChamferCompatibility.Label("t", "Thread1", false, "ISO Metric profile", "M20", "6g", true,
+                new[] { double.NaN, 0.0, 0.5 }, whole); }).Contains("ThreadedFace"), "invalid selector named");
         }
 
         private static void ExtrudeTaperTests()
@@ -459,17 +469,171 @@ namespace Dutchman.Export.Tests
         }
         private static void HoleTests()
         {
-            Near(HoleCompatibility.TipAngleDegrees(new FlatHole(), "counterbore"), 180, "flat bottom");
-            Near(HoleCompatibility.TipAngleDegrees(new DrilledHole(), "simple"), 118, "parameter angle radians");
-            Near(HoleCompatibility.TipAngleDegrees(new LegacyHole(), "simple"), 90, "legacy angle fallback");
-            try { HoleCompatibility.TipAngleDegrees(new object(), "simple"); Check(false, "missing flat bottom refused"); }
+            Near(HoleCompatibility.TipAngleDegrees(new FlatHole()), 180, "flat bottom");
+            Near(HoleCompatibility.TipAngleDegrees(new DrilledHole()), 118, "parameter angle radians");
+            Near(HoleCompatibility.TipAngleDegrees(new LegacyHole()), 90, "legacy angle fallback");
+            try { HoleCompatibility.TipAngleDegrees(new object()); Check(false, "missing flat bottom refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlatBottom") && ex.Message.Contains("FlatBottomed"), "all flat probes named"); }
-            try { HoleCompatibility.TipAngleDegrees(new InvalidHole(), "simple"); Check(false, "invalid angle refused"); }
+            try { HoleCompatibility.TipAngleDegrees(new InvalidHole()); Check(false, "invalid angle refused"); }
             catch (InvalidOperationException) { Check(true, "invalid angle refused"); }
-            try { HoleCompatibility.TipAngleDegrees(new DrilledHole(), "countersink"); Check(false, "conical countersink refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("countersink"), "conical variant named"); }
             try { HoleCompatibility.Read(new object(), "SpotFaceDepth", "CBoreDepth"); Check(false, "missing depth refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("SpotFaceDepth") && ex.Message.Contains("CBoreDepth"), "all depth probes named"); }
+        }
+        // A round face about the line through (x, y, 0) along Z, with a rim at each height. Lengths in cm.
+        private static HoleFace Round(double x, double y, double radius, params double[] heights)
+        {
+            HoleFace face = new HoleFace { Radius = radius, Point = new[] { x, y, 7.0 }, Axis = new[] { 0.0, 0, -1 } };
+            foreach (double z in heights) face.AddRim(new[] { x, y, z }, radius);
+            return face;
+        }
+
+        private static HoleFace DrillPoint(double x, double y, double radius, double height, double degrees)
+        {
+            HoleFace face = Round(x, y, radius, height);
+            face.Cone = true;
+            face.HalfAngle = degrees / 2 * Math.PI / 180;
+            return face;
+        }
+
+        private static void HoleShapeTests()
+        {
+            double[] down = { 0, 0, -1 }, up = { 0, 0, 1 }, top = { 1, 1, 2 };
+            // A counterbore 10 wide and 2 deep above a 5 mm hole, 10 deep to where its 118 degree point starts.
+            var counterbore = new List<HoleFace> { Round(1, 1, 0.5, 2, 1.8), Round(1, 1, 0.25, 1.8, 1), DrillPoint(1, 1, 0.25, 1, 118), Round(3, 1, 0.1, 2, 0) };
+            HoleShape shape = HoleShape.At(top, down, counterbore);
+            Near(shape.Radius, 0.25, "the bore is the narrowest cylinder on the axis");
+            Near(shape.Start, 0, "the hole starts at its point");
+            Near(shape.StartRadius, 0.5, "the counterbore is widest there");
+            Near(shape.End, 1, "the bore ends where the drill point starts");
+            Near(Units.RadToDeg(shape.TipAngle), 118, "drill point angle");
+            Check(!shape.Behind && HoleShape.At(top, up, counterbore).Behind, "a wrong direction shows");
+            Check(!HoleShape.At(new[] { 0.0, 0, 2 }, down, counterbore).Measured, "a hole elsewhere isn't measured");
+
+            // Two arcs of one circle are one rim; an edge off the axis hides the ends.
+            HoleFace split = Round(1, 1, 0.25, 2, 2, 0);
+            Check(split.Rims.Count == 2 && !split.OtherEdges, "split rim counted once");
+            split.AddRim(new[] { 1.5, 1, 1 }, 0.25);
+            shape = HoleShape.At(top, down, new[] { split });
+            Check(shape.Measured && Double.IsNaN(shape.Start) && Double.IsNaN(shape.End), "a crossing edge leaves the ends unknown");
+            Check(HoleEnds.FromPosition(new[] { shape }) && !HoleEnds.StartsApart(new[] { shape }), "an unknown start is measured from the position, not called apart");
+            Check(Refusal(delegate { HoleEnds.Confirm(2, new[] { shape }, "a face"); }).Contains("no cylinder"), "an unseen end is refused");
+
+            // The same hole along X, and along a slanted axis of a mirrored part (its sketch axes are left-handed).
+            foreach (double[] along in new[] { new[] { 1.0, 0, 0 }, Geo.Normalize(new[] { -1.0, 2, -2 }) })
+            {
+                double[] from = { 3, -1, 2 };
+                HoleFace bore = new HoleFace { Radius = 0.3, Point = HoleShape.Move(from, along, -4), Axis = Geo.Negate(along) };
+                bore.AddRim(from, 0.3);
+                bore.AddRim(HoleShape.Move(from, along, 1.5), 0.3);
+                shape = HoleShape.At(from, along, new[] { bore });
+                Near(shape.Start, 0, "start on any axis");
+                Near(shape.End, 1.5, "end on any axis");
+                Check(HoleShape.At(from, Geo.Negate(along), new[] { bore }).Behind, "side on any axis");
+                HolePlacement placed = HolePlacement.OnPoint(from, Geo.Negate(along), new[] { bore });
+                Check(Geo.Close(placed.Direction, along, 1e-9), "the faces give the direction on any axis");
+            }
+        }
+
+        private static void HoleEndTests()
+        {
+            double[] down = { 0, 0, -1 }, up = { 0, 0, 1 };
+            var starts = new List<double[]> { new[] { 1.0, 1, 2 }, new[] { 3.0, 1, 2 } };
+            Near(HoleEnds.ToPlane(starts, down, new[] { 9.0, 9, 0.5 }, up, "a face"), 1.5, "distance to a face");
+            Check(Refusal(delegate { HoleEnds.ToPlane(starts, down, new[] { 0.0, 0, 0 }, new[] { 0.0, 1, 1 }, "a face"); }).Contains("slanted"), "slanted face refused");
+            starts[1][2] = 1.5;
+            Check(Refusal(delegate { HoleEnds.ToPlane(starts, down, new[] { 0.0, 0, 0 }, up, "a face"); }).Contains("equally far"), "different depths refused");
+
+            Func<double, double, HoleShape> ends = delegate(double end, double degrees) {
+                return new HoleShape { Radius = 0.25, Start = 0, End = end, TipAngle = degrees < 180 ? degrees * Math.PI / 180 : Double.NaN }; };
+            Near(HoleEnds.Confirm(1.5, new[] { ends(1.5, 180) }, "a face").TipAngle, Math.PI, "flat end at a face");
+            Near(HoleEnds.Confirm(1.5, new[] { ends(1.5, 118) }, "a face").Depth, 1.5, "drill point after the face");
+            // A 90 degree point of a 5 mm hole is 2.5 mm high.
+            Near(HoleEnds.Confirm(1.5, new[] { ends(1.25, 90) }, "a face").Depth, 1.25, "drill point that ends at the face");
+            Near(HoleEnds.Confirm(1.5, new[] { ends(1, 180) }, "a face").Depth, 1.5, "a hole that comes out before");
+            Check(Refusal(delegate { HoleEnds.Confirm(1.5, new[] { ends(1.6, 180) }, "a face"); }).Contains("past"), "a deeper hole refused");
+            Check(Refusal(delegate { HoleEnds.Confirm(1.5, new[] { ends(1, 118) }, "a face"); }).Contains("before"), "a shorter hole refused");
+            Check(Refusal(delegate { HoleEnds.Confirm(0, new[] { ends(1, 118) }, "a face"); }).Contains("behind"), "no depth refused");
+
+            Near(HoleEnds.SpotFaceDepth(1, 0.2, new[] { ends(1.2, 118) }), 1.2, "depth from the spotface's floor");
+            Near(HoleEnds.SpotFaceDepth(1, 0.2, new[] { ends(1, 118) }), 1, "depth from the face");
+            Check(Refusal(delegate { HoleEnds.SpotFaceDepth(1, 0.2, new[] { ends(Double.NaN, 180) }); }).Contains("SpotFaceDepth"), "unseen spotface depth refused");
+            Check(Refusal(delegate { HoleEnds.SpotFaceDepth(1, 0.2, new[] { ends(1.3, 118) }); }).Contains("deeper"), "third spotface depth refused");
+
+            // From (0, 0, 0) the far corner of a 3 x 4 x 12 box is 13 away, and 1 is kept free.
+            Near(HoleEnds.Reach(new[] { new[] { 0.0, 0, 0 } }, new[] { 0.0, 0, 0 }, new[] { 3.0, 4, 12 }), 14, "reach past the part");
+            Check(Refusal(delegate { HoleEnds.Reach(new[] { new[] { 0.0, 0, 0 } }, new[] { Double.PositiveInfinity, 0, 0 }, new[] { 1.0, 1, 1 }); }).Contains("size"), "unread size refused");
+
+            // A 10 mm wide 90 degree countersink that a later step cut 1 mm shorter is 8 mm wide there.
+            HoleShape sunk = new HoleShape { Radius = 0.25, Start = 0.1, StartRadius = 0.4, End = 1 };
+            Check(!HoleEnds.CountersinkApart(new[] { sunk }, 1, Math.PI / 2), "shortened countersink kept");
+            sunk.StartRadius = 0.5;
+            Check(HoleEnds.CountersinkApart(new[] { sunk }, 1, Math.PI / 2), "moved countersink named");
+
+            var one = new[] { new[] { 1.0, 1, 2 } };
+            double[] asked = null;
+            Check(HoleEnds.CheckStart("Hole1", one, down, delegate(double[] p) { asked = p; return "outside"; }) == null && asked[2] > 2, "looks before the start");
+            Check(Refusal(delegate { HoleEnds.CheckStart("Hole1", one, down, delegate(double[] p) { return "inside"; }); }).Contains("inside the body"), "start inside the body refused");
+            Check(HoleEnds.CheckStart("Hole1", one, down, delegate(double[] p) { throw new InvalidOperationException("no IsPointInside"); }).Contains("no IsPointInside"), "unread start warned");
+        }
+
+        private static void HolePlacementTests()
+        {
+            double[] up = { 0, 0, 1 }, plane = { 0, 0, 2 };
+            // The block's edges along X and Y, seen at the bottom of the block: only the distance in the plane counts.
+            var edges = new List<double[][]> { new[] { new[] { 0.0, 0, 0 }, new[] { 1.0, 0, 0 } }, new[] { new[] { 0.0, 0, 0 }, new[] { 0.0, 2, 0 } } };
+            var faces = new List<HoleFace> { Round(1, 1.5, 0.25, 2, 1), DrillPoint(1, 1.5, 0.25, 1, 118) };
+            HolePlacement placed = HolePlacement.Linear(plane, up, edges, new[] { 1.5, 1.0 }, faces);
+            Check(Geo.Close(placed.Start, new[] { 1, 1.5, 2 }, 1e-9) && Geo.Close(placed.Direction, new[] { 0.0, 0, -1 }, 1e-9), "placed by two edges, into the block");
+            Check(Refusal(delegate { HolePlacement.Linear(plane, up, edges, new[] { 1.0, 1.5 }, faces); }).Contains("stated distances"), "swapped distances refused");
+            Check(Refusal(delegate { HolePlacement.Linear(plane, up, new[] { edges[0] }, new[] { 1.5 }, faces); }).Contains("two reference edges"), "one edge refused");
+            faces.Add(Round(-1, 1.5, 0.25, 2, 1));
+            Check(Refusal(delegate { HolePlacement.Linear(plane, up, edges, new[] { 1.5, 1.0 }, faces); }).Contains("two places"), "ambiguous edges refused");
+
+            placed = HolePlacement.Concentric(plane, up, new[] { 1, 1.5, -5.0 }, faces);
+            Check(Geo.Close(placed.Start, new[] { 1, 1.5, 2 }, 1e-9), "concentric start lies on the plane");
+            Check(Refusal(delegate { HolePlacement.Concentric(plane, up, new[] { 0.0, 0, 0 }, faces); }).Contains("no cylinder"), "unseen concentric hole refused");
+            Check(Refusal(delegate { HolePlacement.OnPoint(new[] { 1, 1.5, 1.5 }, up, faces); }).Contains("both sides"), "a start within the hole refused");
+        }
+
+        private static void HoleThreadTests()
+        {
+            var tap = new Dictionary<string, object> { { "ThreadType", "ISO Metric profile" }, { "ThreadDesignation", "M6x1" },
+                { "Class", "6H" }, { "RightHanded", false }, { "FullTapDepth", false }, { "ThreadDepth", 0.9 } };
+            Func<string, object> read = delegate(string m) { return tap[m]; }, none = delegate(string m) { throw new InvalidOperationException(m); };
+            var notes = new List<string>();
+            string thread = W(HoleThread.Tapped("Hole1", read, none, true, notes.Add));
+            Check(notes.Count == 0 && thread.Contains("\"designation\":\"M6x1\"") && thread.Contains("\"right_handed\":false")
+                && thread.Contains("\"nominal_size\":\"M6\"") && thread.Contains("\"pitch_mm\":1") && thread.Contains("\"depth_mm\":9"), "tapped hole: " + thread);
+            thread = W(HoleThread.Tapped("Hole1", read, none, false, notes.Add));
+            Check(!thread.Contains("depth_mm") && notes.Count == 1 && notes[0].StartsWith("Info: Hole1") && notes[0].Contains("9 mm"), "thread length under a counterbore named");
+            tap["FullTapDepth"] = true;
+            notes.Clear();
+            Check(!W(HoleThread.Tapped("Hole1", read, none, false, notes.Add)).Contains("depth_mm") && notes.Count == 0, "full thread");
+            tap.Remove("RightHanded");
+            Check(HoleThread.Tapped("Hole1", read, none, true, notes.Add) == null && notes[0].Contains("RightHanded"), "unread hand leaves the thread out by name");
+
+            foreach (string[] size in new[] { new[] { "1/4-20 UNC", "1/4", "1.27" }, new[] { "1 1/4-7 UNC", "1 1/4", "3.628571429" }, new[] { "10-24 UNC", "10", "1.058333333" } })
+            {
+                JObj unified = new JObj();
+                HoleThread.Size("ANSI Unified Screw Threads", size[0], unified);
+                Check(W(unified) == "{\"nominal_size\":\"" + size[1] + "\",\"pitch_mm\":" + size[2] + "}", "size of " + size[0] + ": " + W(unified));
+            }
+            JObj other = new JObj();
+            HoleThread.Size("ISO Pipe Threads", "G1/4", other);
+            Check(W(other) == "{}", "unknown form adds nothing");
+
+            foreach (string[] taper in new[] { new[] { "kTaperTapInfoObject", null, null }, new[] { "x", "NPT", "1/4-18 NPT" }, new[] { null, "ISO Taper Internal", "Rc1/4" } })
+                Check(Refusal(delegate { HoleThread.RefuseTaper(taper[0], taper[1], taper[2]); }).Contains("tapered thread"), "tapered thread refused by name");
+            HoleThread.RefuseTaper("kHoleTapInfoObject", "ISO Metric profile", "M6x1");
+
+            Near(HoleThread.CutRadius(new[] { new HoleShape { Radius = 0.25 }, new HoleShape() }), 0.25, "a tapped hole has the body's diameter");
+            Check(Refusal(delegate { HoleThread.CutRadius(new[] { new HoleShape() }); }).Contains("diameter"), "unseen tapped diameter refused");
+            Check(Refusal(delegate { HoleThread.CutRadius(new[] { new HoleShape { Radius = 0.25 }, new HoleShape { Radius = 0.3 } }); }).Contains("differ"), "two tapped diameters refused");
+
+            var screw = new Dictionary<string, object> { { "FastenerStandard", "ISO" }, { "FastenerSize", "M6" }, { "FastenerFitType", "kNormalFitType" } };
+            string note = HoleThread.ClearanceNote("Hole1", delegate(string m) { return screw[m]; }, 0.66);
+            Check(note.StartsWith("Info: Hole1") && note.Contains("ISO M6") && note.Contains("6.6 mm") && note.Contains("kNormalFitType"), "screw named: " + note);
+            Check(HoleThread.ClearanceNote("Hole1", none, 0.66) == null, "no screw, no note");
         }
         private static int _failed;
         private static int _passed;
@@ -2638,6 +2802,10 @@ namespace Dutchman.Export.Tests
             EdgeReaderTests();
             CompatibilityTests();
             HoleTests();
+            HoleShapeTests();
+            HoleEndTests();
+            HolePlacementTests();
+            HoleThreadTests();
             FeatureInputTests();
             ContourFlangeTests();
             MirrorSourceValueTests();
