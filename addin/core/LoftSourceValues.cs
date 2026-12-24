@@ -125,13 +125,18 @@ namespace Dutchman.Export
             catch (Exception) { }
         }
 
-        /// <summary>A section or rail that is its whole sketch needs only the sketch; anything else names the region or curves.</summary>
+        /// <summary>
+        /// A section or rail that is its whole sketch needs only the sketch; anything else names the region or curves.
+        /// So does a whole sketch once a later profile adds a piece of a spline to it.
+        /// </summary>
         public static JObj Profile(SketchBuilder sketch, IList<Region> regions, bool partialSketch)
         {
             JObj result = new JObj().Add("sketch", sketch.Id);
             bool whole = !partialSketch && regions.Count == 1 && regions[0].Loops.Count == 1
                 && !regions[0].Loops[0].Trimmed && sketch.HasExactly(regions[0].Loops[0].Curves);
-            return whole ? result : result.Add("profiles", ModelBuilder.Profiles(regions));
+            if (!whole) return result.Add("profiles", ModelBuilder.Profiles(regions));
+            sketch.WhenPieceAdded(delegate { result.Add("profiles", ModelBuilder.Profiles(regions)); });
+            return result;
         }
 
         /// <summary>A rail or center line, with its curves in connected order when it is not its whole sketch.</summary>
@@ -139,10 +144,15 @@ namespace Dutchman.Export
         {
             if (curves.Count == 0) throw new InvalidOperationException("the path is empty");
             JObj result = new JObj().Add("sketch", sketch.Id);
-            if (!partialSketch && sketch.HasExactly(curves)) return result;
+            return !partialSketch && sketch.HasExactly(curves) ? result : NameCurves(result, curves);
+        }
+
+        /// <summary>Add a path's curves, in connected order, to the sketch it is on.</summary>
+        public static JObj NameCurves(JObj path, IList<string> curves)
+        {
             JArr ids = new JArr();
             foreach (string id in curves) ids.Add(id);
-            return result.Add("profiles", new JArr(new object[] { new JObj().Add("curves", ids) }));
+            return path.Add("profiles", new JArr(new object[] { new JObj().Add("curves", ids) }));
         }
 
         private static object Member(object source, string name)

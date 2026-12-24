@@ -1376,14 +1376,15 @@ namespace Dutchman.Export.Tests
                     string before = W(state.Timeline);
                     JObj refused = OnceRefused(state, geometry, code, one);
                     Check(W(state.Timeline) == before && state.Context.NextId() == "t2", what + ": the refused feature changes no sketch");
-                    Check(one ? !refused.Has("profiles") : W(refused.Get("profiles")) == OnceAlong, what + ": refused values " + W(refused));
+                    Check(W(refused.Get("profiles")) == (one ? OnceAgainst : OnceAlong) && UnreadOf(refused) == "",
+                        what + ": refused values " + W(refused));
                     alone = new ExportState();
                     OnceFeature(alone, geometry, code, two);
                     b = OnceFeature(state, geometry, code, two);
                     Check(W(state.Timeline) == W(alone.Timeline) && W(b) == OnceAlong,
                         what + ": the export is the same without the refused feature");
                     // The refused profile still says which way it runs after the later feature turned the record.
-                    if (!one) Check(W(refused.Get("profiles")) == (two ? OnceAgainst : OnceAlong), what + ": refused profile afterward " + W(refused));
+                    Check(W(refused.Get("profiles")) == (one != two ? OnceAgainst : OnceAlong), what + ": refused profile afterward " + W(refused));
 
                     // Last by a refused feature: it reads what a feature used the same way, and changes nothing.
                     before = W(state.Timeline);
@@ -1436,11 +1437,13 @@ namespace Dutchman.Export.Tests
         private static void CutReadAsideTests()
         {
             // The earlier feature that used the sketch (none, or with the spline one way), the cut's own use of it,
-            // and whether the export's sketch can stand for what the cut reads.
+            // and which way the cut runs along the exported record. A piece that the export hasn't got is unread.
             string[][] cases = {
-                new[] { "", "natural", "right" }, new[] { "", "reversed", "unread" }, new[] { "", "trimmed", "unread" },
-                new[] { "natural", "natural", "right" }, new[] { "reversed", "reversed", "right" },
-                new[] { "reversed", "natural", "unread" }, new[] { "natural", "trimmed", "unread" } };
+                new[] { "", "natural", "along" }, new[] { "", "reversed", "against" }, new[] { "", "trimmed", "unread" },
+                new[] { "natural", "natural", "along" }, new[] { "natural", "reversed", "against" },
+                new[] { "reversed", "reversed", "along" }, new[] { "reversed", "natural", "against" },
+                new[] { "trimmed", "natural", "along" }, new[] { "trimmed", "reversed", "against" },
+                new[] { "natural", "trimmed", "unread" } };
             foreach (string[] test in cases)
             {
                 string earlier = test[0], shape = test[1], what = "cut with a " + shape + " spline after '" + earlier + "'";
@@ -1456,19 +1459,100 @@ namespace Dutchman.Export.Tests
                 JObj cut = values.Build();
                 Check(W(state.Timeline) == before, what + " leaves the exported sketch and its ids alone");
                 Check(state.Context.NextId() == "t2", what + " takes no id");
-                if (test[2] == "right")
-                    Check(W(cut.Get("profiles")) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"s1\",\"l1\"]}]}]"
+                if (test[2] != "unread")
+                    Check(W(cut.Get("profiles")) == (test[2] == "along" ? OnceAlong : OnceAgainst)
                         && UnreadOf(cut) == "", what + " names the exported curves: " + W(cut));
                 else
-                    Check(!cut.Has("profiles") && UnreadOf(cut).StartsWith("profiles: Sketch1 reads differently"),
-                        what + " is unread: " + W(cut));
+                    Check(!cut.Has("profiles") && UnreadOf(cut) == "profiles: the piece of a spline of Sketch1 between [0,0] and [12.5,10]"
+                        + " isn't in the export", what + " is unread: " + W(cut));
+                if (test[2] == "unread") continue;
+                // A feature after the cut turns the spline, or adds a piece of it.
+                StateProfile(state, "reversed", out sketch);
+                Check(W(cut.Get("profiles")) == (shape == "reversed" ? OnceAlong : OnceAgainst), what + ", then a turn: " + W(cut));
+                StateProfile(state, "trimmed", out sketch);
+                Check(W(cut.Get("profiles")) == (shape == "reversed" ? OnceAlong : OnceAgainst), what + ", then a piece: " + W(cut));
             }
+            CutBesideSplineTests();
 
             ExportState empty = new ExportState();
             Check(Refusal(delegate {
                 empty.SourceProfiles(delegate(out SketchBuilder read) { return StateProfile(empty, "natural", out read); });
             }).Contains("Sketch1 isn't in the export") && empty.Timeline.Count == 0 && empty.Context.NextId() == "t1",
                 "a sketch that isn't exported isn't added");
+        }
+
+        // A sketch with two regions: a rectangle, and beside it a spline closed by a line.
+        private static SketchBuilder BesideSketch(ExportState state, double width)
+        {
+            SketchBuilder sketch;
+            if (state.Context.SketchesByName.TryGetValue("Beside", out sketch)) return sketch;
+            sketch = new SketchBuilder(state.Context.NextId(), "Beside", false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            SketchRectangle(sketch, new Dictionary<string, double[]>(), 5, 0, 5 + width, 1);
+            sketch.AddLine(3, 0, 0, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
+            state.Context.SketchesByName["Beside"] = sketch;
+            state.Timeline.Add(sketch.Build());
+            return sketch;
+        }
+
+        // A profile of another feature on that sketch.
+        private static void BesideUse(ExportState state, object geometry, bool opposed)
+        {
+            BesideSketch(state, 2).AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
+                SketchCurveCompatibility.ReadProfile(geometry, 5256, opposed));
+        }
+
+        // A refused cut with the rectangle, whose width is as the cut reads it, by its curves or by a point in it.
+        private static JObj BesideCut(ExportState state, double width, bool byPoint)
+        {
+            SourceValues values = new SourceValues();
+            values.Read("profiles", delegate {
+                return state.SourceProfiles(delegate(out SketchBuilder read) {
+                    read = BesideSketch(state, width);
+                    Loop loop = new Loop(true);
+                    loop.Curves.AddRange(new[] { "l1", "l2", "l3", "l4" });
+                    Region region = new Region { SourceRegionCount = 1 };
+                    if (byPoint) region.Point = new[] { 6, 0.5 };
+                    region.Loops.Add(loop);
+                    return new List<Region> { region };
+                });
+            });
+            return values.Build();
+        }
+
+        private static void CutBesideSplineTests()
+        {
+            const string rectangle = "[{\"loops\":[{\"outer\":true,\"curves\":[\"l1\",\"l2\",\"l3\",\"l4\"]}]}]";
+            foreach (bool byPoint in new[] { false, true })
+            {
+                string expected = byPoint ? "[{\"point\":[60,5]}]" : rectangle, what = byPoint ? "a cut by its point" : "a cut by its curves";
+                // The cut never uses the spline, which another profile turned or used a piece of.
+                foreach (bool piece in new[] { false, true })
+                {
+                    ExportState state = new ExportState();
+                    BesideUse(state, piece ? (object)new TrimmedSplineGeometry() : new SplineGeometry(), !piece);
+                    string before = W(state.Timeline);
+                    JObj cut = BesideCut(state, 2, byPoint);
+                    Check(W(cut.Get("profiles")) == expected && UnreadOf(cut) == "",
+                        what + (piece ? " beside a trimmed piece: " : " beside a turned spline: ") + W(cut));
+                    Check(W(state.Timeline) == before && state.Context.NextId() == "t2", what + " changes no sketch and takes no id");
+                }
+
+                // The rectangle itself differs.
+                ExportState changed = new ExportState();
+                BesideSketch(changed, 2);
+                JObj other = BesideCut(changed, 3, byPoint);
+                Check(!other.Has("profiles") && UnreadOf(other) == "profiles: curve l1 of Beside reads differently here than in the export",
+                    what + " with a changed curve names it: " + W(other));
+            }
+
+            // Another curve of the sketch differs: only a region given by a point depends on it.
+            ExportState longer = new ExportState();
+            BesideSketch(longer, 2).AddLine(6, -1, 6, 2, false);
+            Check(W(BesideCut(longer, 2, false).Get("profiles")) == rectangle, "a cut beside another line is kept");
+            Check(UnreadOf(BesideCut(longer, 2, true)) == "profiles: curve l6 of Beside is in the export but not here, so a point can't name the region",
+                "a line that can cut the region is named: " + W(BesideCut(longer, 2, true)));
         }
 
         public sealed class StatePath : LoftFake
@@ -1709,6 +1793,48 @@ namespace Dutchman.Export.Tests
                 Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAlong : OnceAgainst), "a " + shape + " section: " + W(named));
                 StateProfile(state, "reversed", out sketch);
                 Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAgainst : OnceAlong), "a " + shape + " section after a turn: " + W(named));
+            }
+
+            // A section and a rail that are the whole sketch. A later piece is one more curve in the sketch's record, and
+            // nothing there says that it's a piece, so from then on both must name what they use.
+            state = new ExportState();
+            StateProfile(state, "natural", out sketch);
+            JObj whole = state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, "natural", out read); });
+            JObj wholeByPoint = state.SourceSection(delegate(out SketchBuilder read) {
+                IList<Region> regions = StateProfile(state, "natural", out read);
+                regions[0].Point = new[] { 1.5, 0.5 };
+                return regions;
+            });
+            string unsure = null;
+            JObj wholeLoop = state.SourcePath(delegate(IList<string> curves) {
+                curves.Add("l1");
+                curves.Add("s1");
+                return StateSketch(state, "Sketch1");
+            }, delegate(string why) { unsure = why; });
+            StateProfile(state, "reversed", out sketch);
+            Check(W(whole) == "{\"sketch\":\"t1\"}" && W(wholeByPoint) == W(whole) && W(wholeLoop) == W(whole) && unsure == null,
+                "a turn leaves the whole sketch: " + W(whole) + W(wholeByPoint) + W(wholeLoop));
+            StateProfile(state, "trimmed", out sketch);
+            Check(W(whole) == "{\"sketch\":\"t1\",\"profiles\":" + OnceAgainst + "}", "a whole section after a piece: " + W(whole));
+            Check(W(wholeByPoint) == "{\"sketch\":\"t1\",\"profiles\":[{\"point\":[15,5]}]}", "and one with a point: " + W(wholeByPoint));
+            Check(W(wholeLoop.Get("profiles")) == "[{\"curves\":[\"l1\",\"s1\"]}]" && unsure != null && unsure.Contains("turned curve s1 of Sketch1"),
+                "a whole rail whose direction isn't certain is named: " + W(wholeLoop) + unsure);
+
+            foreach (bool turnFirst in new[] { false, true })
+            {
+                state = new ExportState();
+                JObj chain = ChainPath(state, -1, "l1", "s1", "l2");
+                if (turnFirst) ChainTurn(state);
+                Check(W(chain) == "{\"sketch\":\"t1\"}", "a rail that is the whole sketch: " + W(chain));
+                ChainSketch(state, -1).AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(new TrimmedSplineGeometry(), 5256, false),
+                    SketchCurveCompatibility.ReadProfile(new TrimmedSplineGeometry(), 5256, false));
+                if (!turnFirst)
+                {
+                    Check(W(chain) == "{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\",\"s1\",\"l2\"]}]}", "a whole rail after a piece: " + W(chain));
+                    ChainTurn(state);
+                }
+                Check(W(chain) == "{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\",\"s1\",\"l2\"],\"reversed\":[\"s1\"]}]}",
+                    "a whole rail after a piece and a turn: " + W(chain));
             }
 
             // A section's own piece is found by its geometry: the export can have it under another id, or not at all.

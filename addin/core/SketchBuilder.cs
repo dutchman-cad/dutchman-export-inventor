@@ -32,6 +32,7 @@ namespace Dutchman.Export
         private readonly List<SplineState> _splineStates = new List<SplineState>();
         private readonly List<SplineUse> _splineUses = new List<SplineUse>();
         private readonly List<Action> _turnWrites = new List<Action>();
+        private readonly List<Action> _pieceWrites = new List<Action>();
         private SketchBuilder _exported;
         private readonly JArr _lines = new JArr();
         private readonly JArr _arcs = new JArr();
@@ -103,6 +104,9 @@ namespace Dutchman.Export
             }
             string id = AddSpline(directed, key, opposed);
             _splineStates[_splineStates.Count - 1].Piece = true;
+            List<Action> pieceWrites = new List<Action>(_pieceWrites);
+            _pieceWrites.Clear();
+            foreach (Action write in pieceWrites) write();
             return id;
         }
 
@@ -150,6 +154,12 @@ namespace Dutchman.Export
             write();
             _turnWrites.Add(write);
         }
+
+        /// <summary>
+        /// Run <paramref name="write"/> once, when a later profile adds a piece of a spline. The record doesn't tell a
+        /// piece from the sketch's own curves, so a value that means the whole sketch must name its curves from then on.
+        /// </summary>
+        public void WhenPieceAdded(Action write) { _pieceWrites.Add(write); }
 
         /// <summary>Whether this is a spline whose record runs against the curve as the sketch has it.</summary>
         public bool Turned(string id)
