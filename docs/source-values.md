@@ -21,6 +21,21 @@ are unchanged. Source values never turn a refused feature into a supported one.
 
 A loft has these values even when it is exported, and lists every gap in its one
 top-level `unread`. See [Inventor loft section mapping](inventor-loft-mapping.md#source-values).
+A refused loft keeps all of these, whatever it was refused for:
+
+| Refused for | Kept in |
+| --- | --- |
+| A closed loft | `closed` |
+| An end condition | `first_condition`, `first_angle_deg`, `first_weight`, `first_direction_reversed`, `first_tangent_plane`, and the same with `last_` |
+| A rail condition | `condition` and `weight` of the entry in `rails` |
+| A center line | `centerline`, when its sketch is in the export |
+| A flat face as a section, also one with a hole | the entry in `sections`, as `face`: its plane and all curves around it, as they were just before the loft |
+| A point or a corner of the body as a section | the entry in `sections`, as `point` |
+| A map point | the entry in `map_curves` |
+
+These have no form yet and are only named in `unread`: a section from edges, a curved face,
+or a face with a free-form edge; a center line whose sketch the export doesn't have; and the
+section sizes of an area loft.
 
 A refused mirror records its plane, its compute type, and the mirrored features; see
 [Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
@@ -31,7 +46,8 @@ those sketches like any other. Beyond these, reading source values never adds, c
 renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
 reads differently from the export's, is listed in `unread` instead.
 
-Reading these values never moves the end of part. A refused edge flange lists its
+Reading these values never moves the end of part. A loft's faces and corners were already
+read when the loft itself was, with the end of part just before it. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`
 says why they are missing.
 
