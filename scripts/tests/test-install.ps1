@@ -52,7 +52,10 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $programs 'Autodesk\Inventor 2026\Bin') | Out-Null
     'synthetic program' | Set-Content (Join-Path $programs 'Autodesk\Inventor 2026\Bin\Inventor.exe')
     $said = & powershell -ExecutionPolicy Bypass -Command $run 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { throw "The installer went on without Inventor's library: $said" }
     if ($said -notmatch 'Inventor 2026 is untested') { throw "A leftover folder was chosen over an installed Inventor: $said" }
+    # That refusal was expected, and its exit code must not become this script's.
+    $global:LASTEXITCODE = 0
     Write-Output 'First install, clean replacement, and automatic choice passed.'
 } finally {
     $env:APPDATA = $originalAppData
