@@ -1016,31 +1016,13 @@ namespace Dutchman.Export.Tests
             try { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kTangentCondition"); Check(false, "tangent condition refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("kTangentCondition"), "tangent condition refused by name"); }
             LoftWallCompatibility.RequireFreeCondition("LoftFeature", "section 1", "kFreeCondition");
-            LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null);
-            LoftWallCompatibility.RegularLoftOptions("kLoftWithRails", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null);
-            Check(W(LoftWallCompatibility.EndpointConnector("line", 0, 1)).Contains("\"at\":0"), "map start endpoint at zero");
-            Check(W(LoftWallCompatibility.EndpointConnector("line", 1, 0)).Contains("\"at\":1"), "map end endpoint at one");
-            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 1, 1); }) != null, "interior map point refused");
-            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector("line", 0, 0); }) != null, "degenerate map point refused");
-            Check(Refusal(delegate { LoftWallCompatibility.EndpointConnector(null, 0, 1); }) != null, "missing map curve refused");
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 0, 4, 4 }); // a point has no edges
+            LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 4, 0 });
+            Check(Refusal(delegate { LoftWallCompatibility.RequireMatchingSectionEdges(new[] { 0, 4, 6 }); }).Contains("section 2 has 4 edges; section 3 has 6"),
+                "a point section doesn't hide unequal sections");
             foreach (string condition in new[] { "", "kSharpPointLoftCondition", "kSmoothLoftCondition", "kDirectionLoftCondition", "34305" })
-                Check(Refusal(delegate { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "LastSectionCondition", condition); }) != null,
-                    "unknown or constrained loft condition refused: " + condition);
-            foreach (string type in new[] { "kLoftWithCenterline", "kLoftWithAreaGraphSections", "unknown" })
-                Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions(type, "kFreeLoftCondition", "kFreeLoftCondition",
-                    false, null, null); }) != null, "loft topology refused: " + type);
-            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kTangentLoftCondition",
-                false, null, null); }).Contains("LastSectionCondition"), "definition last condition retained");
-            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, new object(), null); }).Contains("MapPointCurves"), "mapping curves never silently dropped");
-            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                true, null, null); }).Contains("Closed"), "closed option retained");
-            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, new object()); }).Contains("Centerline"), "centerline never silently dropped");
-            Check(Refusal(delegate { LoftWallCompatibility.RegularLoftOptions("kRegularLoft", "kFreeLoftCondition", "kFreeLoftCondition",
-                false, null, null); }) == null, "unmerged tangent faces do not refuse a regular loft");
+                Check(Refusal(delegate { LoftWallCompatibility.RequireFreeCondition("LoftFeature", "rail 1", condition); }) != null,
+                    "unknown or constrained rail condition refused: " + condition);
             Check(LoftWallCompatibility.MergeTangentFacesNote("Loft1", true) == null, "merged tangent faces need no note");
             Check(LoftWallCompatibility.MergeTangentFacesNote("Loft1", false).Contains("MergeTangentFaces=false"), "unmerged tangent faces are recorded as a note");
             string rib = W(LoftWallCompatibility.Wall("r", "Rib1", false, false, "s", new[] { "p1" }, 0.2, 1.2, true, false, true, false));
@@ -1060,6 +1042,241 @@ namespace Dutchman.Export.Tests
                 new List<IList<string>> { new List<string> { "l1", "l2" } }, new[] { 2.0, 1.5, 1.0 }, 0.1, "engrave"));
             Check(emboss.Contains("\"kind\":\"emboss\"") && emboss.Contains("\"mode\":\"engrave\"") && emboss.Contains("\"depth\":1")
                 && emboss.Contains("\"face\":[20,15,10]"), "emboss serialized in mm");
+        }
+
+        private static void LoftOptionTests()
+        {
+            LoftOptions.Topology("kRegularLoft", false, false);
+            LoftOptions.Topology("kLoftWithRails", false, false);
+            LoftOptions.Topology("kLoftWithCenterline", false, true);
+            Check(Refusal(delegate { LoftOptions.Topology("kRegularLoft", true, false); }).Contains("Closed"), "closed loft refused by name");
+            Check(Refusal(delegate { LoftOptions.Topology("kLoftWithAreaGraphSections", false, true); }).Contains("kLoftWithAreaGraphSections"),
+                "area loft refused by name");
+            Check(Refusal(delegate { LoftOptions.Topology("unknown", false, false); }) != null, "unknown loft type refused");
+            Check(Refusal(delegate { LoftOptions.Topology("kRegularLoft", false, true); }).Contains("Centerline"), "center line never dropped");
+            Check(Refusal(delegate { LoftOptions.Topology("kLoftWithCenterline", false, false); }).Contains("Centerline"), "missing center line named");
+
+            Check(!LoftOptions.Tangent("LastSection", "kFreeLoftCondition", false), "free end");
+            Check(!LoftOptions.Tangent("FirstSection", "kSharpPointLoftCondition", true), "sharp point is the plain point");
+            Check(LoftOptions.Tangent("FirstSection", "kTangentLoftCondition", false), "tangent end");
+            foreach (string condition in new[] { "kSharpPointLoftCondition", "kSmoothLoftCondition", "kDirectionLoftCondition",
+                "kAngleLoftCondition", "kTangentToPlaneLoftCondition", "", "34999" })
+                Check(Refusal(delegate { LoftOptions.Tangent("FirstSection", condition, false); }).Contains("FirstSection end condition " + condition),
+                    "end condition refused by name: " + condition);
+            Check(Refusal(delegate { LoftOptions.Tangent("FirstSection", "kTangentLoftCondition", true); }).Contains("dome"), "tangent point refused");
+            Check(LoftOptions.TangentNote("Loft1", "section 1", 1, false).Contains("Loft1: section 1 is tangent"), "a tangent end is noted");
+            Check(Refusal(delegate { LoftOptions.TangentNote("Loft1", "section 1", 1.5, false); }).Contains("weight 1.5"), "another weight refused");
+            Check(Refusal(delegate { LoftOptions.TangentNote("Loft1", "section 1", double.NaN, false); }) != null, "a weight that isn't a number refused");
+            Check(Refusal(delegate { LoftOptions.TangentNote("Loft1", "section 1", 1, true); }).Contains("reversed"), "reversed direction refused");
+            Check(LoftOptions.Continuity(false, false) == null && W(LoftOptions.Continuity(true, false)) == "[\"g1\",\"g0\"]"
+                && W(LoftOptions.Continuity(false, true)) == "[\"g0\",\"g1\"]", "continuity by end");
+
+            LoftSectionRead point = new LoftSectionRead { PointCm = new[] { 0.0, 0, 5 } };
+            LoftSectionRead plain = LoftSquare(0, 2, "a"), top = LoftSquare(4, 1, "b"), holed = LoftSquare(0, 2, "c");
+            holed.Regions[0].Loops.Add(new Loop(false));
+            IList<LoftSectionRead> two = new[] { plain, top }, tip = new[] { plain, point };
+            LoftOptions.Together(two, 2, false, true, false);
+            LoftOptions.Together(two, 0, true, false, false);
+            LoftOptions.Together(two, 0, false, false, true);
+            LoftOptions.Together(tip, 1, false, false, false);
+            LoftOptions.Together(new[] { holed, holed }, 0, false, false, false);
+            Action<string, IList<LoftSectionRead>, int, bool, bool, bool> refused =
+                delegate(string word, IList<LoftSectionRead> sections, int rails, bool center, bool map, bool tangent) {
+                    string why = Refusal(delegate { LoftOptions.Together(sections, rails, center, map, tangent); });
+                    Check(why != null && why.Contains(word), "refused together: " + word + ": " + why);
+                };
+            refused("found 1", new[] { plain }, 0, false, false, false);
+            refused("between two other sections", new[] { plain, point, top }, 0, false, false, false);
+            refused("both ends", new[] { point, plain, point }, 0, false, false, false);
+            refused("different numbers of holes", new[] { plain, holed }, 0, false, false, false);
+            refused("ends in a point", new[] { holed, point }, 0, false, false, false);
+            refused("point section", tip, 0, true, false, false);
+            refused("point section", tip, 0, false, true, false);
+            refused("point section", tip, 0, false, false, true);
+            refused("17 rails", two, 17, false, false, false);
+            refused("rails and a center line", two, 1, true, false, false);
+            refused("tangent end", two, 1, false, false, true);
+            refused("map points", two, 0, true, true, false);
+            refused("tangent end", two, 0, true, false, true);
+            refused("tangent end", two, 0, false, true, true);
+            refused("holes", new[] { holed, holed }, 0, false, false, true);
+        }
+
+        // An upright box's flat top or bottom: a square of the given half size at a height, in cm, with its walls.
+        private static LoftFace LoftSquareFace(double z, double half, bool lookDown)
+        {
+            LoftFace face = new LoftFace { Point = new[] { 0, 0, z }, Normal = new double[] { 0, 0, lookDown ? -1 : 1 } };
+            double[][] corners = { new[] { -half, -half, z }, new[] { half, -half, z }, new[] { half, half, z }, new[] { -half, half, z } };
+            foreach (int i in new[] { 2, 0, 3, 1 }) // in no order, and every second one the other way round
+            {
+                double[] from = corners[i], to = corners[(i + 1) % 4];
+                face.Edges.Add(new LoftEdge { Start = i % 2 == 0 ? from : to, End = i % 2 == 0 ? to : from,
+                    Wall = new LoftWall { Flat = true, Direction = i % 2 == 0 ? new double[] { 0, 1, 0 } : new double[] { 1, 0, 0 } } });
+            }
+            return face;
+        }
+
+        private static LoftSectionRead LoftSquare(double z, double half, string id)
+        {
+            return LoftSections.Outline(LoftSquareFace(z, half, false), new SketchBuilder(id, id, false), "section 1");
+        }
+
+        private static LoftFace LoftRound(double z, double radius)
+        {
+            LoftFace face = new LoftFace { Point = new[] { 0, 0, z }, Normal = new double[] { 0, 0, 1 } };
+            face.Edges.Add(new LoftEdge { Center = new[] { 0, 0, z }, Normal = new double[] { 0, 0, 1 }, Radius = radius,
+                Wall = new LoftWall { Direction = new double[] { 0, 0, -1 } } });
+            return face;
+        }
+
+        private static void LoftSectionTests()
+        {
+            LoftSectionRead square = LoftSquare(3, 2, "t1");
+            JObj sketch = square.Sketch.Build();
+            Check(square.Edges == 4 && square.Loops == 1 && square.Curves.Count == 4
+                && W(((JObj)sketch.Get("plane")).Get("origin")) == "[0,0,30]", "a flat face becomes a sketch in its plane: " + W(sketch));
+            Check(W(square.Item) == "{\"sketch\":\"t1\",\"profiles\":[{\"loops\":[{\"outer\":true,\"curves\":[\"l1\",\"l2\",\"l3\",\"l4\"]}]}]}",
+                "the section is its outline: " + W(square.Item));
+            List<string> ends = new List<string>();
+            foreach (JObj line in (JArr)sketch.Get("lines")) { ends.Add(W(line.Get("start"))); ends.Add(W(line.Get("end"))); }
+            foreach (string corner in new[] { "[-20,-20]", "[20,-20]", "[20,20]", "[-20,20]" })
+                Check(ends.FindAll(delegate(string end) { return end == corner; }).Count == 2, "two lines meet at " + corner);
+
+            LoftFace flat = LoftSquareFace(3, 2, false);
+            flat.Edges[1].Start = new[] { -2, -2 + 1e-8, 3 }; // corners that differ by a rounding error still close
+            flat.Edges[1].End = new[] { 2.0, -2, 3 };
+            Check(LoftSections.Outline(flat, new SketchBuilder("t2", "t2", false), "section 1").Curves.Count == 4, "nearly equal corners join");
+
+            // Half a circle and its diameter. The arc's own normal says on which side it is.
+            foreach (double side in new[] { 1.0, -1.0 })
+            {
+                LoftFace half = new LoftFace { Point = new double[] { 0, 0, 0 }, Normal = new double[] { 0, 0, 1 } };
+                half.Edges.Add(new LoftEdge { Start = new double[] { -1, 0, 0 }, End = new double[] { 1, 0, 0 } });
+                half.Edges.Add(new LoftEdge { Start = new double[] { 1, 0, 0 }, End = new double[] { -1, 0, 0 }, Center = new double[] { 0, 0, 0 },
+                    Normal = new double[] { 0, 0, side }, Radius = 1, Sweep = Math.PI });
+                LoftSectionRead read = LoftSections.Outline(half, new SketchBuilder("h", "h", false), "section 1");
+                JObj arc = (JObj)((JArr)read.Sketch.Build().Get("arcs"))[0];
+                Check(W(arc.Get("start")) == (side > 0 ? "[10,0]" : "[-10,0]") && (double)arc.Get("sweep_deg") == 180, "half circle on side " + side + ": " + W(arc));
+                Check(LoftSections.SameOutline(half, read), "a face has its own outline on side " + side);
+                half.Edges[1].Normal = new double[] { 0, 0, -side };
+                Check(!LoftSections.SameOutline(half, read), "the other half circle is another outline");
+                half.Edges[1].Sweep = 1;
+                Check(Refusal(delegate { LoftSections.Outline(half, new SketchBuilder("h", "h", false), "section 1"); }).Contains("disagree"),
+                    "an arc whose sweep doesn't fit its ends is refused");
+            }
+
+            LoftFace holed = LoftSquareFace(3, 2, false);
+            holed.Edges.Add(LoftRound(3, 0.5).Edges[0]);
+            string why = Refusal(delegate { LoftSections.Outline(holed, new SketchBuilder("t3", "t3", false), "section 2"); });
+            Check(why.Contains("section 2") && why.Contains("hole"), "a face with a hole is refused: " + why);
+            JObj record = (JObj)LoftSections.FaceRecord(holed).Get("face");
+            Check(((JArr)record.Get("lines")).Count == 4 && ((JArr)record.Get("circles")).Count == 1 && record.Has("plane"),
+                "a refused loft keeps the face with its hole: " + W(record));
+            LoftFace open = LoftSquareFace(3, 2, false);
+            open.Edges.RemoveAt(0);
+            Check(Refusal(delegate { LoftSections.Outline(open, new SketchBuilder("t3", "t3", false), "section 1"); }) != null, "an open outline is refused");
+            LoftFace bent = LoftSquareFace(3, 2, false);
+            bent.Edges[0].Start = new[] { 2.0, 2, 3.1 };
+            Check(Refusal(delegate { LoftSections.FaceRecord(bent); }).Contains("off its plane"), "an edge off the plane is refused");
+            Check(Refusal(delegate { LoftSections.Outline(new LoftFace(), new SketchBuilder("t3", "t3", false), "section 1"); }).Contains("without edges"),
+                "a face without edges is refused");
+
+            // A point section, away from its sketch's origin.
+            LoftSectionRead tip = new LoftSectionRead { PointCm = new[] { 0.5, -1, 7 } };
+            SketchBuilder own = new SketchBuilder("t4", "Loft1 point", false);
+            LoftSections.PointSketch(tip, square, own);
+            JObj drawn = own.Build();
+            JObj written = (JObj)((JArr)drawn.Get("points"))[0];
+            double[] place = new LoftFrame((JObj)drawn.Get("plane")).World(LoftFrame.Numbers(written.Get("position")));
+            Check(W(tip.Item) == "{\"sketch\":\"t4\",\"point\":\"p1\"}" && LoftFrame.Distance(place, new[] { 5.0, -10, 70 }) < 1e-9,
+                "a point section keeps its place: " + W(drawn));
+            Check(W(written.Get("position")) != "[0,0]", "the point isn't at the sketch's origin");
+            Check(Refusal(delegate { LoftSections.PointItem(tip, own, null); }) != null, "a point without a sketch point is refused");
+            own = new SketchBuilder("t5", "Sketch5", false);
+            own.AddLine(0, 0, 1, 0, false);
+            own.AddPoint(1, 0);
+            own.AddPoint(3, 0);
+            Check(own.FreePoint(1, 0) == null && own.FreePoint(3, 0) == "p2" && own.FreePoint(4, 0) == null, "only a written point has an id");
+
+            Check(LoftSections.FreeName("Loft1 point", new List<string> { "Sketch1" }) == "Loft1 point"
+                && LoftSections.FreeName("Loft1 point", new List<string> { "Loft1 point", "Loft1 point (2)" }) == "Loft1 point (3)", "a sketch name of its own");
+
+            // Tangent ends.
+            LoftFace host = LoftSquareFace(3, 2, true);
+            Check(LoftSections.Coplanar(square, host.Point, host.Normal) && LoftSections.SameOutline(host, square), "the face under a section, looking the other way");
+            Check(!LoftSections.Coplanar(square, new[] { 0, 0, 3.01 }, host.Normal) && !LoftSections.Coplanar(square, host.Point, new double[] { 0, 1, 0 }),
+                "another plane isn't the section's");
+            Check(!LoftSections.SameOutline(LoftSquareFace(3, 2.1, false), square) && !LoftSections.SameOutline(holed, square)
+                && !LoftSections.SameOutline(LoftRound(3, 2), square), "another outline isn't the section's");
+            LoftSections.RequireSquareWalls(host, "section 1");
+            LoftSections.RequireSquareWalls(LoftRound(3, 2), "section 1"); // a cylinder
+            host.Edges[2].Wall.Direction = new[] { 0, 1, 0.1 };
+            Check(Refusal(delegate { LoftSections.RequireSquareWalls(host, "section 1"); }).Contains("isn't square"), "a leaning wall is refused");
+            host.Edges[2].Wall.Direction = null;
+            Check(Refusal(delegate { LoftSections.RequireSquareWalls(host, "section 1"); }).Contains("isn't square"), "a free-form wall is refused");
+            host.Edges[2].Wall = null;
+            Check(Refusal(delegate { LoftSections.RequireSquareWalls(host, "section 1"); }).Contains("could not be read"), "an unread wall is refused");
+            LoftFace across = LoftRound(3, 2);
+            across.Edges[0].Wall.Direction = new double[] { 1, 0, 0 };
+            Check(Refusal(delegate { LoftSections.RequireSquareWalls(across, "section 1"); }) != null, "a cylinder lying across is refused");
+
+            // Map points: the fraction along the curve as it is drawn.
+            Func<LoftSectionRead, double[], string> anchor = delegate(LoftSectionRead section, double[] at) { return W(LoftSections.Anchor(section, at)); };
+            JObj first = square.Sketch.Curve("l1");
+            double[] start = LoftFrame.Numbers(first.Get("start")), end1 = LoftFrame.Numbers(first.Get("end"));
+            double[] quarter = { (0.75 * start[0] + 0.25 * end1[0]) / 10, (0.75 * start[1] + 0.25 * end1[1]) / 10, 3 };
+            Check(anchor(square, quarter) == "{\"curve\":\"l1\",\"at\":0.25}", "a map point inside a line: " + anchor(square, quarter));
+            Check(anchor(square, new[] { start[0] / 10, start[1] / 10, 3 }).EndsWith("\"at\":0}"), "a map point at a line's start");
+            LoftSectionRead round = LoftSections.Outline(LoftRound(3, 2), new SketchBuilder("t6", "t6", false), "section 1");
+            JObj onCircle = LoftSections.Anchor(round, new double[] { 0, 2, 3 });
+            Check((string)onCircle.Get("curve") == "c1" && Math.Abs((double)onCircle.Get("at") - 0.25) < 1e-12, "a map point on a circle counts from the x axis");
+            Check(Convert.ToDouble(LoftSections.Anchor(round, new double[] { 2, 0, 3 }).Get("at")) == 0, "a circle's start is 0, not 1");
+            Check(Refusal(delegate { LoftSections.Anchor(square, new double[] { 0, 0, 3 }); }).Contains("not on the section"), "a map point off the outline is refused");
+            Check(Refusal(delegate { LoftSections.Anchor(square, new[] { 0, -2, 3.1 }); }).Contains("off the section's plane"), "a map point off the plane is refused");
+        }
+
+        private static void LoftCenterlineTests()
+        {
+            LoftSectionRead low = LoftSquare(0, 2, "a"), middle = LoftSquare(2, 1, "b"), high = LoftSquare(4, 1, "c");
+            Func<SketchBuilder> upright = delegate {
+                SketchBuilder path = new SketchBuilder("path", "Path", false);
+                path.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, 1 }); // y is up
+                return path;
+            };
+            SketchBuilder sketch = upright();
+            IList<string> two = new[] { sketch.AddLine(0, 0, 0, 3, false), sketch.AddLine(0, 5, 0, 3, false) };
+            Check(W(LoftCenterline.Check(sketch, two, new[] { low, middle, high })) == "{\"sketch\":\"path\",\"curves\":[\"l1\",\"l2\"]}", "a straight center line in two pieces");
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, two, new[] { low, high, middle }); }).Contains("in their order"), "sections out of order refused");
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { "l1" }, new[] { low, high }); }).Contains("doesn't reach the plane of section 2"), "a short center line refused");
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new string[0], new[] { low, high }); }).Contains("empty"), "an empty center line refused");
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { "l9" }, new[] { low, high }); }) != null, "an unknown curve refused");
+            string corner = sketch.AddLine(0, 3, 1, 5, false);
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { "l1", corner }, new[] { low, high }); }).Contains("corner"), "a corner refused");
+            string leaning = sketch.AddLine(0, 0, 1, 5, false);
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { leaning }, new[] { low, high }); }).Contains("isn't square"), "a leaning center line refused");
+            string level = sketch.AddLine(0, 0, 3, 0, false);
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { level }, new[] { low, high }); }).Contains("runs in the plane of section 1"), "a center line in the section refused");
+            string help = sketch.AddLine(0, 0, 0, 9, true);
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { help }, new[] { low, high }); }).Contains("construction"), "a construction line refused");
+            string round = sketch.AddCircle(0, 0, 5, false);
+            Check(Refusal(delegate { LoftCenterline.Check(sketch, new[] { round }, new[] { low, high }); }).Contains("closed"), "a closed center line refused");
+
+            // A U bend from (-r, 0) over the top to (r, 0): both ends lie in one plane.
+            foreach (double r in new[] { 6.0, 1.0 })
+            {
+                SketchBuilder bend = upright();
+                string arc = bend.AddArc(0, 0, r, 0, -r, 0, r, Math.PI, false);
+                Func<double, string, LoftSectionRead> at = delegate(double x, string id) {
+                    LoftFace face = LoftRound(0, 0.5);
+                    face.Point = face.Edges[0].Center = new[] { x, 0, 0 };
+                    return LoftSections.Outline(face, new SketchBuilder(id, id, false), "section");
+                };
+                IList<LoftSectionRead> feet = new[] { at(-r, "a"), at(r, "b") };
+                Check(W(LoftCenterline.Check(bend, new[] { arc }, feet)).Contains("\"a1\""), "a U bend of radius " + r);
+                LoftSectionRead between = at(0.05 * r, "c");
+                Check(Refusal(delegate { LoftCenterline.Check(bend, new[] { arc }, new[] { feet[0], between }); }).Contains("two places near it"),
+                    "a section between both ends of a U bend refused");
+            }
         }
 
         // Stand-ins for the documented loft members. Fail names one member that throws, as a COM read can.
@@ -1302,6 +1519,22 @@ namespace Dutchman.Export.Tests
             Check(!buried.Has("result") && (string)buried.Get("result_note") == "Hole1 comes after the loft" && LoftUnread(buried) == "", "result note is not a gap");
             plain.Bodies = new LoftFakeList(new LoftFakeBody { Solid = false });
             Check(W(LoftSourceValues.Read(plain, LoftHost()).Get("result")) == "[{\"solid\":false,\"area_mm2\":300}]", "a surface has no volume");
+
+            // A face or a corner of the body is given as it was before the loft; it can be gone in the finished part.
+            LoftFakeFeature onBody = new LoftFakeFeature { Loft = new LoftFakeDefinition { SectionList = new LoftFakeList(
+                new LoftFake { Type = "kFaceObject" }, new LoftFake { Type = "kVertexObject" }) } };
+            host = LoftHost();
+            host.Face = delegate(int index) { return LoftSections.FaceRecord(LoftSquareFace(3, 2, false)); };
+            host.Corner = delegate(int index) { return index == 1 ? new double[] { 0, 0, 6 } : null; };
+            JObj body = LoftSourceValues.Read(onBody, host);
+            Check(LoftUnread(body) == "" && W(body.Get("sections")).StartsWith("[{\"face\":{\"plane\":") && W(body.Get("sections")).EndsWith("{\"point\":[0,0,60]}]"),
+                "a face and a corner keep their values: " + W(body.Get("sections")));
+            host.Face = delegate(int index) { throw new InvalidOperationException("the face is not flat"); };
+            host.Corner = delegate(int index) { return null; };
+            string lost = LoftUnread(LoftSourceValues.Read(onBody, host));
+            Check(lost.Contains("sections[0]: the face is not flat") && lost.Contains("sections[1]: "), "an unread face or corner is named: " + lost);
+            onBody.Loft.SectionList = new LoftFakeList(LoftProfile(), new LoftFakePointEntity { Type = "kVertexObject" });
+            Check(W(LoftSourceValues.Read(onBody, host).Get("sections")) == "[{\"sketch\":\"t1\"},{\"point\":[10,20,30]}]", "a corner that still stands is read as it is");
 
             // {"sketch": id} only when the profile is the whole sketch.
             SketchBuilder square = new SketchBuilder("t9", "Square", false);
@@ -2655,6 +2888,9 @@ namespace Dutchman.Export.Tests
             HemTests();
             HemRefusalTests();
             LoftWallTests();
+            LoftOptionTests();
+            LoftSectionTests();
+            LoftCenterlineTests();
             LoftSourceTests();
             SplineOnceTests();
             CutReadAsideTests();
