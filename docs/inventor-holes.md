@@ -31,6 +31,8 @@ material before it. A hole whose mouth a later step closed looks the same, so it
 - A thread feature becomes a cosmetic `solid.thread`. In SolidCraft's source only a modeled thread sets the
   cylinder to the thread's size (`crates/doc/src/eval_thread.rs`), so the cylinder stays as Inventor has it.
 - Only ISO metric and Unified sizes are written. Tapered threads and modeled threads are refused by name.
+- A thread's hand is the one Inventor states for the part. A component placed as a mirror image is refused
+  (`addin/core/AssemblyPlacement.cs`), so no placement turns a right-handed thread into a left-handed one.
 - A clearance hole has the diameter Inventor states. A note names its screw.
 
 ## Not known yet
