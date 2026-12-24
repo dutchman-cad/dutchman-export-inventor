@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Export circular, symmetric, curve-driven, and sketch-driven patterns, suppressed copies of a grid, and mirrors and patterns of sweeps, lofts, and ribs, when the faces of the copies prove where they are. Circular patterns, symmetric ones, and a mirror of a hole feature with several holes could be wrong or were refused; a fillet or chamfer repeated without the feature it rounds is now always refused. See docs/inventor-patterns.md.
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Keep every solid of a stored shape, including each lump of a body that has several. A part with more than one solid had no shape to fall back on.
 - Keep the finished shape of a part when a step that shapes its body is refused. The part arrived without that shape; the refused step is still named in the notes.

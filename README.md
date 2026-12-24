@@ -86,11 +86,12 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
 - **Parameters**: user and model parameters with expression, value, and unit.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
-- **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name, and the export keeps the plane, compute type, and mirrored features it read.
+- **Mirror**: of whole bodies, or of selected extrudes, revolves, holes, fillets, chamfers, sweeps, lofts, ribs, coils, and patterns. A fillet or chamfer needs the feature it rounds mirrored with it. Refused mirrors are named, and the export keeps the plane, compute type, and mirrored features it read.
+- **Patterns**: rectangular (two directions, symmetric, by spacing, total distance, or curve length, along lines, edges, or curves), circular (full or part of a turn, symmetric, copies that turn or don't), and sketch-driven, with suppressed copies. They repeat the same features as a mirror, and threads. What Inventor's values leave open is proven from the faces of the copies, or the pattern is refused by name. See [Inventor patterns](docs/inventor-patterns.md).
 - **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
+Shells, Thicken/Offset, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.

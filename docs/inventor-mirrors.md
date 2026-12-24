@@ -2,9 +2,13 @@
 
 Work planes and planar faces map to an explicit model-space plane in millimetres.
 The exported plane records the evaluated geometry at export time.
-Identical-compute extrudes, revolves, holes, fillets, and chamfers replay as selected features, without
-copying unrelated geometry in their resulting body. Other feature types and
-compute modes retain `Mirror_features` refusals.
+Extrudes, revolves, holes, fillets, chamfers, sweeps, lofts, ribs, coils, and patterns replay as selected features,
+without copying unrelated geometry in their resulting body. Other feature types keep their `Mirror_features` refusal.
+
+A fillet or chamfer needs the feature it rounds mirrored with it, told by the features that made the faces beside
+it. An adjusted mirror (`kAdjustToModelCompute`), a rib, and a mirrored pattern need the mirrored faces to
+match, or they are refused as `Mirror_unproven`. Mirrored faces that are somewhere else refuse any mirror of
+features, as `Mirror_faces`. See [Inventor patterns](inventor-patterns.md) for how faces are compared.
 
 Body mirrors preserve NewBodyOperation: new bodies use `combine: false`,
 joining the original uses `combine: true`. RemoveOriginal is refused as
@@ -55,9 +59,8 @@ This hasn't been tried in Inventor yet.
 ## Selected-feature replay prerequisites
 
 `solidcraft-emit` writes selected-feature mirrors as `solid.mirror`, which SolidCraft
-replays across the plane by feature name. Extrudes, revolves, holes, fillets,
-and chamfers are mirrored this way; the full Inventor recipe pass is the check that
-each replays to the same shape. SolidCraft 0.62 does not mirror sheet-metal flanges
+replays across the plane by feature name. The full Inventor recipe pass is the check that
+each kind replays to the same shape. SolidCraft 0.62 does not mirror sheet-metal flanges
 yet, so a mirrored flange stays refused by name.
 
 Synthetic command fixtures `mirror_hole` and `mirror_fillet` pair neutral models in `tests/models/` with expected scripts

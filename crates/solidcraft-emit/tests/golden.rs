@@ -1337,6 +1337,11 @@ fn rectangular_pattern_suppressed_matches_golden() {
 }
 
 #[test]
+fn rectangular_pattern_two_missing_matches_golden() {
+    check("rectangular_pattern_two_missing");
+}
+
+#[test]
 fn circular_pattern_suppressed_matches_golden() {
     check("circular_pattern_suppressed");
 }
