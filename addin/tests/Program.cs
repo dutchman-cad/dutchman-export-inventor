@@ -1075,8 +1075,10 @@ namespace Dutchman.Export.Tests
             return new LoftSourceHost {
                 EnumName = delegate(object value, string type) { return (string)value; },
                 Profile = delegate(object section) { return new JObj().Add("sketch", "t1"); },
-                Path = delegate(object path) { return new JObj().Add("sketch", "t2"); },
-                Curve = delegate(object entity) { return new JObj().Add("sketch", "t1").Add("curve", "l1"); },
+                Path = delegate(object path, Action<string> lost) { return new JObj().Add("sketch", "t2"); },
+                Curve = delegate(object entity, double position, JObj point) {
+                    point.Add("sketch", "t1").Add("curve", "l1").Add("position", position);
+                },
                 ResultNote = delegate { return null; }
             };
         }
@@ -1500,8 +1502,8 @@ namespace Dutchman.Export.Tests
             host.Profile = delegate(object section) {
                 return state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, "natural", out read); });
             };
-            host.Path = delegate(object path) {
-                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
             };
             return LoftSourceValues.Read(feature, host);
         }
@@ -1545,8 +1547,8 @@ namespace Dutchman.Export.Tests
             exported = W(state.Timeline);
             LoftSourceHost host = LoftHost();
             host.Profile = delegate(object section) { return new JObj(); };
-            host.Path = delegate(object path) {
-                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); });
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
             };
             values = LoftSourceValues.Read(feature, host);
             Check(W(state.Timeline) == exported && state.Timeline.Count == 1 && state.PartialSketches.Count == 0
@@ -1556,7 +1558,7 @@ namespace Dutchman.Export.Tests
 
             // A map point's curve in a sketch that isn't exported.
             Check(Refusal(delegate {
-                state.SourceCurve(delegate { return StateSketch(state, "Map"); }, delegate(SketchBuilder sketch) { return "l1"; });
+                state.SourceCurve(delegate { return StateSketch(state, "Map"); }, delegate(SketchBuilder sketch) { return "l1"; }, 0.25, new JObj());
             }).Contains("Map isn't in the export") && state.Timeline.Count == 1, "a map curve adds no sketch");
 
             // An exported loft whose profile turned the spline: the same read aside refers to it.
@@ -1576,6 +1578,237 @@ namespace Dutchman.Export.Tests
             LoftSourceValues.ExportSketches(feature, delegate(object o) { sections++; throw new InvalidOperationException("no"); },
                 delegate(object o) { rails++; });
             Check(sections == 2 && rails == 4, "a failing entry doesn't stop the others");
+        }
+
+        // A map point's curve on Sketch1, by the id it has when the sketch is read.
+        public sealed class StateCurve : LoftFake
+        {
+            public string Id;
+        }
+
+        private static LoftSourceHost StateLoftHost(ExportState state, string section)
+        {
+            LoftSourceHost host = LoftHost();
+            host.Profile = delegate(object profile) {
+                return state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, section, out read); });
+            };
+            host.Path = delegate(object path, Action<string> lost) {
+                return state.SourcePath(delegate(IList<string> curves) { return ReadStatePath(state, path, curves); }, lost);
+            };
+            host.Curve = delegate(object entity, double position, JObj point) {
+                state.SourceCurve(delegate { return StateSketch(state, "Sketch1"); },
+                    delegate(SketchBuilder sketch) { return ((StateCurve)entity).Id; }, position, point);
+            };
+            return host;
+        }
+
+        // Two sections, a rail on the line of Sketch1, and a map curve with a point on the line and one on the spline.
+        private static LoftFakeFeature StateLoft()
+        {
+            return new LoftFakeFeature { Loft = new LoftFakeDefinition { Kind = "kLoftWithRails",
+                SectionList = new LoftFakeList(LoftProfile(), LoftProfile()),
+                RailList = new LoftFakeList(new LoftFakeRail { Curve = new StatePath { Type = "kPathObject", Sketch = "Sketch1" } }),
+                Maps = new LoftFakeList(new LoftFakeMap { Entities = new object[] {
+                    new StateCurve { Type = "kSketchLineObject", Id = "l1" }, new StateCurve { Type = "kSketchSplineObject", Id = "s1" } } }) } };
+        }
+
+        private static string StateMap(string position)
+        {
+            return "[{\"points\":[{\"point\":[10,0,0],\"sketch\":\"t1\",\"curve\":\"l1\",\"position\":0.25},"
+                + "{\"point\":[20,0,0],\"sketch\":\"t1\",\"curve\":\"s1\",\"position\":" + position + "}]}]";
+        }
+
+        // A profile of another feature that uses this piece of a spline of Sketch1.
+        private static void StatePiece(ExportState state, object geometry)
+        {
+            StateSketch(state, "Sketch1").AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(geometry, 5256, false),
+                SketchCurveCompatibility.ReadProfile(geometry, 5256, false));
+        }
+
+        // An open chain in connected order: line l1 up to (0,0), spline s1 to (3,0), line l2 to (4,0). In centimeters.
+        private static SketchBuilder ChainSketch(ExportState state, double start)
+        {
+            SketchBuilder sketch;
+            if (state.Context.SketchesByName.TryGetValue("Chain", out sketch)) return sketch;
+            sketch = new SketchBuilder(state.Context.NextId(), "Chain", false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            sketch.AddLine(start, 0, 0, 0, false);
+            sketch.AddLine(3, 0, 4, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false));
+            state.Context.SketchesByName["Chain"] = sketch;
+            state.Timeline.Add(sketch.Build());
+            return sketch;
+        }
+
+        private static void ChainTurn(ExportState state)
+        {
+            ChainSketch(state, -1).AddProfileSpline(new Loop(true), SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, false),
+                SketchCurveCompatibility.ReadProfile(new SplineGeometry(), 5256, true));
+        }
+
+        private static JObj ChainPath(ExportState state, double start, params string[] ids)
+        {
+            return state.SourcePath(delegate(IList<string> curves) {
+                foreach (string id in ids) curves.Add(id);
+                return ChainSketch(state, start);
+            }, delegate(string why) { throw new Exception("lost " + why); });
+        }
+
+        private static void LoftTurnedSplineTests()
+        {
+            LoftFake.Fail = null;
+            SketchBuilder sketch;
+
+            // The loft's own section runs its spline backward, so the exported record is turned. The rail and the map
+            // points read the sketch again without that. Each was unread before: "Sketch1 reads differently here".
+            ExportState state = new ExportState();
+            StateProfile(state, "reversed", out sketch);
+            string exported = W(state.Timeline);
+            JObj values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "reversed"));
+            Check(LoftUnread(values) == "", "a section with a spline run backward leaves nothing unread: " + LoftUnread(values));
+            Check(W(values.Get("map_curves")) == StateMap("0.75"),
+                "the point on the line is kept, and the one on the spline fits the turned record: " + W(values.Get("map_curves")));
+            Check(W(values.Get("rails")) == "[{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]}]",
+                "a rail beside a turned spline is kept: " + W(values.Get("rails")));
+            Check(W(values.Get("sections")) == "[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}]", "the sections are kept: " + W(values.Get("sections")));
+            Check(W(state.Timeline) == exported && state.Context.NextId() == "t2", "the values change no sketch and take no id");
+
+            // Another profile turned the spline, and the loft's section runs along it.
+            state = new ExportState();
+            StateProfile(state, "reversed", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.75")
+                && W(values.Get("sections")) == "[{\"sketch\":\"t1\"},{\"sketch\":\"t1\"}]", "a spline turned by another profile: " + W(values));
+
+            // A feature after the loft turns it: the position follows, as the reader sees the last record.
+            state = new ExportState();
+            StateProfile(state, "natural", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.25"), "nothing is turned yet: " + W(values));
+            StateProfile(state, "reversed", out sketch);
+            Check(W(values.Get("map_curves")) == StateMap("0.75"), "a later turn moves the position: " + W(values.Get("map_curves")));
+            StateProfile(state, "reversed", out sketch);
+            Check(W(values.Get("map_curves")) == StateMap("0.75"), "a spline turns once: " + W(values.Get("map_curves")));
+
+            // Another profile added a trimmed piece of the spline.
+            state = new ExportState();
+            StateProfile(state, "trimmed", out sketch);
+            exported = W(state.Timeline);
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            Check(LoftUnread(values) == "" && W(values.Get("map_curves")) == StateMap("0.25") && W(state.Timeline) == exported,
+                "a trimmed piece of another profile loses no map point: " + W(values));
+            Check(W(values.Get("rails")) == "[{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l1\"]}]}]", "nor a rail: " + W(values.Get("rails")));
+            Check(W(((JObj)((JArr)values.Get("sections"))[0]).Get("profiles")) == OnceAlong, "nor a section: " + W(values.Get("sections")));
+
+            // A section that names its curves says which way it runs along the exported record, also after a later turn.
+            foreach (string shape in new[] { "natural", "reversed" })
+            {
+                state = new ExportState();
+                StateProfile(state, "trimmed", out sketch);
+                JObj named = state.SourceSection(delegate(out SketchBuilder read) { return StateProfile(state, shape, out read); });
+                Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAlong : OnceAgainst), "a " + shape + " section: " + W(named));
+                StateProfile(state, "reversed", out sketch);
+                Check(W(named.Get("profiles")) == (shape == "natural" ? OnceAgainst : OnceAlong), "a " + shape + " section after a turn: " + W(named));
+            }
+
+            // A section's own piece is found by its geometry: the export can have it under another id, or not at all.
+            state = new ExportState();
+            StatePiece(state, new RationalSplineGeometry());
+            RegionRead piece = delegate(out SketchBuilder read) { return StateProfile(state, "trimmed", out read); };
+            string missing = Refusal(delegate { state.SourceSection(piece); });
+            Check(missing.Contains("the piece of a spline of Sketch1 between [0,0] and [12.5,10] isn't in the export"), "a missing piece is named: " + missing);
+            StatePiece(state, new TrimmedSplineGeometry());
+            Check(W(state.SourceSection(piece).Get("profiles")) == "[{\"loops\":[{\"outer\":true,\"curves\":[\"s3\",\"l1\"]}]}]",
+                "a piece has the export's id: " + W(state.SourceSection(piece)));
+
+            // A section written as a point: a turned spline and a piece bound the same region, another curve may not.
+            state = new ExportState();
+            StateProfile(state, "trimmed", out sketch);
+            StateProfile(state, "reversed", out sketch);
+            RegionRead inside = delegate(out SketchBuilder read) {
+                IList<Region> regions = StateProfile(state, "natural", out read);
+                regions[0].Point = new[] { 1.5, 0.5 };
+                return regions;
+            };
+            Check(W(state.SourceSection(inside)) == "{\"sketch\":\"t1\",\"profiles\":[{\"point\":[15,5]}]}", "a section by its point is kept");
+            sketch.AddLine(1, -1, 1, 5, false);
+            string cut = Refusal(delegate { state.SourceSection(inside); });
+            Check(cut.Contains("curve l2 of Sketch1 is in the export but not here"), "a curve that can cut the region is named: " + cut);
+
+            // Rails along the turned spline itself. Its record now runs from (30,0) to (0,0).
+            state = new ExportState();
+            ChainTurn(state);
+            string[][] rails = {
+                new[] { "l1", "{\"curves\":[\"l1\"]}" },
+                new[] { "s1", "{\"curves\":[\"s1\"],\"reversed\":[\"s1\"]}" },
+                new[] { "l1 s1", "{\"curves\":[\"l1\",\"s1\"],\"reversed\":[\"s1\"]}" },
+                new[] { "s1 l2", "{\"curves\":[\"s1\",\"l2\"],\"reversed\":[\"s1\"]}" },
+                new[] { "s1 l1", "{\"curves\":[\"s1\",\"l1\"]}" },
+                new[] { "l2 s1", "{\"curves\":[\"l2\",\"s1\"]}" } };
+            foreach (string[] rail in rails)
+            {
+                string turned = W(ChainPath(state, -1, rail[0].Split(' ')).Get("profiles"));
+                Check(turned == "[" + rail[1] + "]", "rail " + rail[0] + " on a turned spline: " + turned);
+                // The same rail, read before a later feature turns the spline.
+                ExportState before = new ExportState();
+                ChainSketch(before, -1);
+                JObj early = ChainPath(before, -1, rail[0].Split(' '));
+                Check(!W(early).Contains("reversed"), "rail " + rail[0] + " is as before without a turned spline: " + W(early));
+                ChainTurn(before);
+                Check(W(early.Get("profiles")) == turned, "rail " + rail[0] + " after a later turn: " + W(early));
+            }
+            Check(W(ChainPath(state, -1, "l1", "s1", "l2")) == "{\"sketch\":\"t1\"}", "a rail that is its whole sketch states no direction");
+
+            // The line and the spline of Sketch1 meet at both ends, so their order doesn't tell the direction.
+            foreach (bool late in new[] { false, true })
+            {
+                state = new ExportState();
+                StateProfile(state, "trimmed", out sketch); // so that the path isn't the whole sketch
+                string lost = null;
+                Action read = delegate {
+                    state.SourcePath(delegate(IList<string> curves) { curves.Add("l1"); curves.Add("s1"); return StateSketch(state, "Sketch1"); },
+                        delegate(string why) { lost = why; });
+                };
+                if (late) read();
+                Check(lost == null, "an unturned loop is kept");
+                StateProfile(state, "reversed", out sketch);
+                if (!late) lost = Refusal(read);
+                Check(lost != null && lost.Contains("turned curve s1 of Sketch1"), "an uncertain direction is named: " + lost);
+            }
+
+            // A late reason ends up in the loft's own list, under the rail.
+            state = new ExportState();
+            LoftSourceHost host = StateLoftHost(state, "natural");
+            Action<string> tell = null;
+            host.Path = delegate(object path, Action<string> lost) { tell = lost; return new JObj().Add("sketch", "t1"); };
+            StateProfile(state, "natural", out sketch);
+            values = LoftSourceValues.Read(StateLoft(), host);
+            tell("turned");
+            Check(LoftUnread(values) == "rails[0]: turned", "a late gap is listed: " + LoftUnread(values));
+
+            // A curve that really differs is unread by name. One beside it isn't affected.
+            state = new ExportState();
+            sketch = new SketchBuilder(state.Context.NextId(), "Sketch1", false);
+            sketch.Plane = ModelBuilder.Plane(new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            sketch.AddLine(3, 0, 0, 0, false);
+            sketch.AddSpline(SketchCurveCompatibility.ReadProfile(new TrimmedSplineGeometry(), 5256, false));
+            state.Context.SketchesByName["Sketch1"] = sketch;
+            values = LoftSourceValues.Read(StateLoft(), StateLoftHost(state, "natural"));
+            string gaps = LoftUnread(values);
+            Check(gaps.Contains("sections[0]: curve s1 of Sketch1 reads differently here than in the export")
+                && gaps.Contains("map_curves[0].points[1].curve: curve s1 of Sketch1 reads differently") && !gaps.Contains("rails")
+                && !gaps.Contains("points[0]"), "only what uses the changed spline is unread: " + gaps);
+            Check(W(values.Get("map_curves")).Contains("{\"point\":[20,0,0],\"position\":0.25}"), "its map point names no curve: " + W(values));
+            state = new ExportState();
+            ChainSketch(state, -1);
+            Check(Refusal(delegate { ChainPath(state, -2, "l1"); }).Contains("curve l1 of Chain reads differently here"), "a changed line is named");
+            Check(W(ChainPath(state, -2, "l2")) == "{\"sketch\":\"t1\",\"profiles\":[{\"curves\":[\"l2\"]}]}", "a line beside a changed one is kept");
+            Check(Refusal(delegate {
+                state.SourcePath(delegate(IList<string> curves) { curves.Add("l3"); SketchBuilder more = ChainSketch(state, -1);
+                    more.AddLine(4, 0, 5, 0, false); return more; }, null);
+            }).Contains("curve l3 of Chain isn't in the export"), "a missing line is named");
+            ChainSketch(state, -1).Plane = ModelBuilder.Plane(new double[] { 0, 0, 1 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 });
+            Check(Refusal(delegate { ChainPath(state, -1, "l1"); }).Contains("the plane of Chain reads differently"), "the same curves in another plane");
         }
 
         private static void SharedKindTests()
@@ -2349,6 +2582,21 @@ namespace Dutchman.Export.Tests
             bool readK = false;
             Check(Refusal(delegate { ModelBuilder.LinearKFactor("kBendTableUnfoldMethod", delegate { readK = true; return 0.44; }); })
                 .Contains("not linear: kBendTableUnfoldMethod") && !readK, "a bend table has no K-factor");
+            // Inventor gives the K-factor as text; a Windows that writes 0,44 must not make it 44.
+            System.Globalization.CultureInfo culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Check(ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return "0.44"; }) == 0.44,
+                    "a K-factor reads the same with a decimal comma");
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+            foreach (string text in new[] { "0,44", "0.44" })
+                Check(ModelBuilder.KFactor(text) == 0.44, "a K-factor with either decimal sign: " + text);
+            Check(ModelBuilder.KFactor("0,1") == 0.1, "0,1 is a tenth, not 1");
+            Check((Refusal(delegate { ModelBuilder.KFactor(null); }) ?? "").Contains("no value"), "a missing K-factor is not 0");
+            foreach (string text in new[] { "1,0", "0,4,4", "00,1", "Default" })
+                Check((Refusal(delegate { ModelBuilder.KFactor(text); }) ?? "").Contains("\"" + text + "\""), "an uncertain K-factor is refused: " + text);
             Check(Refusal(delegate { ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return 44; }); })
                 .Contains("not between 0 and 1"), "an impossible K-factor is not recorded");
 
@@ -2544,6 +2792,10 @@ namespace Dutchman.Export.Tests
             HoleTests();
             FeatureInputTests();
             ContourFlangeTests();
+            InteropMemberTests();
+            AttachmentEdgeTests();
+            LengthTextTests();
+            SecondDistanceTests();
             MirrorSourceValueTests();
             PatternTests();
             UnitTests();
@@ -2563,6 +2815,7 @@ namespace Dutchman.Export.Tests
             SplineOnceTests();
             CutReadAsideTests();
             LoftReadAsideTests();
+            LoftTurnedSplineTests();
             foreach (string feature in new[] { "MirrorFeature", "LoftFeature", "FromToExtent" })
             {
                 int attempts = 0;
@@ -3116,6 +3369,320 @@ namespace Dutchman.Export.Tests
             });
             Check(W(edges) == "[{\"start\":1},{\"unread\":[\"edge: an attachment edge is not straight\"]},{\"start\":3}]",
                 "an unread edge keeps its place and the others");
+        }
+
+        // Stand-ins for two versions of Inventor's library. The classes implement every member explicitly, so a read by
+        // the object's own type finds nothing: as with IDispatch in Inventor 2016, only the interface has the member.
+        public enum StandInPosition { kBendPositionOutsideBaseFace = 75009 }
+        public enum StandInDirection { kOutwardDirection = 769 }
+        public enum StandInExtent { kDistanceExtent = 20737, kEdgeWidthExtent = 20751, kOffsetWidthExtent = 20753 }
+
+        public sealed class StandInEdges
+        {
+            private readonly string[] _names;
+            public StandInEdges(params string[] names) { _names = names; }
+            public int Count { get { return _names.Length; } }
+            public object this[int index] { get { return _names[index - 1]; } }
+        }
+
+        public interface INamed { string DisplayName { get; } }
+        public interface IOldDocument : INamed { }
+        public interface INewDocument { string FullDisplayName { get; } }
+        public interface IBothDocument : INamed { string FullDisplayName { get; } }
+        public interface INamelessDocument { }
+        public sealed class StandInDocument : IOldDocument, INewDocument, IBothDocument, INamelessDocument
+        {
+            public Exception Error;
+            public string Old = "old";
+            string INamed.DisplayName { get { if (Error != null) throw Error; return Old; } }
+            string INewDocument.FullDisplayName { get { return "new"; } }
+            string IBothDocument.FullDisplayName { get { return "new"; } }
+        }
+
+        public interface IOldFlange
+        {
+            StandInPosition BendPosition { get; }
+            StandInEdges Edges { get; }
+            StandInExtent GetWidthExtentType(object edge, out bool hasOverride);
+            StandInExtent DefaultWidthExtentType { get; }
+            object DefaultWidthExtent { get; }
+            object GetWidthExtent(object edge);
+        }
+        public sealed class OldFlange : IOldFlange
+        {
+            public StandInEdges Given = new StandInEdges("a", "b");
+            public Exception Error;
+            StandInPosition IOldFlange.BendPosition
+            {
+                get { if (Error != null) throw Error; return StandInPosition.kBendPositionOutsideBaseFace; }
+            }
+            StandInEdges IOldFlange.Edges { get { if (Error != null) throw Error; return Given; } }
+            StandInExtent IOldFlange.GetWidthExtentType(object edge, out bool hasOverride)
+            {
+                if (Error != null) throw Error;
+                hasOverride = (string)edge == "b";
+                return hasOverride ? StandInExtent.kOffsetWidthExtent : StandInExtent.kEdgeWidthExtent;
+            }
+            StandInExtent IOldFlange.DefaultWidthExtentType { get { return StandInExtent.kDistanceExtent; } }
+            object IOldFlange.DefaultWidthExtent { get { return "old default"; } }
+            object IOldFlange.GetWidthExtent(object edge) { return "extent of " + edge; }
+        }
+
+        public interface IFlangeSet
+        {
+            StandInEdges Edges { get; }
+            StandInExtent WidthExtentType { get; }
+            object WidthExtent { get; }
+        }
+        public sealed class FlangeSet : IFlangeSet
+        {
+            public StandInEdges Given;
+            public StandInExtent Kind;
+            StandInEdges IFlangeSet.Edges { get { return Given; } }
+            StandInExtent IFlangeSet.WidthExtentType { get { return Kind; } }
+            object IFlangeSet.WidthExtent { get { return "extent of set " + Given[1]; } }
+        }
+        public interface INewFlange
+        {
+            StandInDirection FlangePlacementType { get; }
+            int EdgeSetCount { get; }
+            IFlangeSet EdgeSetItem(int index);
+        }
+        public interface INewContour
+        {
+            int ContourFlangeEdgeSetCount { get; }
+            IFlangeSet ContourFlangeEdgeSetItem(int index);
+            StandInEdges BendEdges { get; }
+            bool WidthExtentsFromSketchPlane { get; }
+            StandInExtent WidthExtentType { get; }
+            object WidthExtent { get; }
+        }
+        public interface INothing { }
+        public sealed class NewFlange : INewFlange, INewContour, INothing
+        {
+            public FlangeSet[] Sets = new FlangeSet[0];
+            public StandInEdges Bend;
+            public bool FromSketch;
+            StandInDirection INewFlange.FlangePlacementType { get { return StandInDirection.kOutwardDirection; } }
+            int INewFlange.EdgeSetCount { get { return Sets.Length; } }
+            IFlangeSet INewFlange.EdgeSetItem(int index) { return Sets[index - 1]; }
+            int INewContour.ContourFlangeEdgeSetCount { get { return Sets.Length; } }
+            IFlangeSet INewContour.ContourFlangeEdgeSetItem(int index) { return Sets[index - 1]; }
+            StandInEdges INewContour.BendEdges
+            {
+                get { if (!FromSketch) throw new InvalidOperationException("BendEdges doesn't apply"); return Bend; }
+            }
+            bool INewContour.WidthExtentsFromSketchPlane { get { return FromSketch; } }
+            StandInExtent INewContour.WidthExtentType { get { return StandInExtent.kDistanceExtent; } }
+            object INewContour.WidthExtent { get { return "new width"; } }
+        }
+
+        private static Exception Thrown(Action a)
+        {
+            try { a(); return null; } catch (Exception ex) { return ex; }
+        }
+
+        private static void InteropMemberTests()
+        {
+            string[] names = { "DisplayName", "FullDisplayName" };
+            var document = new StandInDocument();
+            Check((string)InteropMember.ReadFirst(typeof(IOldDocument), document, names) == "old", "the old name is read, also when inherited");
+            Check((string)InteropMember.ReadFirst(typeof(IBothDocument), document, names) == "old", "the old name goes before the new one");
+            Check((string)InteropMember.ReadFirst(typeof(INewDocument), document, names) == "new", "the new name is read when the old one is gone");
+            Exception neither = Thrown(delegate { InteropMember.ReadFirst(typeof(INamelessDocument), document, names); });
+            Check(neither is MissingInteropMemberException && neither.Message.Contains("INamelessDocument.DisplayName or FullDisplayName"),
+                "a library with neither name is told so");
+            document.Old = null;
+            Check(InteropMember.ReadFirst(typeof(IBothDocument), document, names) == null, "null is the old member's answer");
+
+            // Errors from the member stay errors, even the ones IDispatch uses for a name it doesn't know.
+            foreach (Exception error in new Exception[] { new InvalidOperationException("busy"), new MissingMemberException("gone"),
+                new System.Runtime.InteropServices.COMException("not found", unchecked((int)0x80020003)),
+                new System.Runtime.InteropServices.COMException("unknown name", unchecked((int)0x80020006)) })
+            {
+                document.Error = error;
+                Check(ReferenceEquals(Thrown(delegate { InteropMember.ReadFirst(typeof(IBothDocument), document, names); }), error),
+                    "an error doesn't lead to the new name, and arrives unwrapped: " + error.Message);
+            }
+
+            var told = new List<string>();
+            Check(DesignFiles.DocumentName(typeof(INewDocument), document, "Part", told.Add) == "new" && told.Count == 0, "a document's new name");
+            Check(DesignFiles.DocumentName(typeof(INamelessDocument), document, "Part", told.Add) == "Part" && told.Count == 1
+                && told[0].Contains("FullDisplayName"), "a document without a name gets the fallback and a warning");
+            Check(ReferenceEquals(Thrown(delegate { DesignFiles.DocumentName(typeof(IBothDocument), document, "Part", told.Add); }), document.Error),
+                "an error reading a document's name is not a missing name");
+
+            // A method with an output argument.
+            var flange = new OldFlange();
+            foreach (string edge in new[] { "a", "b" })
+            {
+                object[] arguments = { edge, false };
+                object kind = InteropMember.Read(typeof(IOldFlange), flange, "GetWidthExtentType", arguments);
+                Check((bool)arguments[1] == (edge == "b"), "the output argument comes back for edge " + edge);
+                Check(kind.ToString() == (edge == "b" ? "kOffsetWidthExtent" : "kEdgeWidthExtent"), "the result is still an enum with a name");
+            }
+            Check(Refusal(delegate { InteropMember.Read(typeof(IOldFlange), null, "Edges"); }).Contains("null object"), "null has no members");
+            Check(!InteropMember.Has(typeof(INewFlange), "Edges") && InteropMember.Has(typeof(INewFlange), "EdgeSetItem"), "a method is a member too");
+        }
+
+        private static void AttachmentEdgeTests()
+        {
+            // Bend position: never translated from the new placement type.
+            var old = new OldFlange();
+            Check(FlangeCompatibility.BendPosition(typeof(IOldFlange), old) == "kBendPositionOutsideBaseFace", "the bend position keeps its name");
+            Exception placed = Thrown(delegate { FlangeCompatibility.BendPosition(typeof(INewFlange), new NewFlange()); });
+            Check(placed is MissingInteropMemberException && placed.Message.Contains("INewFlange.BendPosition")
+                && placed.Message.Contains("FlangePlacementType is kOutwardDirection"), "a new placement type is named, not mapped");
+            Exception gone = Thrown(delegate { FlangeCompatibility.BendPosition(typeof(INothing), new NewFlange()); });
+            Check(gone is MissingInteropMemberException && !gone.Message.Contains("FlangePlacementType"), "neither: the old name alone");
+            old.Error = new System.Runtime.InteropServices.COMException("failed", unchecked((int)0x80004005));
+            Check(ReferenceEquals(Thrown(delegate { FlangeCompatibility.BendPosition(typeof(IOldFlange), old); }), old.Error), "a failed bend position is an error");
+            Check(ReferenceEquals(Thrown(delegate { AttachmentEdges.OfContour(typeof(IOldFlange), old); }), old.Error), "failed edges are an error");
+
+            // The old collection.
+            old.Error = null;
+            AttachmentEdges edges = AttachmentEdges.OfContour(typeof(IOldFlange), old);
+            Check(edges.Count == 2 && (string)edges.Edge(2) == "b" && !edges.HasOverride(1, "a") && edges.HasOverride(2, "b"), "old edges and overrides");
+            Check(edges.WidthType(1, "a").ToString() == "kEdgeWidthExtent" && (string)edges.WidthExtent(2, "b") == "extent of b", "old width of each edge");
+            Check(AttachmentEdges.ContourAttachments(typeof(IOldFlange), old) == 2, "old edges attach");
+            Check((string)AttachmentEdges.ContourWidth(typeof(IOldFlange), old, "DefaultWidthExtent", "WidthExtent") == "old default", "old default width");
+            old.Given = null;
+            Check(AttachmentEdges.OfContour(typeof(IOldFlange), old) == null && AttachmentEdges.ContourAttachments(typeof(IOldFlange), old) == 0,
+                "null old edges stay null");
+            Check(!AttachmentEdges.FlangeHasOnlySets(typeof(IOldFlange)) && AttachmentEdges.FlangeHasOnlySets(typeof(INewFlange))
+                && !AttachmentEdges.FlangeHasOnlySets(typeof(INothing)), "edge sets are used only without the old edges");
+
+            // Edge sets: every edge in order, each with its own set's width.
+            var flange = new NewFlange { Sets = new[] {
+                new FlangeSet { Given = new StandInEdges("a", "b"), Kind = StandInExtent.kEdgeWidthExtent },
+                new FlangeSet { Given = new StandInEdges("c"), Kind = StandInExtent.kOffsetWidthExtent } } };
+            foreach (AttachmentEdges sets in new[] { AttachmentEdges.OfFlangeSets(typeof(INewFlange), flange),
+                AttachmentEdges.OfContour(typeof(INewContour), flange) })
+            {
+                Check(sets.Count == 3 && (string)sets.Edge(1) == "a" && (string)sets.Edge(2) == "b" && (string)sets.Edge(3) == "c", "the edges of all sets");
+                Check(sets.WidthType(2, "b").ToString() == "kEdgeWidthExtent" && sets.WidthType(3, "c").ToString() == "kOffsetWidthExtent",
+                    "an edge has the width type of its set");
+                Check((string)sets.WidthExtent(3, "c") == "extent of set c", "an edge has the width of its set");
+                AttachmentEdges given = sets;
+                Check(Refusal(delegate { given.HasOverride(1, "a"); }).Contains("override"), "an edge set has no override to report");
+            }
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), flange) == 2, "edge sets attach");
+            flange.Sets[1].Given = null;
+            Check(Refusal(delegate { AttachmentEdges.OfContour(typeof(INewContour), flange); }).Contains("edge set 2"), "a set without edges is named");
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), flange) == 2, "a set with unreadable edges still attaches");
+            Func<object> width = delegate { return AttachmentEdges.ContourWidth(typeof(INewContour), flange, "DefaultWidthExtent", "WidthExtent"); };
+            Check(Refusal(delegate { width(); }).Contains("WidthExtentsFromSketchPlane"), "a width that doesn't apply is not read");
+
+            // Measured from the sketch plane.
+            var alone = new NewFlange { FromSketch = true };
+            flange = alone;
+            Check((string)width() == "new width" && AttachmentEdges.ContourAttachments(typeof(INewContour), alone) == 0
+                && AttachmentEdges.OfContour(typeof(INewContour), alone).Count == 0, "a flange that stands alone");
+            alone.Bend = new StandInEdges("d");
+            Check(AttachmentEdges.ContourAttachments(typeof(INewContour), alone) == 1, "a bend edge attaches too");
+            Check(Refusal(delegate { AttachmentEdges.OfContour(typeof(INewContour), alone); }).Contains("1 BendEdges"), "bend edges are named, not listed as edges");
+
+            // Neither.
+            foreach (Action read in new Action[] {
+                delegate { AttachmentEdges.OfContour(typeof(INothing), alone); },
+                delegate { AttachmentEdges.ContourAttachments(typeof(INothing), alone); },
+                delegate { AttachmentEdges.ContourWidth(typeof(INothing), alone, "DefaultWidthExtent", "WidthExtent"); } })
+                Check(Thrown(read) is MissingInteropMemberException, "a library with neither has nothing to read");
+        }
+
+        private static void LengthTextTests()
+        {
+            System.Globalization.CultureInfo culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                foreach (string name in new[] { "de-DE", "en-US", "fr-FR" })
+                {
+                    System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo(name);
+                    Check(Units.Number("0.15") == 0.15 && Units.Number(0.15) == 0.15 && Units.Number(2) == 2.0, "lengths read the same in " + name);
+                    foreach (string text in new[] { "0,15", "1,500", "0.15 cm", "" })
+                        Check(Thrown(delegate { Units.Number(text); }) is FormatException, "'" + text + "' is no plain number in " + name);
+                }
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        // Libraries with and without the second distance. The library is asked, so these need no instance.
+        public interface OneWidthLibrary { object DefaultWidthExtent { get; } }
+        public interface TwoWidthsLibrary { bool IsDistanceWidthExtentAsymmetric { get; } object DistanceWidthExtentTwo { get; } }
+        public interface DerivedLibrary : TwoWidthsLibrary { }
+
+        private static double? Second(Func<bool> inLibrary, object definition)
+        {
+            return SecondDistance.Read("Flange", inLibrary,
+                delegate { return (bool)EdgeCompatibility.Property(definition, "IsDistanceWidthExtentAsymmetric"); },
+                delegate {
+                    object extent = EdgeCompatibility.Property(definition, "DistanceWidthExtentTwo");
+                    return (double)EdgeCompatibility.Property(EdgeCompatibility.Property(extent, "Distance"), "Value");
+                });
+        }
+
+        private static void SecondDistanceTests()
+        {
+            const string Flag = "IsDistanceWidthExtentAsymmetric";
+            Check(!SecondDistance.LibraryHas(typeof(Program), "Program+OneWidthLibrary", Flag), "an older library has no second width");
+            Check(SecondDistance.LibraryHas(typeof(Program), "Program+TwoWidthsLibrary", Flag), "a newer library has it");
+            Check(SecondDistance.LibraryHas(typeof(Program), "Program+DerivedLibrary", Flag), "an inherited member counts");
+            Check(!SecondDistance.LibraryHas(typeof(Program), "NoSuchExtent", Flag), "a type the library lacks has no members");
+
+            Func<bool> yes = delegate { return true; }, no = delegate { return false; };
+            Func<double, bool, AsymmetricStandIn> flange = delegate(double cm, bool used) {
+                return new AsymmetricStandIn { IsDistanceWidthExtentAsymmetric = used,
+                    DistanceWidthExtentTwo = new DistanceStandIn { Distance = new LimitParameter { Value = cm } } };
+            };
+
+            // No such member: the feature isn't even asked, and the width stays as it was.
+            Check(!Second(no, null).HasValue, "no such member, no second distance");
+            foreach (string direction in new[] { "positive", "negative", "symmetric" })
+            {
+                KeyValuePair<double, string> same = SecondDistance.ContourWidth(4, null, direction);
+                Check(same.Key == 4 && same.Value == direction, "one distance keeps its width and direction: " + direction);
+            }
+
+            // Present but unused: a leftover value doesn't count.
+            Check(!Second(yes, flange(1, false)).HasValue, "an unused second distance is ignored");
+            Check(!Second(yes, new AsymmetricStandIn()).HasValue, "an unused second distance may be null");
+
+            // Equal distances are a symmetric width of their sum, whichever side was first.
+            foreach (string direction in new[] { "positive", "negative" })
+            {
+                KeyValuePair<double, string> both = SecondDistance.ContourWidth(4, Second(yes, flange(4, true)), direction);
+                Check(both.Key == 8 && both.Value == "symmetric", "equal distances are symmetric: " + direction);
+            }
+            Check(SecondDistance.ContourWidth(0.1 + 0.2, 0.3, "positive").Value == "symmetric", "rounding doesn't make distances different");
+
+            // Different distances are refused with both numbers.
+            string different = Refusal(delegate { SecondDistance.ContourWidth(4, Second(yes, flange(1, true)), "positive"); });
+            Check(different != null && different.StartsWith("ContourFlange_second_width: ") && different.Contains("40 mm")
+                && different.Contains("10 mm"), "different distances are refused by name with both values");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(4, 4.00001, "positive"); }) != null, "a small difference is still a difference");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(4, 4, "symmetric"); }) != null, "a symmetric width with a second distance is refused");
+            Check(Refusal(delegate { SecondDistance.ContourWidth(-4, 4, "positive"); }) != null, "a negative first distance is refused");
+
+            // A failed read is never "no second distance", wherever it fails.
+            Func<bool> broken = delegate { throw new InvalidOperationException("gone"); };
+            Check((Refusal(delegate { Second(broken, null); }) ?? "").Contains("gone"), "an unreadable library is an error");
+            Check((Refusal(delegate { SecondDistance.Read("Flange", yes, broken, delegate { return 1; }); }) ?? "").StartsWith("Flange: "),
+                "an unreadable flag is an error with the feature's name");
+            string wrapped = Refusal(delegate { SecondDistance.Read("Flange", yes, yes, delegate {
+                throw new System.Reflection.TargetInvocationException(new InvalidOperationException("server busy")); }); });
+            Check(wrapped != null && wrapped.EndsWith("server busy"), "an unreadable distance gives Inventor's own reason");
+            Check(Refusal(delegate { Second(yes, new object()); }) != null, "a flange without a member its library has is an error");
+            Check(Refusal(delegate { Second(yes, new AsymmetricStandIn { IsDistanceWidthExtentAsymmetric = true }); }) != null,
+                "a used second distance that is null is an error");
+            foreach (double bad in new[] { 0, -1, Double.NaN, Double.PositiveInfinity })
+            {
+                double value = bad;
+                Check(Refusal(delegate { Second(yes, flange(value, true)); }) != null, "a used second distance needs a positive length");
+            }
+
+            // An extrusion can hold two different distances: the second is on the other side of the start face.
+            Check(W(ModelBuilder.InventorTwoSidesExtent(4, Second(yes, flange(1, true)).Value, "negative", false))
+                == W(ModelBuilder.TwoSidesExtent(1, 4)), "a negative first distance goes on the negative side");
         }
 
         private static void PatternTests()

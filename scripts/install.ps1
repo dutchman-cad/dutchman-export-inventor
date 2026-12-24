@@ -2,9 +2,10 @@
 # Builds into a temporary folder and moves into place only when everything succeeded.
 param([string]$InventorPath, [string]$Version)
 $ErrorActionPreference = 'Stop'
-# Inventor 2025 and newer run add-ins on .NET 8; this add-in is built for .NET Framework.
+# Inventor 2016 to 2024 use .NET Framework; 2025 and 2026 use .NET 8.
 $firstVersion = 2016
-$lastVersion = 2024
+$firstModern = 2025
+$lastVersion = 2026
 function Get-InventorVersion([string]$Path) {
     if ($Path -match 'Inventor (20\d\d)') { return [int]$Matches[1] }
     $exe = Join-Path $Path 'Bin\Inventor.exe'
@@ -23,7 +24,7 @@ $root = Split-Path $PSScriptRoot -Parent
 if (Test-Path (Join-Path $PSScriptRoot 'addin')) { $root = $PSScriptRoot }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-if (-not (Test-Path $csc)) { throw 'The Windows .NET Framework 4 C# compiler was not found.' }
+
 if (-not $InventorPath) {
     $candidates = @()
     $registry = 'HKLM:\SOFTWARE\Autodesk\Inventor'
@@ -37,14 +38,30 @@ if (-not $InventorPath) {
     }
     $candidates += @(Get-ChildItem (Join-Path $env:ProgramFiles 'Autodesk') -Directory -Filter 'Inventor 20*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     $found = @($candidates | Where-Object { Test-Path $_ } | Sort-Object { Get-InventorVersion $_ } -Descending)
-    # Prefer the newest supported version when several are installed.
-    $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstVersion -and $v -le $lastVersion } | Select-Object -First 1
+    # An uninstalled version can leave its folder behind.
+    $installed = @($found | Where-Object { Test-Path (Join-Path $_ 'Bin\Inventor.exe') })
+    if ($installed.Count -gt 0) { $found = $installed }
+    # Prefer the newest version up to 2024 when several are installed, then the untested 2025 and 2026 builds.
+    $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstVersion -and $v -lt $firstModern } | Select-Object -First 1
+    if (-not $InventorPath) { $InventorPath = $found | Where-Object { $v = Get-InventorVersion $_; $v -ge $firstModern -and $v -le $lastVersion } | Select-Object -First 1 }
     if (-not $InventorPath) { $InventorPath = $found | Select-Object -First 1 }
 }
 if (-not $InventorPath -or -not (Test-Path $InventorPath)) { throw "Inventor not found. Install Inventor $firstVersion to $lastVersion, or pass -InventorPath to its installation folder." }
 if (-not $Version) { $Version = [string](Get-InventorVersion $InventorPath) }
 if ($Version -notmatch '^20\d\d$') { throw "Cannot tell which Inventor version is in $InventorPath. Pass its release year, for example -Version 2022." }
 if ([int]$Version -lt $firstVersion -or [int]$Version -gt $lastVersion) { throw "Inventor $Version isn't supported yet. This preview works with Inventor $firstVersion to $lastVersion. If you also have one of those, pass -InventorPath with its installation folder." }
+$modern = [int]$Version -ge $firstModern
+if ($Version -ne '2016') { Write-Output "Inventor $Version is untested. Inventor 2016 is the tested version." }
+if ($modern) {
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if (-not $dotnet) { throw '.NET 8 SDK is required. Download: https://dotnet.microsoft.com/download/dotnet/8.0 . Nothing will be installed.' }
+    $sdks = & dotnet --list-sdks
+    if (-not ($sdks -match '^8\.')) { throw '.NET 8 SDK is required. Download: https://dotnet.microsoft.com/download/dotnet/8.0 . Nothing will be installed.' }
+} elseif (-not (Test-Path $csc)) { throw 'The Windows .NET Framework 4 C# compiler was not found.' }
+if ($modern) {
+    $interop = Join-Path $InventorPath 'Bin\Autodesk.Inventor.Interop.dll'
+    if (-not (Test-Path $interop)) { throw 'Inventor interop not found in the selected installation Bin folder.' }
+} else {
 $interop = Join-Path $InventorPath 'Bin\Public Assemblies\Autodesk.Inventor.Interop.dll'
 if (-not (Test-Path $interop)) {
     # The interop's major version is Inventor's own (2016 is 20), so a newer Inventor's file is never used for an older one.
@@ -56,9 +73,24 @@ $stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\as
     Get-ChildItem (Join-Path $env:WINDIR $_) -Recurse -Filter stdole.dll -ErrorAction SilentlyContinue
 } | Select-Object -First 1 -ExpandProperty FullName
 if (-not $stdole) { throw 'stdole.dll not found in the Windows GAC. Repair the .NET Framework installation.' }
+}
 $dest = Join-Path $env:APPDATA "Autodesk\Inventor $Version\Addins\DutchmanExport"
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("DutchmanExport-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $stage | Out-Null
+if ($modern) {
+    # Keep all intermediate output outside the source/release tree.
+    $work = Join-Path $stage 'src'
+    New-Item -ItemType Directory $work | Out-Null
+    Copy-Item (Join-Path $root 'addin') $work -Recurse
+    $project = Join-Path $work 'addin\batch\DutchmanExport.Batch.csproj'
+    & dotnet build $project -c Release -f net8.0-windows -r win-x64 "-p:InventorInterop=$interop"
+    if ($LASTEXITCODE -ne 0) { throw 'The .NET 8 add-in and batch build failed.' }
+    $output = Join-Path $work 'addin\batch\bin\Release\net8.0-windows\win-x64'
+    Copy-Item (Join-Path $output '*') $stage -Recurse -Force
+    $invOutput = Join-Path $work 'addin\inventor\bin\Release\net8.0-windows\win-x64'
+    Copy-Item (Join-Path $invOutput '*') $stage -Recurse -Force
+    Remove-Item $work -Recurse -Force
+} else {
 $refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
 $sources = @(Get-ChildItem (Join-Path $root 'addin\core\*.cs'), (Join-Path $root 'addin\inventor\*.cs') | ForEach-Object { $_.FullName })
 $dll = Join-Path $stage 'dutchman-export-inventor.dll'
@@ -67,9 +99,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Add-in compilation failed; see the compiler ou
 $batch = Join-Path $stage 'dutchman-export-inventor-batch.exe'
 & $csc /nologo /langversion:5 /target:exe "/out:$batch" $refs "/r:$dll" (Join-Path $root 'addin\batch\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Batch exporter compilation failed; see the compiler output above.' }
-$manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.addin.template') -Raw)
+}
+$template = 'addin\dutchman-export-inventor.addin.template'
+if ($modern) { $template = 'addin\dutchman-export-inventor.net8.addin.template' }
+$manifest = [xml](Get-Content (Join-Path $root $template) -Raw)
 # The manifest names the final location; PowerShell 4 needs a plain string for an XmlNode value.
-$manifest.Addin.Assembly = [string](Join-Path $dest 'dutchman-export-inventor.dll')
+$assembly = 'dutchman-export-inventor.dll'
+$manifest.Addin.Assembly = [string](Join-Path $dest $assembly)
 $manifest.Save([string](Join-Path $stage 'dutchman-export-inventor.addin'))
 Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $stage -Force
 New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
