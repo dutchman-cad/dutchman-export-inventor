@@ -726,31 +726,10 @@ namespace Dutchman.Export.Tests
                 Check(false, "missing mirror plane refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("MirrorPlaneEntity"),
                 "missing mirror plane diagnostic names actual member"); }
-            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "RevolveFeature" });
             Check(ModelBuilder.MirrorBodyCombine(false, false), "body mirror joins original");
             Check(!ModelBuilder.MirrorBodyCombine(false, true), "body mirror creates new body");
             try { ModelBuilder.MirrorBodyCombine(true, true); Check(false, "source removal refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_remove_original"), "source removal refusal named"); }
-            Check(true, "identical extrude/revolve feature mirror accepted");
-            try { ModelBuilder.MirrorFeatureSources("kAdjustToModelCompute", new[] { "ExtrudeFeature" }); Check(false, "adjust compute refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Mirror_features") && ex.Message.Contains("kAdjustToModelCompute"), "adjust compute refusal named"); }
-            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature", "FilletFeature", "ChamferFeature" });
-            Check(true, "identical hole/fillet/chamfer feature mirror accepted");
-            try { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "ExtrudeFeature", "FlangeFeature" }); Check(false, "flange source refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("FlangeFeature"), "unreplayable source kind named"); }
-            var mirrorTimeline = new JArr(new JObj().Add("name", "Hole1").Add("kind", "hole"));
-            ModelBuilder.MirrorExportedSource("Hole1", mirrorTimeline);
-            Check(true, "exported mirror source accepted");
-            foreach (string state in new[] { "missing", "unsupported", "suppressed", "duplicate" })
-            {
-                var entries = new JArr();
-                if (state != "missing") entries.Add(new JObj().Add("name", "Source")
-                    .Add("kind", state == "unsupported" ? "unsupported" : "hole")
-                    .Add("suppressed", state == "suppressed"));
-                if (state == "duplicate") entries.Add(new JObj().Add("name", "Source").Add("kind", "hole"));
-                try { ModelBuilder.MirrorExportedSource("Source", entries); Check(false, "invalid source refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains("Source") && ex.Message.Contains("not supported yet"), "mirror source refusal " + state); }
-            }
             string oblique = W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 }));
             Check(oblique.Contains("\"origin\":[5,-10,20]") && oblique.Contains("\"normal\":[0,0.6,0.8]"),
                 "mirror preserves offset and oblique geometry in millimetres");
@@ -855,14 +834,14 @@ namespace Dutchman.Export.Tests
                 "an empty list is unread");
 
             // The refusal and the entry around the values stay as they were.
-            string why = Refusal(delegate { ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "FlangeFeature" }); });
-            Check(why == "Mirror_features: mirrored FlangeFeature is not supported yet: no exact replay path", "flange mirror refusal text");
+            string why = Refusal(delegate { PatternPlan.Sources("Mirror_features", new[] { "Flange1" }, new[] { "FlangeFeature" },
+                timeline, new string[0], new List<string>()); });
+            Check(why == "Mirror_features: repeated FlangeFeature is not supported yet: no exact replay path", "flange mirror refusal text");
 
             // A replayable mirror: still accepted, its plane is written as before, and looking changes no timeline.
             timeline = parts();
             string before = W(timeline);
-            ModelBuilder.MirrorExportedSource("Hole1", timeline);
-            ModelBuilder.MirrorFeatureSources("kIdenticalCompute", new[] { "HoleFeature" });
+            PatternPlan.Sources("Mirror_features", new[] { "Hole1" }, new[] { "HoleFeature" }, timeline, new string[0], new List<string>());
             Check(W(ModelBuilder.MirrorPlane(new[] { 0.5, -1.0, 2.0 }, new[] { 0.0, 3.0, 4.0 })) == "{\"origin\":[5,-10,20],\"normal\":[0,0.6,0.8]}",
                 "a replayable mirror's plane is unchanged");
             MirrorValues(timeline, "kIdenticalCompute", null, "Hole1:HoleFeature");
@@ -2642,6 +2621,13 @@ namespace Dutchman.Export.Tests
             ContourFlangeTests();
             MirrorSourceValueTests();
             PatternTests();
+            PatternMotionTests();
+            RectangularPlanTests();
+            CircularPlanTests();
+            PathPlanTests();
+            PointPlanTests();
+            RepeatedSourceTests();
+            MirrorProofTests();
             UnitTests();
             JsonTests();
             GeometryTests();
@@ -3217,9 +3203,9 @@ namespace Dutchman.Export.Tests
         private static void PatternTests()
         {
             foreach (string compute in new[] { "kOptimizedCompute", "kIdenticalCompute" })
-                PatternCompatibility.Compute(compute);
-            try { PatternCompatibility.Compute("kAdjustToModelCompute"); Check(false, "adjusted compute refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("pattern_compute_type"), "adjusted refusal named"); }
+                Check(!PatternCompatibility.MayDiffer(compute), compute + " copies the original as it is");
+            Check(PatternCompatibility.MayDiffer("kAdjustToModelCompute"), "adjusted copies can differ");
+            Check(Refusal(delegate { PatternCompatibility.MayDiffer("unknown"); }).Contains("pattern_compute_type: unknown"), "unknown compute named");
             JObj grid = new JObj().Add("count1", 3).Add("dir1", new JArr(1.0, 0.0, 0.0))
                 .Add("distance1", "count_spacing").Add("spacing1", 2.0);
             PatternCompatibility.Separate(new[] {0.0,0,0}, new[] {1.0,1,1}, grid, false);
@@ -3242,19 +3228,6 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException) { }
             try { PatternCompatibility.Separate(new[] {double.NaN,0,0}, new[] {1.0,1,1}, grid, false); Check(false, "invalid bounds refused"); }
             catch (InvalidOperationException) { }
-            foreach (string compute in new[] { "kOptimizedCompute", "kIdenticalCompute" })
-                ModelBuilder.RectangularPatternOptions(compute, false);
-            foreach (string compute in new[] { "kAdjustToModelCompute", "unknown" })
-            {
-                try { ModelBuilder.RectangularPatternOptions(compute, false); Check(false, "compute refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains(compute), "compute refusal names value"); }
-            }
-            try { ModelBuilder.RectangularPatternOptions("kOptimizedCompute", true); Check(false, "midplane refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("MidPlanePattern"), "midplane named"); }
-            Check(!ModelBuilder.RectangularPatternExtent("kDefault"), "default is per-copy spacing");
-            Check(ModelBuilder.RectangularPatternExtent("kFitted"), "fitted is total extent");
-            try { ModelBuilder.RectangularPatternExtent("kFitToPathLength"); Check(false, "path length refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kFitToPathLength"), "path mode named"); }
             foreach (double count in new[] { Double.NaN, Double.PositiveInfinity, 0, 10001 })
             {
                 try { ModelBuilder.PatternDirection(new[] {1.0,0,0}, count, 1, false, true); Check(false, "invalid count refused"); }
@@ -3283,6 +3256,412 @@ namespace Dutchman.Export.Tests
             JObj pattern = ModelBuilder.Pattern("p", "Grid", false, false, false, new JArr("Hole1"), new JObj());
             Check(W(pattern).Contains("rectangular_pattern"), "pattern kind");
             Check(W(pattern).Contains("Hole1"), "pattern parents retained");
+        }
+
+        // ---- patterns and mirrors: made-up faces that stand in for Inventor's copies ----
+
+        // A rectangular pocket floor, 4 x 2: no turn or reflection of it can pass for a move.
+        private static List<FaceMark> PocketSeed(double x, double y)
+        {
+            return new List<FaceMark> { new FaceMark("kPlaneSurface", 7, new[] { new[] { x, y, 0 }, new[] { x + 4, y, 0 },
+                new[] { x + 4, y + 1, 0 }, new[] { x, y + 2.5, 0 } }, new double[0]) };
+        }
+
+        // The faces Inventor would have for copies at these places, without the listed numbers (the original is 1).
+        private static List<FaceMark> MadeAt(IList<FaceMark> seed, IList<Motion> copies, params int[] without)
+        {
+            List<FaceMark> made = new List<FaceMark>();
+            for (int k = 1; k < copies.Count; k++)
+            {
+                if (Array.IndexOf(without, k + 1) >= 0) continue;
+                foreach (FaceMark face in seed)
+                {
+                    List<double[]> points = new List<double[]>();
+                    foreach (double[] p in face.Points) points.Add(copies[k].Point(p));
+                    made.Add(new FaceMark(face.Surface, face.Area, points, face.Radii));
+                }
+            }
+            return made;
+        }
+
+        private static PatternChoice Chosen(IList<PatternCandidate> candidates, IList<string> needs, IList<FaceMark> seed,
+            IList<FaceMark> made, bool[] gone)
+        {
+            return PatternPlan.Choose(candidates, needs, seed, made, null, gone,
+                delegate { throw new InvalidOperationException("the faces were expected to show it"); });
+        }
+
+        private static List<JObj> StepsOf(PatternChoice choice, params string[] taken)
+        {
+            int id = 0;
+            return PatternPlan.Steps(choice, "Pattern1", false, false, new JArr("Hole1"),
+                delegate { return "p" + ++id; }, delegate(string name) { return Array.IndexOf(taken, name) >= 0; });
+        }
+
+        private static bool Same(double[] a, double[] b, double tolerance) { return Motion.Distance(a, b) <= tolerance; }
+
+        private static void PatternMotionTests()
+        {
+            Motion quarter = Motion.Turn(new[] { 1.0, 0, 0 }, new[] { 0.0, 0, 5 }, Math.PI / 2);
+            Check(Same(quarter.Point(new[] { 3.0, 0, 7 }), new[] { 1.0, 2, 7 }, 1e-9), "a turn is right-handed about its axis");
+            Check(Same(Motion.Reflect(new[] { 5.0, 0, 0 }, new[] { 2.0, 0, 0 }).Point(new[] { 1.0, 2, 3 }), new[] { 9.0, 2, 3 }, 1e-9),
+                "a reflection crosses an offset plane");
+            Check(Same(Motion.Move(new[] { 0.0, 0, 1 }).After(quarter).Point(new[] { 3.0, 0, 0 }), new[] { 1.0, 2, 1 }, 1e-9),
+                "the later motion comes last");
+
+            // One copy becomes a pattern of two that puts it in the same place.
+            foreach (Motion copy in new[] { Motion.Move(new[] { 3.0, -4, 12 }), quarter,
+                Motion.Turn(new[] { 2.0, 3, 0 }, new[] { 0.0, 0, 1 }, Math.PI), Motion.Turn(new[] { 2.0, 3, 4 }, new[] { 1.0, 2, 2 }, 2.5),
+                Motion.Move(new[] { 6.0, 1, 0 }).After(Motion.Turn(new double[3], new[] { 0.0, 0, 1 }, 0.3)) })
+            {
+                bool circular;
+                JObj p = copy.SingleCopy(out circular);
+                List<Motion> copies = PatternPlan.Copies(p, circular);
+                Check(copies.Count == 2 && copies[1].SameAs(copy, 1e-5), "a pattern of two stands where the copy does");
+            }
+            bool ring;
+            Check(Refusal(delegate { Motion.Move(new[] { 0.0, 0, 1 }).After(quarter).SingleCopy(out ring); }).Contains("pattern_orientation"),
+                "a screw motion is refused");
+            Check(Refusal(delegate { Motion.Identity.SingleCopy(out ring); }).Contains("pattern_geometry"), "a copy on the original is refused");
+
+            // SolidCraft's centered order: the original, one ahead, one behind, two ahead.
+            double[] centered = { 0, 1, -1, 2, -2 };
+            for (int i = 0; i < centered.Length; i++)
+            {
+                Check(PatternPlan.Slot(i, "center", false) == centered[i], "centered slot " + i);
+                Check(PatternPlan.Slot(i, "center", true) == -centered[i], "flipped centered slot " + i);
+                Check(PatternPlan.Slot(i, null, false) == i, "slot " + i);
+            }
+        }
+
+        private static PatternRun Run(double[] direction, int count, double distance, string spacing, bool middle)
+        {
+            return new PatternRun { Direction = direction, Count = count, DistanceMm = distance, Spacing = spacing, MidPlane = middle };
+        }
+
+        private static void RectangularPlanTests()
+        {
+            double[] x = { 1, 0, 0 }, y = { 0, 1, 0 };
+            List<FaceMark> seed = PocketSeed(0, 0);
+
+            // 3 x 4 copies, two of them missing and not symmetric. Copy 1 + 4 (i - 1) + (j - 1) stands at column i, row j.
+            List<string> needs = new List<string>();
+            List<PatternCandidate> grid = PatternPlan.Rectangular(Run(x, 3, 10, "kDefault", false), Run(y, 4, 7, "kDefault", false),
+                "kIdentical", null, needs);
+            Check(grid.Count == 1 && needs.Count == 0, "a straight grid has one reading");
+            List<Motion> places = new List<Motion>();
+            List<int> expected = new List<int> { 4, 10 };
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 4; j++) places.Add(Motion.Move(new[] { 10.0 * i, 7.0 * j, 0 }));
+            bool[] gone = new bool[12];
+            // Inventor's own order of its elements isn't used, only how many are suppressed.
+            gone[2] = gone[6] = true;
+            PatternChoice choice = Chosen(grid, needs, seed, MadeAt(seed, places, 4, 10), gone);
+            Check(choice.Missing.Count == 2 && choice.Missing[0] == expected[0] && choice.Missing[1] == expected[1],
+                "the missing copies are found by their places");
+            // Copy 4 is column 1, row 4; copy 10 is column 3, row 2.
+            Check(Same(grid[0].Copies()[3].Point(new double[3]), new[] { 0.0, 21, 0 }, 1e-9), "copy 4 stands at (0, 21)");
+            Check(Same(grid[0].Copies()[9].Point(new double[3]), new[] { 20.0, 7, 0 }, 1e-9), "copy 10 stands at (20, 7)");
+            List<JObj> steps = StepsOf(choice);
+            Check(steps.Count == 1 && W(steps[0]).Contains("\"skip\":[4,10]"), "one step skips them: " + W(steps[0]));
+            Check(Refusal(delegate { PatternPlan.Choose(grid, needs, seed, null, "unreadable", gone,
+                delegate(PatternCandidate c) { return PatternPlan.Unshown(c, new double[3], new[] { 4.0, 2.5, 1 }, gone); }); })
+                .Contains("pattern_skipped_instances"), "without faces, which copies of a grid are missing stays unknown");
+            Check(PatternPlan.Choose(grid, needs, seed, null, "unreadable", new bool[12],
+                delegate(PatternCandidate c) { return PatternPlan.Unshown(c, new double[3], new[] { 4.0, 2.5, 1 }, new bool[12]); })
+                .Missing.Count == 0, "a complete grid needs no faces when its copies keep apart");
+
+            // Two directions, the second symmetric, with a total distance.
+            needs = new List<string>();
+            List<PatternCandidate> half = PatternPlan.Rectangular(Run(x, 2, 10, "kDefault", false), Run(y, 3, 12, "kFitted", true),
+                "kIdentical", null, needs);
+            Check(needs.Count == 1, "which side a symmetric copy stands on needs the faces");
+            List<Motion> each = new List<Motion> { Motion.Identity };
+            foreach (double dx in new[] { 0.0, 10 })
+                foreach (double dy in new[] { 0.0, 6, -6 }) if (dx != 0 || dy != 0) each.Add(Motion.Move(new[] { dx, dy, 0 }));
+            choice = Chosen(half, needs, seed, MadeAt(seed, each), new bool[6]);
+            string text = W(StepsOf(choice)[0]);
+            Check(text.Contains("\"alignment2\":\"center\"") && text.Contains("\"extent2\":12") && !text.Contains("\"alignment\":"),
+                "the total covers both sides: " + text);
+            // The same values, but Inventor's copies reach that far to each side.
+            each = new List<Motion> { Motion.Identity };
+            foreach (double dx in new[] { 0.0, 10 })
+                foreach (double dy in new[] { 0.0, 12, -12 }) if (dx != 0 || dy != 0) each.Add(Motion.Move(new[] { dx, dy, 0 }));
+            Check(W(StepsOf(Chosen(half, needs, seed, MadeAt(seed, each), new bool[6]))[0]).Contains("\"extent2\":24"),
+                "the total covers one side");
+            Check(Refusal(delegate { PatternPlan.Choose(half, needs, seed, null, "unreadable", new bool[6], null); }).Contains("pattern_unproven"),
+                "a symmetric pattern without readable faces is refused");
+
+            // An even symmetric count: the odd copy stands on the side the faces show.
+            foreach (int side in new[] { 1, -1 })
+            {
+                needs = new List<string>();
+                List<PatternCandidate> even = PatternPlan.Rectangular(Run(x, 4, 10, "kDefault", true), null, "kIdentical", null, needs);
+                each = new List<Motion> { Motion.Identity };
+                foreach (double at in new[] { 10.0, -10, 20 }) each.Add(Motion.Move(new[] { side * at, 0, 0 }));
+                Check(W(StepsOf(Chosen(even, needs, seed, MadeAt(seed, each), new bool[4]))[0]).Contains("\"reversed\":" + (side < 0 ? "true" : "false")),
+                    "the extra copy is on side " + side);
+            }
+
+            // A copy that ends differently has other faces, so "adjust" is refused then, and exported otherwise.
+            needs = new List<string> { "that each copy ends like the original" };
+            List<PatternCandidate> row = PatternPlan.Rectangular(Run(x, 3, 10, "kDefault", false), null, null, null, needs);
+            places = row[0].Copies();
+            Check(Chosen(row, needs, seed, MadeAt(seed, places), new bool[3]).Missing.Count == 0, "adjusted copies that are the same export");
+            List<FaceMark> other = MadeAt(seed, places, 3);
+            other.Add(new FaceMark("kPlaneSurface", 9, new[] { new[] { 20.0, 0, 0 }, new[] { 25.0, 0, 0 }, new[] { 25.0, 1, 0 }, new[] { 20.0, 2.5, 0 } }, new double[0]));
+            Check(Refusal(delegate { Chosen(row, needs, seed, other, new bool[3]); }).Contains("pattern_unproven"), "a copy that ends elsewhere is refused");
+
+            // Faces that contradict the values refuse the pattern even when nothing else is open.
+            Check(Refusal(delegate { Chosen(row, new List<string>(), seed, MadeAt(seed, new[] { Motion.Identity,
+                Motion.Move(new[] { 9.0, 0, 0 }), Motion.Move(new[] { 18.0, 0, 0 }) }), new bool[3]); }).Contains("pattern_faces"), "copies elsewhere are refused");
+
+            needs = new List<string>();
+            PatternRun whole = Run(x, 5, 0, "kFitToPathLength", false);
+            Check(Refusal(delegate { PatternPlan.Rectangular(whole, null, null, null, needs); }).Contains("kFitToPathLength"), "an axis has no length to fit");
+            whole.StraightLength = 40;
+            Check(W(PatternPlan.Rectangular(whole, null, null, null, needs)[0].Parameters).Contains("\"extent1\":40"), "an edge's whole length");
+            Check(Refusal(delegate { PatternPlan.Rectangular(Run(x, 5, 0, "kDefault", false), null, null, null, needs); }).Contains("pattern_distance"), "no distance");
+            Check(Refusal(delegate { PatternPlan.Rectangular(Run(x, 5, 1, "47", false), null, null, null, needs); }).Contains("pattern_spacing_type: 47"), "unknown spacing named");
+            Check(Refusal(delegate { PatternPlan.WholeCount(2.5); }).Contains("pattern_count"), "a count is whole");
+        }
+
+        private static PatternRing Ring(int count, double angle, bool fit, bool middle)
+        {
+            return new PatternRing { Origin = new double[3], Axis = new[] { 0.0, 0, 1 }, Count = count, AngleDeg = angle, Fit = fit, MidPlane = middle };
+        }
+
+        private static List<Motion> Turned(params double[] degrees)
+        {
+            List<Motion> copies = new List<Motion> { Motion.Identity };
+            foreach (double at in degrees) copies.Add(Motion.Turn(new double[3], new[] { 0.0, 0, 1 }, at * Math.PI / 180));
+            return copies;
+        }
+
+        private static PatternChoice Around(PatternRing ring, IList<FaceMark> seed, IList<FaceMark> made, params bool[] gone)
+        {
+            List<string> needs = new List<string>();
+            return Chosen(PatternPlan.Circular(ring, null, needs, seed, made), needs, seed, made, gone);
+        }
+
+        private static void CircularPlanTests()
+        {
+            List<FaceMark> seed = PocketSeed(20, 0);
+            // A full turn: as a total, and as 60 degrees from one copy to the next.
+            foreach (PatternRing full in new[] { Ring(6, 360, true, false), Ring(6, 60, false, false), Ring(6, 360, true, true) })
+            {
+                string text = W(StepsOf(Around(full, seed, MadeAt(seed, Turned(60, 120, 180, 240, 300))))[0]);
+                Check(text.Contains("circular_pattern") && text.Contains("\"angle\":360") && text.Contains("\"count\":6"), "full turn: " + text);
+            }
+            // Part of a turn, as spacing and as a total, and the other way around.
+            Check(W(StepsOf(Around(Ring(4, 20, false, false), seed, MadeAt(seed, Turned(20, 40, 60))))[0]).Contains("\"angle\":60"), "spacing 20");
+            Check(W(StepsOf(Around(Ring(4, 90, true, false), seed, MadeAt(seed, Turned(30, 60, 90))))[0]).Contains("\"angle\":90"), "total 90");
+            PatternRing back = Ring(4, 90, true, false);
+            back.Natural = false;
+            Check(W(StepsOf(Around(back, seed, MadeAt(seed, Turned(-30, -60, -90))))[0]).Contains("\"reversed\":true"), "against the axis");
+            // A round face has no stated direction, so the faces give the way around.
+            PatternRing face = Ring(3, 40, false, false);
+            face.AxisSenseUnknown = true;
+            Check(W(StepsOf(Around(face, seed, MadeAt(seed, Turned(-40, -80))))[0]).Contains("\"reversed\":true"), "the way around a round face");
+            // Symmetric: the total covers both sides or each one.
+            Check(W(StepsOf(Around(Ring(3, 60, true, true), seed, MadeAt(seed, Turned(30, -30))))[0]).Contains("\"angle\":60"), "both sides");
+            string wide = W(StepsOf(Around(Ring(3, 60, true, true), seed, MadeAt(seed, Turned(60, -60))))[0]);
+            Check(wide.Contains("\"angle\":120") && wide.Contains("\"alignment\":\"center\""), "each side: " + wide);
+
+            // Missing copies: 3 and 4 of 6.
+            PatternChoice holes = Around(Ring(6, 360, true, false), seed, MadeAt(seed, Turned(60, 120, 180, 240, 300), 3, 4),
+                false, false, true, true, false, false);
+            Check(W(StepsOf(holes)[0]).Contains("\"skip\":[3,4]"), "missing copies of a ring");
+            Check(Refusal(delegate { Around(Ring(6, 360, true, false), seed, MadeAt(seed, Turned(60, 120, 180, 240, 300), 3, 4), new bool[6]); })
+                .Contains("pattern_unproven"), "a missing copy that Inventor doesn't call suppressed is refused");
+
+            // Copies that keep facing the same way: each is a move of its own, along the circle of a base point nobody read.
+            double[] basePoint = { 23, 1, 0 };
+            List<Motion> upright = new List<Motion>();
+            foreach (Motion turn in Turned(90, 180, 270))
+            {
+                double[] to = turn.Point(basePoint);
+                upright.Add(Motion.Move(new[] { to[0] - basePoint[0], to[1] - basePoint[1], 0 }));
+            }
+            PatternChoice still = Around(Ring(4, 360, true, false), seed, MadeAt(seed, upright));
+            Check(still.Candidate.Parameters == null, "copies that don't turn aren't a circular pattern in SolidCraft");
+            List<Motion> found = still.Candidate.Copies();
+            for (int i = 0; i < 4; i++) Check(found[i].SameAs(upright[i], 1e-6), "upright copy " + (i + 1));
+            List<JObj> moves = StepsOf(still, "Pattern1 (2)");
+            Check(moves.Count == 3 && (string)moves[0].Get("name") == "Pattern1" && (string)moves[1].Get("name") == "Pattern1 (3)"
+                && (string)moves[2].Get("name") == "Pattern1 (4)", "each move has a free name");
+            foreach (JObj move in moves) Check((string)move.Get("kind") == "rectangular_pattern", "a move is a row of two");
+
+            Check(Refusal(delegate { PatternPlan.Circular(Ring(4, 400, true, false), null, new List<string>(), null, null); }).Contains("pattern_angle"), "more than a turn");
+            List<string> open = new List<string>();
+            List<PatternCandidate> unread = PatternPlan.Circular(Ring(4, 360, true, false), null, open, null, null);
+            Check(Refusal(delegate { PatternPlan.Choose(unread, open, seed, null, "unreadable", new bool[4], null); }).Contains("whether the copies turn"),
+                "a ring without readable faces names what is open");
+        }
+
+        private static void PathPlanTests()
+        {
+            CurvePiece straight = CurvePiece.Line(new double[3], new[] { 30.0, 0, 0 });
+            // A quarter circle of radius 20 from (30, 0) to (50, 20), given the other way around.
+            CurvePiece bend = CurvePiece.Arc(new[] { 30.0, 20, 0 }, new[] { 50.0, 20, 0 }, new[] { 0.0, 0, -1 }, Math.PI / 2);
+            CurvePath path = new CurvePath(new[] { straight, bend });
+            Check(Math.Abs(path.Length - (30 + 10 * Math.PI)) < 1e-9 && !path.Closed, "the length of a chain");
+            Check(Same(path.Point(30 + 5 * Math.PI), new[] { 30 + 20 * Math.Sqrt(0.5), 20 - 20 * Math.Sqrt(0.5), 0 }, 1e-9), "halfway around the bend");
+            Check(Same(path.Tangent(30 + 10 * Math.PI), new[] { 0.0, 1, 0 }, 1e-5), "the direction at the end");
+            Check(Math.Abs(path.Nearest(new[] { 12.0, 3, 0 }) - 12) < 1e-6, "the nearest point of a path");
+            Check(Refusal(delegate { path.Point(100); }).Contains("pattern_path_length"), "past the end");
+            Check(Refusal(delegate { new CurvePath(new[] { straight, CurvePiece.Line(new[] { 40.0, 0, 0 }, new[] { 50.0, 0, 0 }) }); })
+                .Contains("doesn't meet"), "a gap in a path");
+
+            // True arc length: the parabola y = x² / 2 to x = 1, whose parameter isn't its length.
+            CurvePiece parabola = CurvePiece.Measured(delegate(double[] at) {
+                double[][] points = new double[at.Length][];
+                for (int i = 0; i < at.Length; i++) points[i] = new[] { at[i], at[i] * at[i] / 2, 0 };
+                return points;
+            }, 0, 1);
+            Func<double, double> arc = delegate(double u) { return (u * Math.Sqrt(1 + u * u) + Math.Log(u + Math.Sqrt(1 + u * u))) / 2; };
+            Check(Math.Abs(parabola.Length - arc(1)) < 1e-9, "a parabola's length");
+            foreach (double u in new[] { 0.1, 0.5, 0.77 })
+                Check(Same(parabola.At(arc(u)), new[] { u, u * u / 2, 0 }, 1e-7), "a point by true length at " + u);
+            // A closed curve's center doesn't depend on where the curve starts.
+            foreach (double from in new[] { 0.0, 1.3 })
+                Check(Same(CurvePiece.Middle(delegate(double[] at) {
+                    double[][] points = new double[at.Length][];
+                    for (int i = 0; i < at.Length; i++) points[i] = new[] { 3 + 5 * Math.Cos(at[i]), 1 + 2 * Math.Sin(at[i]), 0 };
+                    return points;
+                }, from, from + 2 * Math.PI), new[] { 3.0, 1, 0 }, 1e-7), "an ellipse's center from " + from);
+
+            List<FaceMark> seed = PocketSeed(0, 5);
+            foreach (string orientation in new[] { "kIdentical", "kAdjustToDirection1" })
+            {
+                bool turns = orientation != "kIdentical";
+                List<Motion> places = new List<Motion>();
+                double step = path.Length / 4;
+                for (int i = 0; i < 5; i++)
+                {
+                    double[] to = path.Point(i * step), way = path.Tangent(i * step);
+                    Motion copy = Motion.Move(to);
+                    if (turns) copy = copy.After(Motion.Turn(new double[3], new[] { 0.0, 0, 1 }, Math.Atan2(way[1], way[0])));
+                    places.Add(copy);
+                }
+                foreach (string mode in new[] { "kFitted", "kDefault", "kFitToPathLength" })
+                {
+                    List<string> needs = new List<string>();
+                    PatternRun along = new PatternRun { Path = path, Count = 5, Spacing = mode, DistanceMm = mode == "kDefault" ? step : path.Length };
+                    PatternChoice choice = Chosen(PatternPlan.Rectangular(along, null, orientation, null, needs), needs, seed,
+                        MadeAt(seed, places, 3), new[] { false, false, true, false, false });
+                    Check(choice.Missing.Count == 1 && choice.Missing[0] == 3, mode + " " + orientation + " finds the missing copy");
+                    List<JObj> steps = StepsOf(choice);
+                    Check(steps.Count == 3, "one step for each copy that is there");
+                    // The second copy is still on the straight part, so it only moves; the last one turns.
+                    Check((string)steps[0].Get("kind") == "rectangular_pattern" && (string)steps[2].Get("kind") == (turns ? "circular_pattern" : "rectangular_pattern"),
+                        "a copy that turns is a ring of two");
+                }
+            }
+            Check(path.Normal() != null && new CurvePath(new[] { straight }).Normal() == null, "the plane of a path");
+
+            // A closed path over its whole length has no copy on top of the original.
+            CurvePath circle = new CurvePath(new[] { CurvePiece.Arc(new double[3], new[] { 10.0, 0, 0 }, new[] { 0.0, 0, 1 }, 2 * Math.PI) });
+            Check(circle.Closed, "a circle is closed");
+            List<string> loop = new List<string>();
+            List<FaceMark> round = PocketSeed(10, 0);
+            PatternRun around = new PatternRun { Path = circle, Count = 4, Spacing = "kFitToPathLength" };
+            PatternChoice quarter = Chosen(PatternPlan.Rectangular(around, null, "kAdjustToDirection1", null, loop), loop, round,
+                MadeAt(round, Turned(90, 180, 270)), new bool[4]);
+            Check(quarter.Candidate.Copies()[1].SameAs(Turned(90)[1], 1e-4), "a quarter turn along a circle");
+        }
+
+        private static void PointPlanTests()
+        {
+            List<FaceMark> seed = PocketSeed(0, 0);
+            double[] reference = { 1, 1, 0 };
+            double[][] centers = { new[] { 1.0, 1, 0 }, new[] { 11.0, 1, 0 }, new[] { 16.0, 21, 0 }, new[] { 11.0, 1, 0 } };
+            List<double[]> all = new List<double[]>(centers);
+            all.Add(new[] { 40.0, 40, 0 });
+            List<string> needs = new List<string>();
+            List<PatternCandidate> readings = PatternPlan.PointChoices(new List<IList<double[]>> { all, centers }, reference, needs);
+            Check(readings.Count == 2 && needs.Count == 1, "two readings and one need");
+            List<Motion> places = new List<Motion> { Motion.Identity, Motion.Move(new[] { 10.0, 0, 0 }), Motion.Move(new[] { 15.0, 20, 0 }) };
+            PatternChoice choice = Chosen(readings, needs, seed, MadeAt(seed, places), new bool[3]);
+            Check(object.ReferenceEquals(choice.Candidate, readings[1]) && StepsOf(choice).Count == 2,
+                "one copy for each point, without the reference point and the point drawn twice");
+            Check(Refusal(delegate { PatternPlan.PointChoices(new List<IList<double[]>> { centers }, null, needs); }).Contains("pattern_reference_point"),
+                "an unread reference point");
+            Check(Refusal(delegate { PatternPlan.PointChoices(new List<IList<double[]>> { new[] { reference } }, reference, needs); }).Contains("pattern_points"),
+                "no other point");
+            Check(PatternPlan.SketchDriven("SketchDrivenPatternFeature", null), "the type by name");
+            Check(PatternPlan.SketchDriven("83901234", delegate { return true; }) && !PatternPlan.SketchDriven("83901234", delegate { return false; })
+                && !PatternPlan.SketchDriven("ShellFeature", delegate { return true; }), "a type without a name is told by its members");
+
+            choice.Missing.AddRange(new[] { 2, 3 });
+            Check(StepsOf(choice).Count == 0, "a pattern without any copy has no step");
+        }
+
+        private static JArr SourcesOf(string label, JArr timeline, IList<string> needs, params string[] items)
+        {
+            List<string> names = new List<string>(), types = new List<string>();
+            foreach (string item in items) { names.Add(item.Split(':')[0]); types.Add(item.Split(':')[1]); }
+            return PatternPlan.Sources(label, names, types, timeline, new[] { "Split1" }, needs);
+        }
+
+        private static void RepeatedSourceTests()
+        {
+            JArr timeline = new JArr(new JObj().Add("name", "Holes").Add("kind", "hole").Add("positions", new JArr(new JArr(), new JArr())),
+                new JObj().Add("name", "Hole1").Add("kind", "hole").Add("positions", new JArr(new JArr())),
+                new JObj().Add("name", "Sweep1").Add("kind", "sweep"), new JObj().Add("name", "Loft1").Add("kind", "loft"),
+                new JObj().Add("name", "Fillet1").Add("kind", "fillet"), new JObj().Add("name", "Chamfer1").Add("kind", "chamfer"),
+                new JObj().Add("name", "Thread1").Add("kind", "thread"),
+                new JObj().Add("name", "Rib1").Add("kind", "rib").Add("direction", "normal").Add("symmetric", true),
+                new JObj().Add("name", "Rib2").Add("kind", "rib").Add("direction", "normal").Add("symmetric", false),
+                new JObj().Add("name", "Row1").Add("kind", "rectangular_pattern").Add("parameters", new JObj().Add("features", new JArr("Hole1"))),
+                new JObj().Add("name", "Split1").Add("kind", "rectangular_pattern").Add("parameters", new JObj().Add("features", new JArr("Hole1"))),
+                new JObj().Add("name", "Refused").Add("kind", "unsupported"),
+                new JObj().Add("name", "Off").Add("kind", "hole").Add("suppressed", true),
+                new JObj().Add("name", "Twice").Add("kind", "hole"), new JObj().Add("name", "Twice").Add("kind", "hole"));
+            List<string> needs = new List<string>();
+            Check(W(SourcesOf("Mirror_features", timeline, needs, "Holes:HoleFeature", "Sweep1:SweepFeature", "Loft1:LoftFeature",
+                "Fillet1:FilletFeature", "Chamfer1:ChamferFeature")) == "[\"Holes_1\",\"Holes_2\",\"Sweep1\",\"Loft1\",\"Fillet1\",\"Chamfer1\"]"
+                && needs.Count == 0, "a hole feature with two holes is two steps in SolidCraft");
+            SourcesOf("pattern_features", timeline, needs, "Rib1:RibFeature");
+            Check(needs.Count == 1 && needs[0].Contains("Rib1"), "a rib's copies need the faces");
+            Check(Refusal(delegate { SourcesOf("pattern_features", timeline, needs, "Rib2:RibFeature"); }).Contains("one-sided rib"), "a one-sided rib");
+            Check(W(SourcesOf("pattern_features", timeline, needs, "Hole1:HoleFeature", "Row1:RectangularPatternFeature")) == "[\"Hole1\",\"Row1\"]",
+                "a pattern with its original");
+            Check(Refusal(delegate { SourcesOf("pattern_features", timeline, needs, "Row1:RectangularPatternFeature"); }).Contains("without their original"), "a pattern alone");
+            Check(Refusal(delegate { SourcesOf("pattern_features", timeline, needs, "Hole1:HoleFeature", "Split1:RectangularPatternFeature"); }).Contains("Split1"),
+                "a pattern of several steps");
+            Check(W(SourcesOf("pattern_features", timeline, needs, "Thread1:ThreadFeature")) == "[\"Thread1\"]", "a patterned thread");
+            Check(Refusal(delegate { SourcesOf("Mirror_features", timeline, needs, "Thread1:ThreadFeature"); }).Contains("hand"), "a mirrored thread");
+            foreach (string bad in new[] { "Refused:HoleFeature", "Off:HoleFeature", "Twice:HoleFeature", "Missing:HoleFeature", "Hole1:FlangeFeature" })
+            {
+                string source = bad;
+                string why = Refusal(delegate { SourcesOf("Mirror_features", timeline, needs, source); });
+                Check(why != null && why.StartsWith("Mirror_features") && why.Contains("not supported yet"), bad + ": " + why);
+            }
+
+            // A fillet around a boss that is repeated with it, one that rounds another feature, and one alone.
+            IList<IList<string>> boss = new List<IList<string>> { new List<string> { "Fillet1", "Boss", "Plate" }, new List<string> { "Fillet1" } };
+            PatternPlan.Blend("pattern_features", "Fillet1", boss, new[] { "Boss", "Fillet1" });
+            string alone = Refusal(delegate { PatternPlan.Blend("pattern_features", "Fillet1", boss, new[] { "Fillet1" }); });
+            Check(alone != null && alone.Contains("Fillet1 rounds"), "a fillet alone: " + alone);
+            Check(Refusal(delegate { PatternPlan.Blend("pattern_features", "Fillet1", new List<IList<string>> { new List<string> { "Boss", "Fillet1" },
+                new List<string> { "Plate", "Fillet1" } }, new[] { "Boss", "Fillet1" }); }).Contains("Plate"), "a fillet that also rounds something else");
+            Check(Refusal(delegate { PatternPlan.Blend("pattern_features", "Fillet1", new List<IList<string>>(), new[] { "Boss", "Fillet1" }); }).Contains("could not be read"),
+                "a fillet without faces");
+        }
+
+        private static void MirrorProofTests()
+        {
+            List<FaceMark> seed = PocketSeed(3, 0);
+            double[] origin = new double[3], normal = { 1, 0, 0 };
+            List<FaceMark> made = MadeAt(seed, new[] { Motion.Identity, Motion.Reflect(origin, normal) });
+            List<string> none = new List<string>(), adjust = new List<string> { "that each copy ends like the original" };
+            PatternPlan.Mirror(origin, normal, adjust, seed, made, null);
+            PatternPlan.Mirror(origin, normal, none, seed, null, "unreadable");
+            Check(Refusal(delegate { PatternPlan.Mirror(origin, normal, adjust, seed, null, "unreadable"); }).Contains("Mirror_unproven"),
+                "an adjusted mirror without readable faces is refused");
+            Check(Refusal(delegate { PatternPlan.Mirror(new[] { 1.0, 0, 0 }, normal, none, seed, made, null); }).Contains("Mirror_faces"),
+                "faces that contradict the plane refuse the mirror");
         }
 
         private static void PathFeatureTests()

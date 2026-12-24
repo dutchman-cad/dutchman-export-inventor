@@ -361,12 +361,12 @@ namespace Dutchman.Export.Inv
         {
             RepeatedFaces faces = new RepeatedFaces();
             if (suppressed) { faces.Unread = "the feature is suppressed, so its copies have no faces"; return faces; }
-            bool blends = false;
+            bool blends = false, restored = false;
             foreach (string type in repeated.Types) blends |= type == "FilletFeature" || type == "ChamferFeature";
             try
             {
                 EdgeCompatibility.WithRollback(delegate { feature.SetEndOfPart(false); },
-                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); restored = true; }, delegate {
                         // Read again: a body's faces belong to this point of the history.
                         Repeated now = ReadRepeated(feature, label);
                         if (blends) CheckBlends(now, label + "_features");
@@ -386,6 +386,8 @@ namespace Dutchman.Export.Inv
             catch (InvalidOperationException) { throw; }
             catch (Exception ex)
             {
+                // With the end of part left in the middle, every later feature would be read wrongly.
+                if (!restored) throw;
                 if (blends) throw new InvalidOperationException(label + "_features: what a repeated fillet or chamfer rounds could not be read: " + ex.Message);
                 faces.Seed = faces.Made = null;
                 faces.Unread = "the end of part could not be moved: " + ex.Message;
@@ -414,7 +416,7 @@ namespace Dutchman.Export.Inv
                         foreach (Face side in edge.Faces)
                         {
                             string maker = "a feature that could not be read";
-                            try { maker = side.CreatedByFeature.Name; } catch (Exception) { }
+                            try { maker = Convert.ToString(Property(Property(side, "CreatedByFeature"), "Name")); } catch (Exception) { }
                             if (!makers.Contains(maker)) makers.Add(maker);
                         }
                     beside.Add(makers);
