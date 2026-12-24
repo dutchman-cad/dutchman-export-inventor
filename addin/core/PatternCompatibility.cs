@@ -6,10 +6,16 @@ namespace Dutchman.Export
     // AABB separation is sufficient, never necessary: touching bounds fail closed.
     public static class PatternCompatibility
     {
-        public static void Compute(string compute)
+        /// <summary>
+        /// Whether the copies have to be shown to be the same as the original. With "adjust", each copy ends on
+        /// the geometry around it, so it can have another shape.
+        /// </summary>
+        public static bool MayDiffer(string compute)
         {
+            if (compute == "kAdjustToModelCompute") return true;
             if (compute != "kOptimizedCompute" && compute != "kIdenticalCompute")
                 throw new InvalidOperationException("pattern_compute_type: " + compute);
+            return false;
         }
 
         public static void Separate(double[] min, double[] max, JObj p, bool circular)
