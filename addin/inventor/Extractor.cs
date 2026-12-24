@@ -741,7 +741,7 @@ namespace Dutchman.Export.Inv
             if (value == null) throw new InvalidOperationException("value is null");
             string expression = value as string;
             if (expression != null)
-                return FlangeCompatibility.ExpressionMm(expression, "the size",
+                return FlangeCompatibility.ExpressionLengthMm("the size", expression,
                     delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
             return Units.CmToMm(value is IConvertible
                 ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : ParameterValue(value));
@@ -894,7 +894,11 @@ namespace Dutchman.Export.Inv
                 // The section and rail sketches take their ids first, then this entry. The values add nothing.
                 LoftSourceValues.ExportSketches(feature,
                     delegate(object section) { SketchBuilder sb; ReadSelectedProfile(section as Profile, out sb); },
-                    delegate(object rail) { ReadLoftPath(rail, "source rail"); });
+                    delegate(object rail) {
+                        // Only the sketch is wanted here; a rail given as a profile lists its curves one level down.
+                        Profile profile = rail as Profile;
+                        ReadLoftPath(profile != null && profile.Count == 1 ? (object)profile[1] : rail, "source rail");
+                    });
                 JObj loft = LoftValues(feature, suppressed);
                 return ModelBuilder.Unsupported(_ctx.NextId(), name, suppressed, type, reason).Add("source_values", loft);
             }
@@ -1076,7 +1080,6 @@ namespace Dutchman.Export.Inv
         }
 
         // The relief that applies: the sheet style's value wherever the flange says "default".
-        // A source value needs a size with its unit; a replayed flange still takes a bare number as centimeters.
         private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet, bool needsUnit)
         {
             object bend = d.BendOptions;
@@ -1089,11 +1092,9 @@ namespace Dutchman.Export.Inv
                 delegate(string field) { return Property(style, field); },
                 delegate(object value) {
                     string expression = value as string;
-                    if (expression != null && needsUnit)
-                        return FlangeCompatibility.ExpressionMm(expression, "the relief size",
-                            delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); }) / 10;
-                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
-                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                    if (expression == null) return value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value);
+                    return FlangeCompatibility.ReliefExpressionCm(expression, needsUnit,
+                        delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
                 });
         }
 

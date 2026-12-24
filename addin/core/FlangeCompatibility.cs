@@ -188,11 +188,11 @@ namespace Dutchman.Export
             string expression = value as string;
             if (String.IsNullOrWhiteSpace(expression))
                 throw new InvalidOperationException("the active sheet-metal style's size is not an expression");
-            return ExpressionMm(expression, "the active sheet-metal style's size", evaluate);
+            return ExpressionLengthMm("the active sheet-metal style's size", expression, evaluate);
         }
 
-        // A length in millimeters from an expression that states its unit. `what` names it in the message otherwise.
-        public static double ExpressionMm(string expression, string what, Func<string, string, object> evaluate)
+        /// <summary>The length an expression gives in mm. One that gives a number without a unit is refused.</summary>
+        public static double ExpressionLengthMm(string what, string expression, Func<string, string, object> evaluate)
         {
             double cm = Convert.ToDouble(evaluate(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);
             double mm = Convert.ToDouble(evaluate(expression, "mm"), System.Globalization.CultureInfo.InvariantCulture);
@@ -201,6 +201,13 @@ namespace Dutchman.Export
             if (Math.Abs(cm - mm) > 1e-9)
                 throw new InvalidOperationException(what + " \"" + expression + "\" doesn't state its unit");
             return Units.CmToMm(cm);
+        }
+
+        /// <summary>A relief size given as an expression, in cm. A source value needs its unit; a replayed flange takes a bare number as cm.</summary>
+        public static double ReliefExpressionCm(string expression, bool needsUnit, Func<string, string, object> evaluate)
+        {
+            return needsUnit ? ExpressionLengthMm("the relief size", expression, evaluate) / 10
+                : Convert.ToDouble(evaluate(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // The callbacks keep COM access and Inventor's expression evaluator at the boundary.

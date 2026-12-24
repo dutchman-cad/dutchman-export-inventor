@@ -26,8 +26,8 @@ A refused mirror records its plane, its compute type, and the mirrored features;
 [Inventor mirrors](inventor-mirrors.md#what-a-refused-mirror-keeps).
 
 A refused loft puts its section and rail sketches in the timeline, and a refused
-contour flange its profile sketch, just before its own entry. The emitter builds those
-sketches like any other. Beyond these, reading source values never adds, changes, or
+contour flange or cut its profile sketch, just before its own entry. The emitter builds
+those sketches like any other. Beyond these, reading source values never adds, changes, or
 renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
 reads differently from the export's, is listed in `unread` instead.
 

@@ -2382,15 +2382,6 @@ namespace Dutchman.Export.Tests
 
         private static void JoinedFaceTests()
         {
-            // Inventor's evaluator answers in cm; the unit passed in counts only for a number without one.
-            Func<string, string, object> evaluate = delegate(string text, string unit) {
-                return text == "2 mm" ? 0.2 : text == "2" ? (unit == "cm" ? 2.0 : 0.2) : Double.NaN; };
-            Check(Math.Abs(FlangeCompatibility.ExpressionMm("2 mm", "the size", evaluate) - 2) < 1e-9, "a size with its unit is read");
-            Check(Refusal(delegate { FlangeCompatibility.ExpressionMm("2", "the size", evaluate); })
-                == "the size \"2\" doesn't state its unit", "a size without a unit is not guessed");
-            Check(Refusal(delegate { FlangeCompatibility.ExpressionMm("x", "the size", evaluate); })
-                == "the size \"x\" is not a finite length", "a size that isn't a number is refused");
-
             // An unchanged first face: it keeps no source values, whether it replays or is refused.
             Check(ModelBuilder.KeepsJoinedFaceValues("FaceFeature", true), "a face on an existing sheet keeps source values");
             Check(!ModelBuilder.KeepsJoinedFaceValues("FaceFeature", false), "a first face keeps none");
@@ -3405,6 +3396,28 @@ namespace Dutchman.Export.Tests
             Check((string)inheritedRelief.Get("bend_relief_shape") == "obround", "style shape resolved");
             Near((double)inheritedRelief.Get("relief_width"), 1, "style expression width converted cm to mm");
             Near((double)inheritedRelief.Get("relief_depth"), 2, "style expression depth converted cm to mm");
+            Func<string, string, object> evaluated = delegate(string text, string unit) {
+                if (text == "2") return unit == "cm" ? 2.0 : 0.2; // Inventor gives cm, and reads a bare number in the unit passed in.
+                if (text == "nothing") return Double.NaN;
+                return 0.2;
+            };
+            Check(FlangeCompatibility.ExpressionLengthMm("the size", "2 mm", evaluated) == 2, "a length with its unit is read in mm");
+            foreach (string bare in new[] { "2", "nothing" })
+            {
+                string size = bare;
+                string why = Refusal(delegate { FlangeCompatibility.ExpressionLengthMm("the size", size, evaluated); });
+                Check(why != null && why.StartsWith("the size \"" + size + "\""), "a size that is no certain length is refused: " + size);
+            }
+            // The relief kept with a refused contour flange: the same rule, where a replayed flange takes centimeters.
+            Func<bool, string, JObj> contourRelief = delegate(bool needsUnit, string size) {
+                return FlangeCompatibility.ResolveRelief("kStraightBendReliefShape", delegate(string field) { return size; },
+                    delegate(string field) { return "2 mm"; },
+                    delegate(object value) { return FlangeCompatibility.ReliefExpressionCm((string)value, needsUnit, evaluated); });
+            };
+            Near((double)contourRelief(true, "2 mm").Get("relief_width"), 2, "a kept relief size with its unit");
+            Near((double)contourRelief(true, "Default").Get("relief_depth"), 2, "a kept relief size from the style");
+            Check(Refusal(delegate { contourRelief(true, "2"); }) == "the relief size \"2\" doesn't state its unit", "a kept relief size without a unit is not guessed");
+            Near((double)contourRelief(false, "2").Get("relief_width"), 20, "a replayed flange reads a bare number as before");
             Check((string)FlangeCompatibility.ResolveRelief("27907", unusedBend, styleRelief, reliefCm).Get("bend_relief_shape") == "obround", "numeric default shape");
             JObj explicitRelief = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
                 delegate(string field) { return field == "BendReliefWidth" ? "Default" : "depth_expression"; }, styleRelief, reliefCm);
