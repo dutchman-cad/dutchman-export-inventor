@@ -2717,6 +2717,12 @@ namespace Dutchman.Export.Tests
                     "a K-factor reads the same with a decimal comma");
             }
             finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+            foreach (string text in new[] { "0,44", "0.44" })
+                Check(ModelBuilder.KFactor(text) == 0.44, "a K-factor with either decimal sign: " + text);
+            Check(ModelBuilder.KFactor("0,1") == 0.1, "0,1 is a tenth, not 1");
+            Check((Refusal(delegate { ModelBuilder.KFactor(null); }) ?? "").Contains("no value"), "a missing K-factor is not 0");
+            foreach (string text in new[] { "1,0", "0,4,4", "00,1", "Default" })
+                Check((Refusal(delegate { ModelBuilder.KFactor(text); }) ?? "").Contains("\"" + text + "\""), "an uncertain K-factor is refused: " + text);
             Check(Refusal(delegate { ModelBuilder.LinearKFactor("kLinearUnfoldMethod", delegate { return 44; }); })
                 .Contains("not between 0 and 1"), "an impossible K-factor is not recorded");
 

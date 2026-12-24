@@ -76,6 +76,8 @@ Two late-bound names have no page either:
 - Check ribbon icons, click handling, dialogs, logs, and export of parts and assemblies; compare mass properties and refusal diagnostics with known fixtures.
 - Run the batch executable with Inventor absent and running; check existing-document ownership, hidden opens, reference reporting, export, and close behavior.
 - Verify every typed and late-bound member above, including collection indexers, enums, optional arguments, geometry units, and reflective fallback paths. Record 2026 evidence rather than assuming unchanged signatures or semantics.
+- Check a two-way extrusion from a work plane with a draft: whether `TaperAngleTwo` can be read when the feature itself is not two-directional, and whether it holds the second side's draft.
+- Read a K-factor on a Windows with a decimal comma, and record the text that `kFactor` gives.
 - Exercise missing SDK and missing interop failures, side-by-side 2016/2026 installation, upgrade, and uninstall. Confirm 2016 behavior with its own interop and compiler.
 
 ## Test-only compile contract
