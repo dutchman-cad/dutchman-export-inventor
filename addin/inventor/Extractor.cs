@@ -5,7 +5,7 @@ using Inventor;
 namespace Dutchman.Export.Inv
 {
     /// <summary>Reads a part's feature history through Inventor's typed API into the neutral model.</summary>
-    public sealed class Extractor
+    public sealed partial class Extractor
     {
         private readonly Inventor.Application _app;
         private readonly TransientGeometry _tg;
@@ -167,7 +167,10 @@ namespace Dutchman.Export.Inv
             if (typeName == "FlangeFeature" || typeName == "ContourFlangeFeature")
                 return ReadFlange(f, name, suppressed, typeName == "ContourFlangeFeature");
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
-                return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
+                return ReadPattern(f, name, suppressed, typeName);
+            if (PatternPlan.SketchDriven(typeName, delegate(string member) {
+                    try { return EdgeCompatibility.FeatureInput(f, member) != null; } catch (Exception) { return false; } }))
+                return ReadPattern(f, name, suppressed, "SketchDrivenPatternFeature");
             if (typeName == "CombineFeature") return ReadCombine(f, name, suppressed);
             if (typeName == "RibFeature" || typeName == "EmbossFeature" || typeName == "LoftFeature")
             {
@@ -1623,167 +1626,6 @@ namespace Dutchman.Export.Inv
             else throw new UnsupportedException("pattern_curved_path: only straight edges and work axes are supported");
             origin = new double[] { point.X, point.Y, point.Z };
             return new double[] { direction.X, direction.Y, direction.Z };
-        }
-
-        private JObj ReadPattern(PartFeature feature, string name, bool suppressed, bool circular)
-        {
-            string compute = EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum");
-            PatternCompatibility.Compute(compute);
-            object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
-            JArr parents = new JArr();
-            bool? bodies = null;
-            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
-            {
-                object parent = Indexed(collection, i);
-                bool body = parent is SurfaceBody;
-                if (!(parent is PartFeature) && !body)
-                    throw new UnsupportedException("pattern_parent_type: only features and solid bodies are supported");
-                if (bodies.HasValue && bodies.Value != body)
-                    throw new UnsupportedException("pattern_mixed_parents: features and bodies cannot be mixed");
-                bodies = body;
-                parents.Add(Convert.ToString(Property(parent, "Name")));
-            }
-            object elements = EdgeCompatibility.FeatureInput(feature, "PatternElements");
-            bool[] skipped = new bool[Convert.ToInt32(Property(elements, "Count"))];
-            for (int i = 0; i < skipped.Length; i++)
-                skipped[i] = Convert.ToBoolean(Property(Indexed(elements, i + 1), "Suppressed"));
-            JObj parameters = new JObj().Add("join", !bodies.GetValueOrDefault());
-            double[] origin;
-            if (circular)
-            {
-                if (Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "MidPlanePattern")))
-                    throw new UnsupportedException("pattern_midplane: circular centered placement is not mapped");
-                double[] axis = PatternVector(EdgeCompatibility.FeatureInput(feature, "AxisEntity"), out origin);
-                double count = ParameterValue(EdgeCompatibility.FeatureInput(feature, "Count"));
-                if (count < 2 || count != Math.Truncate(count) || count > 10000)
-                    throw new UnsupportedException("pattern_count: invalid circular count");
-                double angle = Units.RadToDeg(ParameterValue(EdgeCompatibility.FeatureInput(feature, "Angle")));
-                bool fit = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "FitWithinAngle"));
-                if (!fit)
-                {
-                    // A full turn has no duplicate endpoint in SolidCraft.
-                    angle = Math.Abs(angle * count - 360) < 1e-8 ? 360 : angle * (count - 1);
-                }
-                if (angle <= 0 || angle > 360)
-                    throw new UnsupportedException("pattern_angle: overlapping or invalid angular range");
-                parameters.Add("axis", new JObj().Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2]))
-                    .Add("dir", Units.Vector3(axis[0], axis[1], axis[2])))
-                    .Add("count", (int)count).Add("angle", angle)
-                    .Add("reversed", !Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "NaturalAxisDirection")));
-            }
-            else
-            {
-                if (EnumName(EdgeCompatibility.FeatureInput(feature, "OrientationMethod"), "PatternOrientationEnum") != "kIdentical")
-                    throw new UnsupportedException("pattern_orientation: only identical orientation is mapped");
-                foreach (string axis in new string[] { "X", "Y" })
-                {
-                    var rectangular = (RectangularPatternFeature)feature;
-                    // A one-direction pattern has no second-direction parameters: the
-                    // YCount parameter is null, which is the same as a count of one.
-                    Parameter countParameter = axis == "X" ? rectangular.XCount : rectangular.YCount;
-                    if (countParameter == null)
-                    {
-                        if (axis == "Y") continue;
-                        throw new UnsupportedException("pattern_count: XCount is not readable");
-                    }
-                    double count = ParameterValue(countParameter);
-                    if (axis == "Y" && count == 1) continue;
-                    ModelBuilder.RectangularPatternOptions(compute,
-                        Convert.ToBoolean(PathCompatibility.Read(feature, "RectangularPatternFeature",
-                            axis + "DirectionMidPlanePattern", axis + "MidPlanePattern")));
-                    // Inventor 2016 spells it XDirectionSpacingType; later releases use XSpacingType.
-                    string mode = EnumName(PathCompatibility.Read(feature, "RectangularPatternFeature",
-                        axis + "DirectionSpacingType", axis + "SpacingType"), "PatternSpacingTypeEnum");
-                    bool extent = ModelBuilder.RectangularPatternExtent(mode);
-                    double[] vector = PatternVector(EdgeCompatibility.FeatureInput(feature, axis + "DirectionEntity"), out origin);
-                    JObj d = ModelBuilder.PatternDirection(vector, count,
-                        ParameterValue(EdgeCompatibility.FeatureInput(feature, axis + "Spacing")), extent,
-                        Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "Natural" + axis + "Direction")));
-                    string suffix = axis == "X" ? "1" : "2";
-                    foreach (KeyValuePair<string, object> pair in d.Items)
-                        parameters.Add(pair.Key + suffix, pair.Value);
-                }
-            }
-            // Parent bounds enclose all selected seed geometry. Work in emitted millimetres.
-            double[] seedMin = { double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity };
-            double[] seedMax = { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
-            try
-            {
-                for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
-                {
-                    object box = Property(Indexed(collection, i), "RangeBox");
-                    Point lo = (Point)Property(box, "MinPoint"), hi = (Point)Property(box, "MaxPoint");
-                    double[] low = Coordinates(lo), high = Coordinates(hi);
-                    for (int a = 0; a < 3; a++)
-                    {
-                        seedMin[a] = Math.Min(seedMin[a], Units.CmToMm(low[a]));
-                        seedMax[a] = Math.Max(seedMax[a], Units.CmToMm(high[a]));
-                    }
-                }
-            }
-            catch (Exception ex) { throw new UnsupportedException("pattern_geometry: seed RangeBox unavailable: " + ex.Message); }
-            PatternCompatibility.Separate(seedMin, seedMax, parameters, circular);
-            JArr skip = ModelBuilder.PatternSkips(skipped,
-                Convert.ToInt32(parameters.Get(circular ? "count" : "count1")),
-                circular || parameters.Get("count2") == null ? 1 : Convert.ToInt32(parameters.Get("count2")));
-            if (skip.Count > 0) parameters.Add("skip", skip);
-            return ModelBuilder.Pattern(_ctx.NextId(), name, suppressed, circular,
-                bodies.GetValueOrDefault(), parents, parameters);
-        }
-
-        private JObj ReadMirror(PartFeature feature, string name, bool suppressed)
-        {
-            // Inventor 2016 exposes MirrorPlaneEntity on MirrorFeature itself.
-            object entity = EdgeCompatibility.FeatureInput(feature, "MirrorPlaneEntity");
-            WorkPlane work = entity as WorkPlane;
-            Face face = entity as Face;
-            Plane plane = work != null ? WorkPlaneGeometry(work) : face == null ? null : face.Geometry as Plane;
-            if (plane == null) throw new UnsupportedException("Mirror_plane: expected a work plane or planar face");
-            JObj mapped = ModelBuilder.MirrorPlane(
-                new[] { plane.RootPoint.X, plane.RootPoint.Y, plane.RootPoint.Z },
-                new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z });
-            object collection = EdgeCompatibility.FeatureInput(feature, "ParentFeatures");
-            var parents = new JArr();
-            var parentTypes = new List<string>();
-            bool? bodies = null;
-            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
-            {
-                object parent = Indexed(collection, i);
-                bool body = parent is SurfaceBody;
-                if (!(parent is PartFeature) && !body)
-                    throw new UnsupportedException("Mirror_parent_type: only features and solid bodies are supported");
-                if (bodies.HasValue && bodies.Value != body)
-                    throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
-                bodies = body;
-                parents.Add(Convert.ToString(Property(parent, "Name")));
-                if (!body) ModelBuilder.MirrorExportedSource(Convert.ToString(Property(parent, "Name")), _timeline);
-                if (!body) parentTypes.Add(parent is ExtrudeFeature ? "ExtrudeFeature" :
-                    parent is RevolveFeature ? "RevolveFeature" : TypeName(((PartFeature)parent).Type));
-            }
-            if (parents.Count == 0) throw new UnsupportedException("Mirror_parents: empty source selection");
-            if (!bodies.GetValueOrDefault())
-            {
-                try
-                {
-                    ModelBuilder.MirrorFeatureSources(
-                        EnumName(EdgeCompatibility.FeatureInput(feature, "ComputeType"), "PatternComputeTypeEnum"), parentTypes);
-                }
-                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
-            }
-            JObj result = new JObj().Add("id", _ctx.NextId()).Add("name", name).Add("suppressed", suppressed)
-                .Add("kind", "mirror").Add(bodies.GetValueOrDefault() ? "bodies" : "features", parents)
-                .Add("plane", mapped);
-            if (bodies.GetValueOrDefault())
-            {
-                try
-                {
-                    bool remove = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "RemoveOriginal"));
-                    bool create = Convert.ToBoolean(EdgeCompatibility.FeatureInput(feature, "NewBodyOperation"));
-                    result.Add("combine", ModelBuilder.MirrorBodyCombine(remove, create));
-                }
-                catch (InvalidOperationException ex) { throw new UnsupportedException("Mirror_body_options: " + ex.Message); }
-            }
-            return result;
         }
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)

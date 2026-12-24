@@ -994,42 +994,11 @@ namespace Dutchman.Export
             return o;
         }
 
-        // Selected features retain their own operation when replayed across the plane.
-        public static void MirrorExportedSource(string name, JArr timeline)
-        {
-            int matches = 0;
-            foreach (object entry in timeline)
-            {
-                JObj item = entry as JObj;
-                if (item == null || Convert.ToString(item.Get("name")) != name) continue;
-                if (Convert.ToString(item.Get("kind")) == "unsupported" ||
-                    object.Equals(item.Get("suppressed"), true))
-                    throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source is refused or suppressed");
-                matches++;
-            }
-            if (matches != 1)
-                throw new InvalidOperationException("Mirror_features: " + name + " is not supported yet: source must be exported once before its mirror");
-        }
-
         public static bool MirrorBodyCombine(bool removeOriginal, bool newBody)
         {
             if (removeOriginal)
                 throw new InvalidOperationException("Mirror_remove_original: source removal has no exact mirror command mapping");
             return !newBody;
-        }
-
-        static readonly string[] MirrorReplayable = {
-            "ExtrudeFeature", "RevolveFeature", "HoleFeature", "FilletFeature", "ChamferFeature" };
-
-        public static void MirrorFeatureSources(string compute, IList<string> parentTypes)
-        {
-            if (compute != "kIdenticalCompute")
-                throw new InvalidOperationException("Mirror_features: compute type " + compute + " is not replayed exactly (only identical)");
-            // SolidCraft's solid.mirror replays the named features across the plane; these kinds are
-            // ones the exporter writes as named timeline features of their own.
-            foreach (string type in parentTypes)
-                if (Array.IndexOf(MirrorReplayable, type) < 0)
-                    throw new InvalidOperationException("Mirror_features: mirrored " + type + " is not supported yet: no exact replay path");
         }
 
         /// <summary>
@@ -1156,24 +1125,6 @@ namespace Dutchman.Export
             return skip;
         }
 
-        // Optimized copies repeat the seed geometry; adjusted instances recompute
-        // termination against surrounding faces and cannot use rigid transforms.
-        public static void RectangularPatternOptions(string compute, bool midplane)
-        {
-            if (compute != "kOptimizedCompute" && compute != "kIdenticalCompute")
-                throw new InvalidOperationException("RectangularPatternFeature: pattern_compute_type: " + compute);
-            if (midplane)
-                throw new InvalidOperationException("RectangularPatternFeature: MidPlanePattern: centered instance placement is not mapped");
-        }
-
-        public static bool RectangularPatternExtent(string mode)
-        {
-            if (mode == "kDefault") return false;
-            if (mode == "kFitted") return true;
-            throw new InvalidOperationException("RectangularPatternFeature: pattern_spacing_type: " + mode +
-                ": path-length and unknown placement are not mapped");
-        }
-
         public static JObj PatternDirection(double[] vector, double count, double distanceCm,
             bool extent, bool natural)
         {
@@ -1212,6 +1163,7 @@ namespace Dutchman.Export
                 case "ChamferFeature": return "chamfer edge selection and distance/distance-angle definition are not translated";
                 case "CoilFeature": return "coil axis, pitch, turns, taper, and end conditions are not translated";
                 case "RectangularPatternFeature": return "rectangular pattern directions, spacing, count, and suppressed instances are not translated";
+                case "SketchDrivenPatternFeature": return "the sketch points and the reference point of the pattern are not translated";
                 case "CircularPatternFeature": return "circular pattern axis, angular spacing, and suppressed instances are not translated";
                 case "SweepFeature": return "sweep path, orientation, and twist are not translated";
                 case "SplitFeature": return "split tool and retained sides are not translated";

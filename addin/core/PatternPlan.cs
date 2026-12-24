@@ -51,8 +51,6 @@ namespace Dutchman.Export
         public bool Natural = true;
         /// <summary>Whether the copies turn with the pattern; null when that couldn't be read.</summary>
         public bool? Turns;
-        /// <summary>The point that stays on the circle when the copies don't turn, or null when Inventor gives none.</summary>
-        public double[] BasePoint;
         /// <summary>The axis comes from a round face or a circular edge, whose direction isn't stated.</summary>
         public bool AxisSenseUnknown;
     }
@@ -91,8 +89,7 @@ namespace Dutchman.Export
                 JObj axis = (JObj)p.Get("axis");
                 double[] origin = Three(axis.Get("origin")), dir = Three(axis.Get("dir"));
                 int count = Convert.ToInt32(p.Get("count"));
-                double angle = Convert.ToDouble(p.Get("angle"));
-                double step = Math.Abs(angle - 360) < 1e-7 ? 360.0 / count : count > 1 ? angle / (count - 1) : 0;
+                double step = RingStep(p);
                 for (int i = 0; i < count; i++)
                     copies.Add(Motion.Turn(origin, dir, Slot(i, (string)p.Get("alignment"), true.Equals(p.Get("reversed"))) * step * Math.PI / 180));
                 return copies;
@@ -101,6 +98,14 @@ namespace Dutchman.Export
             foreach (Motion a in Row(p, "1"))
                 foreach (Motion b in second) copies.Add(b.After(a));
             return copies;
+        }
+
+        // Degrees from one copy of a circular pattern to the next.
+        private static double RingStep(JObj p)
+        {
+            int count = Convert.ToInt32(p.Get("count"));
+            double angle = Convert.ToDouble(p.Get("angle"));
+            return Math.Abs(angle - 360) < 1e-7 ? 360.0 / count : count > 1 ? angle / (count - 1) : 0;
         }
 
         private static List<Motion> Row(JObj p, string k)
@@ -160,9 +165,19 @@ namespace Dutchman.Export
                 bool turnFirst = turn && first.Path != null && orientation != "kAdjustToDirection2";
                 bool turnSecond = turn && second != null && second.Path != null && orientation != "kAdjustToDirection1";
                 if (turn && !turnFirst && !turnSecond && orientation == null) continue;
-                List<List<Motion>> rows = Rows(first, turnFirst, seedCenter, ref problem);
-                List<List<Motion>> across = second == null
-                    ? new List<List<Motion>> { new List<Motion> { Motion.Identity } } : Rows(second, turnSecond, seedCenter, ref problem);
+                List<List<Motion>> rows, across;
+                try
+                {
+                    rows = Rows(first, turnFirst, seedCenter, ref problem);
+                    across = second == null
+                        ? new List<List<Motion>> { new List<Motion> { Motion.Identity } } : Rows(second, turnSecond, seedCenter, ref problem);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // Such as copies that turn along a path that leaves its plane. Copies that don't turn may still fit.
+                    if (problem == null) problem = ex.Message;
+                    continue;
+                }
                 foreach (List<Motion> r in rows)
                     foreach (List<Motion> a in across)
                     {
@@ -245,19 +260,19 @@ namespace Dutchman.Export
             }
             CurvePath path = run.Path;
             List<double> starts = new List<double>();
-            if (run.Start != null) starts.Add(path.Nearest(run.Start));
-            starts.Add(0);
-            if (!path.Closed) starts.Add(path.Length);
-            if (seedCenter != null) starts.Add(path.Nearest(seedCenter));
+            if (run.Start != null) AddNew(starts, path.Nearest(run.Start));
+            AddNew(starts, 0);
+            if (!path.Closed) AddNew(starts, path.Length);
+            if (seedCenter != null) AddNew(starts, path.Nearest(seedCenter));
             int gaps = Math.Max(1, run.Count - 1);
             List<double> steps = new List<double>();
-            if (run.Spacing == "kDefault") steps.Add(run.DistanceMm);
+            if (run.Spacing == "kDefault") AddNew(steps, run.DistanceMm);
             else
             {
                 double whole = run.Spacing == "kFitted" ? run.DistanceMm : path.Length;
-                if (run.Spacing == "kFitToPathLength" && path.Closed) steps.Add(whole / run.Count);
-                steps.Add(whole / gaps);
-                if (run.MidPlane) steps.Add(2 * whole / gaps);
+                if (run.Spacing == "kFitToPathLength" && path.Closed) AddNew(steps, whole / run.Count);
+                AddNew(steps, whole / gaps);
+                if (run.MidPlane) AddNew(steps, 2 * whole / gaps);
             }
             double[] normal = turn ? path.Normal() : null;
             foreach (double start in starts)
@@ -287,10 +302,20 @@ namespace Dutchman.Export
             return rows;
         }
 
+        private static void AddNew(List<double> values, double value)
+        {
+            foreach (double known in values) if (Math.Abs(known - value) < 1e-9) return;
+            values.Add(value);
+        }
+
         // ---- circular ----
 
-        /// <summary>Every reading of a circular pattern that its values allow, the most likely first.</summary>
-        public static List<PatternCandidate> Circular(PatternRing ring, double[] seedCenter, IList<string> needs)
+        /// <summary>
+        /// Every reading of a circular pattern that its values allow, the most likely first. The faces only
+        /// suggest where a copy that doesn't turn was placed by; <see cref="Choose"/> still checks every copy.
+        /// </summary>
+        public static List<PatternCandidate> Circular(PatternRing ring, double[] seedCenter, IList<string> needs,
+            IList<FaceMark> seed, IList<FaceMark> made)
         {
             int n = ring.Count;
             if (n < 2 || n > MostCopies) throw new InvalidOperationException("pattern_count: invalid circular count");
@@ -332,9 +357,8 @@ namespace Dutchman.Export
                             .Add("count", n).Add("angle", Units.Clean(span)).Add("reversed", !way);
                         if (middle) p.Add("alignment", "center");
                         if (turns) { found.Add(PatternCandidate.Native(p, true)); continue; }
-                        foreach (double[] point in new[] { ring.BasePoint, seedCenter })
+                        foreach (double[] point in BasePoints(p, seedCenter, seed, made))
                         {
-                            if (point == null) continue;
                             double[] from = point;
                             found.Add(PatternCandidate.Each(delegate {
                                 List<Motion> copies = new List<Motion>();
@@ -352,7 +376,44 @@ namespace Dutchman.Export
             return found;
         }
 
+        // A copy that doesn't turn moves by the way its base point goes around the axis. Inventor's base point
+        // isn't read, so this works back from the faces: which point would move the original onto a face like it?
+        private static List<double[]> BasePoints(JObj ring, double[] seedCenter, IList<FaceMark> seed, IList<FaceMark> made)
+        {
+            List<double[]> points = new List<double[]>();
+            if (seedCenter != null) points.Add(seedCenter);
+            if (seed == null || made == null || seed.Count == 0) return points;
+            JObj axis = (JObj)ring.Get("axis");
+            double[] origin = Three(axis.Get("origin")), k = Motion.Unit(Three(axis.Get("dir")), "pattern_axis");
+            double half = Slot(1, (string)ring.Get("alignment"), true.Equals(ring.Get("reversed"))) * RingStep(ring) * Math.PI / 360;
+            if (Math.Abs(Math.Sin(half)) < 1e-9) return points;
+            double cot = Math.Cos(half) / Math.Sin(half);
+            double[] at = seed[0].Middle();
+            foreach (FaceMark face in made)
+            {
+                if (points.Count >= 200) break;
+                if (!seed[0].Alike(face)) continue;
+                double[] to = face.Middle(), d = { to[0] - at[0], to[1] - at[1], to[2] - at[2] };
+                if (Math.Sqrt(Geo.Dot(d, d)) < PatternProof.Tolerance || Math.Abs(Geo.Dot(d, k)) > PatternProof.Tolerance) continue;
+                double[] square = Geo.Cross(k, d), point = new double[3];
+                for (int a = 0; a < 3; a++) point[a] = origin[a] - (d[a] + cot * square[a]) / 2;
+                points.Add(point);
+            }
+            return points;
+        }
+
         // ---- sketch points ----
+
+        /// <summary>
+        /// Whether a feature is a sketch-driven pattern. The Inventor 2016 interface has no name for its type, so
+        /// there it is a bare number, and only its own members tell.
+        /// </summary>
+        public static bool SketchDriven(string typeName, Func<string, bool> has)
+        {
+            if (typeName == "SketchDrivenPatternFeature") return true;
+            if (string.IsNullOrEmpty(typeName) || !(char.IsDigit(typeName[0]) || typeName[0] == '-')) return false;
+            return has("PatternElements") && has("ReferencePoint");
+        }
 
         /// <summary>One copy at each point, moved by its distance from the reference point.</summary>
         public static PatternCandidate Points(IList<double[]> points, double[] reference, IList<string> needs)
@@ -374,6 +435,22 @@ namespace Dutchman.Export
             return PatternCandidate.Each(delegate { return copies; });
         }
 
+        /// <summary>One reading for each choice of points that has a copy to make.</summary>
+        public static List<PatternCandidate> PointChoices(IList<IList<double[]>> choices, double[] reference, IList<string> needs)
+        {
+            List<PatternCandidate> found = new List<PatternCandidate>();
+            string problem = "pattern_points: the sketch has no point";
+            foreach (IList<double[]> points in choices)
+            {
+                List<string> own = new List<string>();
+                try { found.Add(Points(points, reference, own)); }
+                catch (InvalidOperationException ex) { problem = ex.Message; continue; }
+                foreach (string need in own) if (!needs.Contains(need)) needs.Add(need);
+            }
+            if (found.Count == 0) throw new InvalidOperationException(problem);
+            return found;
+        }
+
         // ---- the decision ----
 
         /// <summary>
@@ -392,7 +469,7 @@ namespace Dutchman.Export
             if (facesUnread == null)
                 foreach (PatternCandidate candidate in candidates)
                 {
-                    PatternFinding finding = PatternProof.Compare(seed, made, candidate.Copies(), gone);
+                    PatternFinding finding = PatternProof.Compare(seed, made, candidate.Copies(), gone, first != null);
                     if (finding.Fit == PatternFit.Proven) return new PatternChoice { Candidate = candidate, Missing = finding.Missing };
                     if (first == null) first = finding;
                 }
@@ -413,7 +490,7 @@ namespace Dutchman.Export
             PatternFinding finding = null;
             if (facesUnread == null)
             {
-                finding = PatternProof.Compare(seed, made, new[] { Motion.Identity, Motion.Reflect(origin, normal) }, 0);
+                finding = PatternProof.Compare(seed, made, new[] { Motion.Identity, Motion.Reflect(origin, normal) }, 0, false);
                 if (finding.Fit == PatternFit.Proven) return;
             }
             string why = finding == null ? facesUnread : finding.Why;
@@ -421,6 +498,33 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("Mirror_unproven: the mirrored faces don't show "
                     + string.Join(", ", new List<string>(needs).ToArray()) + ": " + why);
             if (finding != null && finding.Fit == PatternFit.Elsewhere) throw new InvalidOperationException("Mirror_faces: " + why);
+        }
+
+        /// <summary>
+        /// The missing copies of a straight pattern whose faces show nothing: the original's bounds must keep every
+        /// copy apart, and only one direction's copies have a known order in Inventor.
+        /// </summary>
+        /// <param name="min">The original's lowest corner in millimeters, or null.</param>
+        public static List<int> Unshown(PatternCandidate candidate, double[] min, double[] max, bool[] suppressed)
+        {
+            JObj p = candidate.Parameters;
+            if (p == null) throw new InvalidOperationException("pattern_unproven: the faces of the copies show no position");
+            if (min == null || max == null) throw new InvalidOperationException("pattern_geometry: the bounds of the original could not be read");
+            PatternCompatibility.Separate(min, max, p, candidate.Circular);
+            object second = candidate.Circular ? null : p.Get("count2");
+            List<int> missing = new List<int>();
+            foreach (object number in ModelBuilder.PatternSkips(suppressed,
+                Convert.ToInt32(p.Get(candidate.Circular ? "count" : "count1")), second == null ? 1 : Convert.ToInt32(second)))
+                missing.Add(Convert.ToInt32(number));
+            return missing;
+        }
+
+        /// <summary>A count that Inventor gives as a number with a fraction.</summary>
+        public static int WholeCount(double count)
+        {
+            if (double.IsNaN(count) || count < 1 || count > 10000 || count != Math.Truncate(count))
+                throw new InvalidOperationException("pattern_count: expected an integer from 1 to 10000");
+            return (int)count;
         }
 
         // ---- what is repeated ----
@@ -446,6 +550,9 @@ namespace Dutchman.Export
                 bool copying = Array.IndexOf(Copying, type) >= 0;
                 if (!copying && Array.IndexOf(Repeatable, type) < 0)
                     throw new InvalidOperationException(label + ": repeated " + type + " is not supported yet: no exact replay path");
+                // SolidCraft keeps the hand of a repeated thread, which a reflection turns around.
+                if (type == "ThreadFeature" && label.StartsWith("Mirror", StringComparison.Ordinal))
+                    throw new InvalidOperationException(label + ": repeated ThreadFeature is not supported yet: the hand of a mirrored thread is unknown");
                 JObj item = Source(label, name, timeline);
                 string kind = Convert.ToString(item.Get("kind"));
                 if (copying)

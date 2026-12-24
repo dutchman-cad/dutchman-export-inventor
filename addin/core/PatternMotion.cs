@@ -205,6 +205,29 @@ namespace Dutchman.Export
             });
         }
 
+        /// <summary>
+        /// The center of gravity of a curve. It moves with the curve and doesn't depend on which way the curve
+        /// runs or, for a closed one, where it starts. Same units as the points.
+        /// </summary>
+        public static double[] Middle(Func<double[], double[][]> points, double lo, double hi)
+        {
+            const int spans = 512;
+            if (!(hi > lo) || double.IsInfinity(hi - lo)) throw new InvalidOperationException("a curve has no parameter range");
+            double[] at = new double[2 * spans + 1];
+            for (int i = 0; i < at.Length; i++) at[i] = lo + (hi - lo) * i / (2 * spans);
+            double[][] p = Points(points, at);
+            double[] sum = new double[3];
+            double total = 0;
+            for (int i = 0; i < spans; i++)
+            {
+                double length = Span(p[2 * i], p[2 * i + 1], p[2 * i + 2]);
+                for (int a = 0; a < 3; a++) sum[a] += length * (p[2 * i][a] + 4 * p[2 * i + 1][a] + p[2 * i + 2][a]) / 6;
+                total += length;
+            }
+            if (!(total > 0)) throw new InvalidOperationException("a curve has no length");
+            return new[] { sum[0] / total, sum[1] / total, sum[2] / total };
+        }
+
         private static double Span(double[] a, double[] middle, double[] b)
         {
             double chord = Motion.Distance(a, b), halves = Motion.Distance(a, middle) + Motion.Distance(middle, b);

@@ -28,6 +28,14 @@ namespace Dutchman.Export
             Radii.Sort();
         }
 
+        /// <summary>The mean of its points.</summary>
+        public double[] Middle()
+        {
+            double[] sum = new double[3];
+            foreach (double[] p in Points) for (int a = 0; a < 3; a++) sum[a] += p[a] / Points.Count;
+            return sum;
+        }
+
         /// <summary>The same surface, area, and circles, wherever the face is.</summary>
         public bool Alike(FaceMark other)
         {
@@ -81,10 +89,13 @@ namespace Dutchman.Export
         /// <param name="made">The faces of the copies. The original's own faces may be among them.</param>
         /// <param name="copies">Where each copy stands, in SolidCraft's order; the first is the original.</param>
         /// <param name="suppressed">How many copies Inventor says are suppressed.</param>
-        public static PatternFinding Compare(IList<FaceMark> seed, IList<FaceMark> made, IList<Motion> copies, int suppressed)
+        /// <param name="provenOnly">Only whether it is proven matters, so stop at the first sign that it isn't.</param>
+        public static PatternFinding Compare(IList<FaceMark> seed, IList<FaceMark> made, IList<Motion> copies, int suppressed,
+            bool provenOnly)
         {
             PatternFinding result = new PatternFinding { Fit = PatternFit.Unknown };
             if (seed.Count == 0) { result.Why = "what is repeated has no faces"; return result; }
+            seed = Once(seed);
             List<FaceMark> pool = Once(made);
             bool[] used = new bool[pool.Count];
             foreach (FaceMark face in seed)
@@ -104,7 +115,13 @@ namespace Dutchman.Export
                 for (int f = 0; f < seed.Count; f++)
                     foreach (int i in alike[f])
                         if (!used[i] && !found.Contains(i) && seed[f].MovedTo(copies[k], pool[i])) { found.Add(i); break; }
-                if (found.Count == 0) { result.Missing.Add(k + 1); continue; }
+                if (found.Count == 0)
+                {
+                    result.Missing.Add(k + 1);
+                    if (!provenOnly || result.Missing.Count <= suppressed) continue;
+                    result.Why = "more copies have no faces than Inventor says are suppressed";
+                    return result;
+                }
                 if (found.Count < seed.Count)
                 {
                     result.Why = "copy " + (k + 1) + " has only " + found.Count + " of the original's " + seed.Count + " faces unchanged";
