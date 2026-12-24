@@ -1823,6 +1823,7 @@ namespace Dutchman.Export.Tests
             foreach (bool turnFirst in new[] { false, true })
             {
                 state = new ExportState();
+                ChainSketch(state, -1);
                 JObj chain = ChainPath(state, -1, "l1", "s1", "l2");
                 if (turnFirst) ChainTurn(state);
                 Check(W(chain) == "{\"sketch\":\"t1\"}", "a rail that is the whole sketch: " + W(chain));
