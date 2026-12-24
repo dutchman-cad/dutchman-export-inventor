@@ -55,23 +55,6 @@ namespace Dutchman.Export
                 + " (tangent/smooth/direction/weight) has no exact mapping");
         }
 
-        // Values and property names verified against the Inventor 2016 interop member list.
-        // Keep this check independent of COM so option loss can be regression tested.
-        public static void RegularLoftOptions(string type, string first, string last, bool closed,
-            object mapPointCurves, object centerline)
-        {
-            if (type != "kRegularLoft" && type != "kLoftWithRails")
-                throw new InvalidOperationException("LoftFeature: LoftType " + type
-                    + " has no exact mapping (centerline or area-graph section dimensions)");
-            RequireFreeCondition("LoftFeature", "FirstSectionCondition", first);
-            RequireFreeCondition("LoftFeature", "LastSectionCondition", last);
-            if (closed) throw new InvalidOperationException("LoftFeature: Closed has no shared loft flag");
-            if (mapPointCurves != null)
-                throw new InvalidOperationException("LoftFeature: MapPointCurves is non-null; must be translated to connectors before option validation");
-            if (centerline != null)
-                throw new InvalidOperationException("LoftFeature: Centerline is non-null for kRegularLoft");
-        }
-
         /// <summary>MergeTangentFaces only decides whether tangent-continuous faces are merged; the solid is the same, so it is a note, not a refusal.</summary>
         public static string MergeTangentFacesNote(string name, bool mergeTangentFaces)
         {
@@ -81,27 +64,18 @@ namespace Dutchman.Export
 
         // Different edge counts require kernel-specific splitting and automatic correspondence.
         // Profile selectors identify regions, not Inventor's generated circle seam/map points.
+        // A point section has no edges; its count is 0 and matches any other.
         public static void RequireMatchingSectionEdges(IList<int> counts)
         {
-            for (int i = 1; i < counts.Count; i++)
-                if (counts[i] != counts[0])
-                    throw new InvalidOperationException("LoftFeature: unequal section edge counts are not supported yet: section 1 has "
-                        + counts[0] + " edges; section " + (i + 1) + " has " + counts[i]
+            int first = 0;
+            while (first < counts.Count && counts[first] == 0) first++;
+            for (int i = first + 1; i < counts.Count; i++)
+                if (counts[i] != 0 && counts[i] != counts[first])
+                    throw new InvalidOperationException("LoftFeature: unequal section edge counts are not supported yet: section "
+                        + (first + 1) + " has " + counts[first] + " edges; section " + (i + 1) + " has " + counts[i]
                         + " edges. Split the section with fewer edges so both sections have the same number of edges"
                         + "; then verify the rebuilt shape. Inventor automatic section mapping"
                         + " (including polygon-to-circle seams) has no verified exact mapping; mass may differ");
-        }
-
-        // Endpoints avoid assuming Inventor's curve parameter convention.
-        public static JObj EndpointConnector(string curve, double distanceToStart, double distanceToEnd)
-        {
-            const double toleranceCm = 1e-8;
-            if (String.IsNullOrEmpty(curve)) throw new InvalidOperationException("LoftFeature: map point curve is not exported");
-            if (distanceToStart <= toleranceCm && distanceToEnd > toleranceCm)
-                return new JObj().Add("curve", curve).Add("at", 0);
-            if (distanceToEnd <= toleranceCm && distanceToStart > toleranceCm)
-                return new JObj().Add("curve", curve).Add("at", 1);
-            throw new InvalidOperationException("LoftFeature: map point is not a unique nondegenerate line endpoint");
         }
 
         public static JObj Section(string sketchId, JArr profiles)
@@ -120,7 +94,7 @@ namespace Dutchman.Export
         public static JObj Loft(string id, string name, bool suppressed, IList<JObj> sections,
             IList<JObj> rails, JObj centerline, bool closed, string operation)
         {
-            if (closed) throw new InvalidOperationException("LoftFeature: Closed loop loft has no shared-kind representation (the loft kind has no closed flag)");
+            if (closed) throw new InvalidOperationException("LoftFeature: Closed has no option in SolidCraft's loft");
             if (sections.Count < 2 || sections.Count > 50)
                 throw new InvalidOperationException("LoftFeature: needs 2 to 50 sections, found " + sections.Count);
             if (rails.Count > 0 && centerline != null)

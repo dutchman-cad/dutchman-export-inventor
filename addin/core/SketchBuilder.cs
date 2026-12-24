@@ -237,6 +237,31 @@ namespace Dutchman.Export
             return _keys.TryGetValue(key, out id) ? id : null;
         }
 
+        /// <summary>The record of the curve with this id, of any kind, or null.</summary>
+        public JObj Curve(string id)
+        {
+            foreach (JArr curves in new[] { _lines, _arcs, _circles, _splines })
+                foreach (JObj curve in curves)
+                    if ((string)curve.Get("id") == id) return curve;
+            return null;
+        }
+
+        /// <summary>The id of the written point at this place (in cm), or null when no point of its own is written there.</summary>
+        public string FreePoint(double x, double y)
+        {
+            double[] at = new double[] { Units.CmToMm(x), Units.CmToMm(y) };
+            foreach (KeyValuePair<string, double[]> c in _pointCandidates)
+                if (Geo.Close(c.Value, at, 1e-9) && !Occupied(c.Value)) return c.Key;
+            return null;
+        }
+
+        private bool Occupied(double[] pointMm)
+        {
+            foreach (double[] o in _occupiedMm)
+                if (Geo.Close(o, pointMm, 1e-6)) return true;
+            return false;
+        }
+
         /// <summary>The exported line or arc with this id, or null.</summary>
         public JObj LineOrArc(string id)
         {
@@ -278,14 +303,7 @@ namespace Dutchman.Export
         {
             JArr points = new JArr();
             foreach (KeyValuePair<string, double[]> c in _pointCandidates)
-            {
-                bool used = false;
-                foreach (double[] o in _occupiedMm)
-                {
-                    if (Geo.Close(o, c.Value, 1e-6)) { used = true; break; }
-                }
-                if (!used) points.Add(new JObj().Add("id", c.Key).Add("position", new JArr(c.Value[0], c.Value[1])));
-            }
+                if (!Occupied(c.Value)) points.Add(new JObj().Add("id", c.Key).Add("position", new JArr(c.Value[0], c.Value[1])));
             return new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
                 .Add("plane", Plane)
                 .Add("splines", _splines).Add("lines", _lines).Add("arcs", _arcs).Add("circles", _circles).Add("points", points)

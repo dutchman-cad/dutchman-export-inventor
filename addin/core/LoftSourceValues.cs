@@ -12,6 +12,8 @@ namespace Dutchman.Export
         public Func<object, string, string> EnumName;
         /// <summary>A sketch profile used as a section.</summary>
         public Func<object, JObj> Profile;
+        /// <summary>A planar face used as a section, by its place in the list from 0: its outline as it was before the loft.</summary>
+        public Func<int, JObj> Face;
         /// <summary>A sketch path or open profile used as a rail or center line.</summary>
         public Func<object, JObj> Path;
         /// <summary>The model's sketch and curve ids of one sketch curve.</summary>
@@ -50,7 +52,7 @@ namespace Dutchman.Export
             JArr sections = null;
             values.Read("sections", delegate {
                 return sections = Items(values, "sections", Member(definition, "Sections"), // LoftDefinition_Sections.htm
-                    delegate(object section, string path) { return Section(host, section); });
+                    delegate(object section, int index, string path) { return Section(host, section, index); });
             });
             values.Read("rails", delegate {
                 object rails = EdgeCompatibility.Property(definition, "LoftRails"); // LoftDefinition_LoftRails.htm
@@ -60,7 +62,7 @@ namespace Dutchman.Export
                     return new JArr(); // LoftTypeEnum.htm: no other type has rails
                 }
                 JArr result = Items(values, "rails", rails,
-                    delegate(object rail, string path) { return Rail(values, host, rail, path); });
+                    delegate(object rail, int index, string path) { return Rail(values, host, rail, path); });
                 if (result.Count == 0 && loftType == "kLoftWithRails")
                     throw new InvalidOperationException("the loft type is kLoftWithRails, but LoftRails is empty");
                 return result;
@@ -178,7 +180,7 @@ namespace Dutchman.Export
         }
 
         // An entry that can't be read stays in the list, so the others keep their place.
-        private static JArr Items(SourceValues values, string name, object collection, Func<object, string, JObj> read)
+        private static JArr Items(SourceValues values, string name, object collection, Func<object, int, string, JObj> read)
         {
             int count = Convert.ToInt32(Member(collection, "Count"));
             JArr result = new JArr();
@@ -190,7 +192,7 @@ namespace Dutchman.Export
                 {
                     object item = Item(collection, i + 1);
                     if (item == null) throw new InvalidOperationException("the entry is null");
-                    entry = read(item, path);
+                    entry = read(item, i, path);
                 }
                 catch (Exception ex) { values.Unread(path, ex); }
                 result.Add(entry);
@@ -216,13 +218,32 @@ namespace Dutchman.Export
             }
         }
 
-        private static JObj Section(LoftSourceHost host, object section)
+        /// <summary>The place of a point section in cm, or null when a section of this type isn't a point.</summary>
+        public static double[] PointCm(string type, object section)
+        {
+            string member = PointMember(type);
+            if (member == null) return null;
+            object point = Member(section, member);
+            return new[] { Finite(Member(point, "X"), member), Finite(Member(point, "Y"), member), Finite(Member(point, "Z"), member) };
+        }
+
+        /// <summary>The weight of an end: "First" or "Last".</summary>
+        public static double EndWeight(object definition, string end)
+        {
+            return Number(Member(definition, end + "SectionImpact"), end + "SectionImpact");
+        }
+
+        /// <summary>Whether an end's direction is reversed: "First" or "Last".</summary>
+        public static bool EndReversed(object definition, string end) { return Flag(definition, end + "SectionDirectionReversed"); }
+
+        private static JObj Section(LoftSourceHost host, object section, int index)
         {
             string type = TypeOf(host, section);
             string member = PointMember(type);
             if (member != null) return new JObj().Add("point", PointMm(Member(section, member), member));
+            if (type == "kFaceObject") return host.Face(index);
             if (type != "kProfileObject")
-                throw new InvalidOperationException("a section of type " + type + " is not exported; only sketch profiles and points are");
+                throw new InvalidOperationException("a section of type " + type + " is not exported; only sketch profiles, planar faces, and points are");
             return host.Profile(section);
         }
 
@@ -273,10 +294,10 @@ namespace Dutchman.Export
                 return Units.RadToDeg(Number(Member(definition, end + "SectionAngle"), end + "SectionAngle"));
             });
             values.Read(key + "_weight", delegate { // LoftDefinition_FirstSectionImpact.htm
-                return Number(Member(definition, end + "SectionImpact"), end + "SectionImpact");
+                return EndWeight(definition, end);
             });
             values.Read(key + "_direction_reversed", delegate { // LoftDefinition_FirstSectionDirectionReversed.htm
-                return Flag(definition, end + "SectionDirectionReversed");
+                return EndReversed(definition, end);
             });
             if (condition == "kTangentToPlaneLoftCondition")
                 values.Read(key + "_tangent_plane", delegate { // LoftDefinition_FirstSectionTangentPlane.htm
@@ -298,7 +319,7 @@ namespace Dutchman.Export
         {
             object curves = EdgeCompatibility.Property(definition, "MapPointCurves");
             if (curves == null) return new JArr();
-            return Items(values, "map_curves", curves, delegate(object map, string path) {
+            return Items(values, "map_curves", curves, delegate(object map, int index, string path) {
                 int count = Convert.ToInt32(Member(map, "PointCount")); // MapPointCurve_PointCount.htm
                 if (sections != null && count != sections.Count)
                     values.Unread(path, new InvalidOperationException("it has " + count + " points, but the loft has " + sections.Count + " sections"));
@@ -361,7 +382,7 @@ namespace Dutchman.Export
             }
             values.Read("result", delegate {
                 object bodies = Member(feature, "SurfaceBodies"); // LoftFeature_SurfaceBodies.htm: created or modified by it
-                return Items(values, "result", bodies, delegate(object body, string path) {
+                return Items(values, "result", bodies, delegate(object body, int index, string path) {
                     JObj result = new JObj();
                     bool solid = false;
                     values.Read(result, "solid", path + ".solid", delegate { return solid = Flag(body, "IsSolid"); }); // SurfaceBody_IsSolid.htm

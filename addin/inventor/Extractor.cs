@@ -23,6 +23,16 @@ namespace Dutchman.Export.Inv
         private List<string> _extrudeTargets;
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
+        // The faces and corners the current loft uses as sections, as they were before the loft, by section from 1.
+        private Dictionary<int, LoftFaceRead> _loftFaces;
+
+        private sealed class LoftFaceRead
+        {
+            public LoftFace Face;
+            public double[] Corner;
+            public string Gap;      // why it couldn't be read
+            public JObj Source;     // the section's source value
+        }
 
         public Extractor(Inventor.Application app, string snapshotFolder = null)
         {
@@ -101,6 +111,7 @@ namespace Dutchman.Export.Inv
                 string typeName = "Unknown";
                 _flangeEdges = null; // never list an earlier flange's edges
                 _foldBends = null;
+                _loftFaces = null;
                 bool suppressed = false;
                 try
                 {
@@ -2611,6 +2622,13 @@ namespace Dutchman.Export.Inv
                         return ReadSelectedProfile((Profile)section, out sb);
                     });
                 },
+                Face = delegate(int index) {
+                    LoftFaceRead read = null;
+                    if (_loftFaces != null) _loftFaces.TryGetValue(index + 1, out read);
+                    if (read == null) throw new InvalidOperationException("the face was not read before the loft");
+                    if (read.Source == null) throw new InvalidOperationException(read.Gap ?? "the face was not read");
+                    return read.Source;
+                },
                 Path = ReadSourcePath,
                 Curve = delegate(object entity) {
                     SketchEntity curve = entity as SketchEntity;
@@ -2734,42 +2752,163 @@ namespace Dutchman.Export.Inv
             return regions;
         }
 
-        private static double LoftPointDistance(Point a, Point b)
+        private static string LoftSectionType(object section)
         {
-            double x = a.X - b.X, y = a.Y - b.Y, z = a.Z - b.Z;
-            return Math.Sqrt(x * x + y * y + z * z);
+            return Label(Property(section, "Type"), "ObjectTypeEnum");
         }
 
-        private JArr ReadLoftConnectors(object source, IList<Profile> profiles)
+        // A face or a corner of the body can be gone or changed in the finished part, so it is read as it was just
+        // before the loft. Objects from before the move aren't used after it. Nothing here refuses the loft yet.
+        private void ReadLoftFaces(PartFeature f, bool suppressed)
+        {
+            _loftFaces = new Dictionary<int, LoftFaceRead>();
+            object sections = Property(Property(f, "Definition"), "Sections");
+            int count = CountOf(sections);
+            for (int i = 1; i <= count; i++)
+            {
+                object section = Indexed(sections, i);
+                if (section is Face || section is Vertex) _loftFaces[i] = new LoftFaceRead { Gap = "it could not be read before the loft" };
+            }
+            if (_loftFaces.Count == 0) return;
+            if (suppressed)
+            {
+                foreach (LoftFaceRead read in _loftFaces.Values) read.Gap = "the loft is suppressed, so the body before it isn't built";
+                return;
+            }
+            try
+            {
+                EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                        object before = Property(Property(f, "Definition"), "Sections");
+                        foreach (KeyValuePair<int, LoftFaceRead> entry in _loftFaces)
+                        {
+                            LoftFaceRead read = entry.Value;
+                            try
+                            {
+                                object source = Indexed(before, entry.Key);
+                                Vertex corner = source as Vertex;
+                                Face flat = source as Face;
+                                if (corner != null) read.Corner = LoftSourceValues.PointCm("kVertexObject", corner);
+                                else if (flat != null)
+                                {
+                                    read.Face = LoftFaceReader.Read(flat);
+                                    read.Source = LoftSections.FaceRecord(read.Face);
+                                }
+                                else throw new InvalidOperationException("it isn't listed before the loft");
+                                read.Gap = null;
+                            }
+                            catch (Exception ex) { read.Gap = ex.Message; }
+                        }
+                        return true;
+                    });
+            }
+            catch (Exception ex)
+            {
+                foreach (LoftFaceRead read in _loftFaces.Values)
+                    if (read.Gap != null) read.Gap = ex.Message;
+            }
+        }
+
+        private LoftSectionRead ReadLoftProfile(Profile profile)
+        {
+            LoftSectionRead read = new LoftSectionRead();
+            SketchBuilder sb;
+            read.Regions = ReadSelectedProfile(profile, out sb);
+            read.Sketch = sb;
+            foreach (ProfilePath path in profile)
+                foreach (ProfileEntity entity in path)
+                {
+                    read.Edges++;
+                    SketchEntity curve = entity.SketchEntity;
+                    string key = curve == null ? null : KeyOf(curve);
+                    string id = null;
+                    if (key != null) id = sb.Find(key);
+                    else if (curve != null)
+                    {
+                        // Only a tangent end and a map point need the curve, and both refuse a spline.
+                        try { id = SourceCurve(sb, curve); }
+                        catch (Exception) { }
+                    }
+                    if (id != null && !read.Curves.Contains(id)) read.Curves.Add(id);
+                }
+            read.Item = LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(read.Regions));
+            return read;
+        }
+
+        // A free point of an exported sketch stays that point. Any other gets a sketch of its own.
+        private void PlaceLoftPoint(object section, LoftSectionRead point, LoftSectionRead neighbor, string sketchName, List<SketchBuilder> added)
+        {
+            SketchPoint drawn = section as SketchPoint;
+            if (drawn != null)
+            {
+                bool before = _profileOnly;
+                try
+                {
+                    PlanarSketch planar = Property(drawn, "Parent") as PlanarSketch;
+                    if (planar != null)
+                    {
+                        _profileOnly = true;
+                        SketchBuilder sketch = SketchFor(planar);
+                        Point2d at = drawn.Geometry;
+                        string id = sketch.FreePoint(at.X, at.Y);
+                        if (id != null)
+                        {
+                            LoftSections.PointItem(point, sketch, id);
+                            return;
+                        }
+                    }
+                }
+                catch (Exception) { }
+                finally { _profileOnly = before; }
+            }
+            SketchBuilder own = new SketchBuilder(_ctx.NextId(), sketchName, false);
+            LoftSections.PointSketch(point, neighbor, own);
+            added.Add(own);
+        }
+
+        // The faces beside a tangent end, from the face the section is or lies on just before the loft.
+        private void RequireTangentWalls(PartFeature f, LoftSectionRead section, LoftFaceRead picked, string what)
+        {
+            LoftFace host = picked == null ? null : picked.Face;
+            if (host == null)
+                host = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                        LoftFace found = null;
+                        foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+                        {
+                            if (!body.IsSolid) continue;
+                            foreach (Face candidate in body.Faces)
+                            {
+                                Plane plane = candidate.Geometry as Plane;
+                                if (plane == null || !LoftSections.Coplanar(section, Coordinates(plane.RootPoint), Coordinates(plane.Normal))) continue;
+                                LoftFace read;
+                                try { read = LoftFaceReader.Read(candidate); }
+                                catch (InvalidOperationException) { continue; } // it has an edge the section can't have
+                                if (!LoftSections.SameOutline(read, section)) continue;
+                                if (found != null) throw new UnsupportedException("LoftFeature: " + what + " is tangent, and two faces have its outline");
+                                found = read;
+                            }
+                        }
+                        return found;
+                    });
+            if (host == null) throw new UnsupportedException("LoftFeature: " + what + " is tangent, but no face before the loft has its outline");
+            LoftSections.RequireSquareWalls(host, what);
+        }
+
+        private JArr ReadLoftConnectors(object source, IList<LoftSectionRead> sections)
         {
             if (source == null || CountOf(source) == 0) return null;
             JArr result = new JArr();
             for (int i = 1; i <= CountOf(source); i++)
             {
                 MapPointCurve map = (MapPointCurve)Indexed(source, i);
-                if (map.PointCount != profiles.Count)
+                if (map.PointCount != sections.Count)
                     throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " PointCount differs from Sections.Count");
                 JArr connector = new JArr();
-                for (int j = 1; j <= profiles.Count; j++)
+                for (int j = 1; j <= sections.Count; j++)
                 {
-                    Profile profile = profiles[j - 1];
-                    PlanarSketch sketch = profile.Parent as PlanarSketch;
-                    Point point = map.GetPositionPoint(j);
-                    JObj anchor = null;
-                    foreach (ProfilePath path in profile)
-                        foreach (ProfileEntity entity in path)
-                        {
-                            SketchLine line = entity.SketchEntity as SketchLine;
-                            if (line == null) continue;
-                            double a = LoftPointDistance(point, sketch.SketchToModelSpace(line.StartSketchPoint.Geometry));
-                            double b = LoftPointDistance(point, sketch.SketchToModelSpace(line.EndSketchPoint.Geometry));
-                            if (a > 1e-8 && b > 1e-8) continue;
-                            anchor = LoftWallCompatibility.EndpointConnector(SketchFor(sketch).Find(KeyOf((SketchEntity)line)), a, b);
-                            break;
-                        }
-                    if (anchor == null)
-                        throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + " is not an exported profile line endpoint (interior, arc, spline, and 3D map points have no verified parameter mapping)");
-                    connector.Add(anchor);
+                    try { connector.Add(LoftSections.Anchor(sections[j - 1], Coordinates(map.GetPositionPoint(j)))); }
+                    catch (Exception ex) { throw new UnsupportedException("LoftFeature: MapPointCurve " + i + " section " + j + ": " + ex.Message); }
                 }
                 result.Add(connector);
             }
@@ -2778,50 +2917,113 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadLoft(PartFeature f, string name, bool suppressed)
         {
+            ReadLoftFaces(f, suppressed); // first, so that a refused loft keeps them too
             object definition = Property(f, "Definition");
-            LoftWallCompatibility.RegularLoftOptions(
-                Label(Property(definition, "LoftType"), "LoftTypeEnum"),
-                Label(Property(definition, "FirstSectionCondition"), "LoftConditionEnum"),
-                Label(Property(definition, "LastSectionCondition"), "LoftConditionEnum"),
-                Convert.ToBoolean(Property(definition, "Closed")),
-                null, Property(definition, "Centerline"));
+            string type = Label(Property(definition, "LoftType"), "LoftTypeEnum");
+            object centerSource = Property(definition, "Centerline");
+            LoftOptions.Topology(type, Convert.ToBoolean(Property(definition, "Closed")), centerSource != null);
             string mergeNote = LoftWallCompatibility.MergeTangentFacesNote(name, Convert.ToBoolean(Property(definition, "MergeTangentFaces")));
             object sections = Property(definition, "Sections");
             int count = CountOf(sections);
-            List<JObj> outSections = new List<JObj>();
-            List<Profile> profiles = new List<Profile>();
-            List<int> sectionEdges = new List<int>();
+            List<LoftSectionRead> reads = new List<LoftSectionRead>();
+            List<SketchBuilder> added = new List<SketchBuilder>(); // written only once nothing can refuse the loft
             for (int i = 1; i <= count; i++)
             {
                 object section = Indexed(sections, i);
+                string what = "section " + i;
                 Profile profile = section as Profile;
-                if (profile == null) throw new UnsupportedException("LoftFeature: section " + i + " is a point, face, or edge section, not a sketch profile");
-                profiles.Add(profile);
-                int edges = 0;
-                foreach (ProfilePath path in profile) edges += path.Count;
-                sectionEdges.Add(edges);
-                SketchBuilder sb;
-                IList<Region> regions = ReadSelectedProfile(profile, out sb);
-                outSections.Add(LoftWallCompatibility.Section(sb.Id, ModelBuilder.Profiles(regions)));
+                if (profile != null)
+                {
+                    reads.Add(ReadLoftProfile(profile));
+                    continue;
+                }
+                LoftFaceRead taken;
+                if (_loftFaces.TryGetValue(i, out taken))
+                {
+                    if (taken.Gap != null) throw new UnsupportedException("LoftFeature: " + what + " is a face or a corner of the body: " + taken.Gap);
+                    if (taken.Corner != null)
+                    {
+                        reads.Add(new LoftSectionRead { PointCm = taken.Corner });
+                        continue;
+                    }
+                    LoftSectionRead outline = LoftSections.Outline(taken.Face, new SketchBuilder(_ctx.NextId(), name + " " + what, false), what);
+                    added.Add(outline.Sketch);
+                    reads.Add(outline);
+                    continue;
+                }
+                string sectionType = LoftSectionType(section);
+                double[] at = LoftSourceValues.PointCm(sectionType, section);
+                if (at == null) throw new UnsupportedException("LoftFeature: " + what + " of type " + sectionType + " is not a sketch profile, a flat face, or a point");
+                reads.Add(new LoftSectionRead { PointCm = at });
             }
-            LoftWallCompatibility.RequireMatchingSectionEdges(sectionEdges);
-            List<JObj> rails = new List<JObj>();
+
+            bool[] tangent = new bool[2];
+            string[] notes = new string[2];
+            for (int end = 0; end < 2; end++)
+            {
+                string which = end == 0 ? "First" : "Last";
+                int place = end == 0 ? 0 : count - 1;
+                if (count == 0) break;
+                tangent[end] = LoftOptions.Tangent(which + "SectionCondition", Label(Property(definition, which + "SectionCondition"), "LoftConditionEnum"),
+                    reads[place].IsPoint);
+                if (tangent[end])
+                    notes[end] = LoftOptions.TangentNote(name, "section " + (place + 1),
+                        LoftSourceValues.EndWeight(definition, which), LoftSourceValues.EndReversed(definition, which));
+            }
             object sourceRails = Property(definition, "LoftRails");
-            for (int i = 1; i <= CountOf(sourceRails); i++)
+            int railCount = sourceRails == null ? 0 : CountOf(sourceRails);
+            if (type == "kLoftWithRails" && railCount == 0) throw new UnsupportedException("LoftFeature: kLoftWithRails has no rails");
+            object maps = Property(definition, "MapPointCurves");
+            bool mapped = maps != null && CountOf(maps) > 0;
+            LoftOptions.Together(reads, railCount, centerSource != null, mapped, tangent[0] || tangent[1]);
+            List<int> sectionEdges = new List<int>();
+            foreach (LoftSectionRead read in reads) sectionEdges.Add(read.Edges);
+            LoftWallCompatibility.RequireMatchingSectionEdges(sectionEdges);
+
+            List<JObj> rails = new List<JObj>();
+            for (int i = 1; i <= railCount; i++)
             {
                 object rail = Indexed(sourceRails, i);
                 if (Convert.ToBoolean(Property(rail, "HasConditions")))
                     LoftWallCompatibility.RequireFreeCondition("LoftFeature", "rail " + i, Label(Property(rail, "Condition"), "LoftConditionEnum"));
                 rails.Add(ReadLoftPath(Property(rail, "Rail"), "rail " + i));
             }
-            if (Label(Property(definition, "LoftType"), "LoftTypeEnum") == "kLoftWithRails" && rails.Count == 0)
-                throw new UnsupportedException("LoftFeature: kLoftWithRails has no rails");
-            JArr connectors = ReadLoftConnectors(Property(definition, "MapPointCurves"), profiles);
-            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections,
-                rails, null, false,
-                Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation"))));
+            JArr connectors = ReadLoftConnectors(maps, reads);
+            JObj centerline = null;
+            if (centerSource != null)
+            {
+                List<string> along = new List<string>();
+                SketchBuilder path = ReadSourceCurves(centerSource, along);
+                if (path == null) throw new UnsupportedException("LoftFeature: the center line is empty");
+                centerline = LoftCenterline.Check(path, along, reads);
+            }
+            for (int end = 0; end < 2; end++)
+            {
+                int place = end == 0 ? 0 : count - 1;
+                if (reads[place].IsPoint)
+                    PlaceLoftPoint(Indexed(sections, place + 1), reads[place], reads[end == 0 ? 1 : count - 2], name + " point", added);
+            }
+            string operation = Operation((PartFeatureOperationEnum)Convert.ToInt32(Property(definition, "Operation")));
+            // Last, because moving the end of part can make the objects above unusable.
+            for (int end = 0; end < 2; end++)
+            {
+                int place = end == 0 ? 0 : count - 1;
+                LoftFaceRead picked;
+                _loftFaces.TryGetValue(place + 1, out picked);
+                if (tangent[end]) RequireTangentWalls(f, reads[place], picked, "section " + (place + 1));
+            }
+
+            List<JObj> outSections = new List<JObj>();
+            foreach (LoftSectionRead read in reads) outSections.Add(read.Item);
+            foreach (SketchBuilder sketch in added) _timeline.Add(sketch.Build());
+            JObj item = LoftWallCompatibility.Loft(_ctx.NextId(), name, suppressed, outSections, rails, centerline, false, operation);
             if (connectors != null) item.Add("connectors", connectors);
+            JArr continuity = LoftOptions.Continuity(tangent[0], tangent[1]);
+            if (continuity != null) item.Add("continuity", continuity);
+            foreach (KeyValuePair<int, LoftFaceRead> entry in _loftFaces)
+                if (entry.Value.Face != null) entry.Value.Source = new JObj().Add("sketch", reads[entry.Key - 1].Sketch.Id);
             if (mergeNote != null) _ctx.Warn(mergeNote);
+            foreach (string note in notes) if (note != null) _ctx.Warn(note);
             if (!suppressed) _hasBody = true;
             return item;
         }
