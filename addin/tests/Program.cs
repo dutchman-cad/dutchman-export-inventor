@@ -2650,6 +2650,10 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             ParameterTests();
+            FormulaTests();
+            PartParameterTests();
+            StepFormulaTests();
+            SketchFormulaTests();
             DesignFileTests();
             FlangeRefusalTests();
             HemTests();
@@ -4000,6 +4004,204 @@ namespace Dutchman.Export.Tests
                 JObj none = ReadStyleDefaults(definition, sheet);
                 Check(((JArr)none.Get("unread")).Count == 6 && W(none.Get("unread")).Contains("ActiveSheetMetalStyle is null"), at + "a missing style is named for every default");
             }
+        }
+
+        // width = 40 mm, wall = 5 mm, copies = 4, lean = 30 deg, and size = 2 in.
+        private static Quantity? FormulaValue(string name)
+        {
+            switch (name)
+            {
+                case "width": return new Quantity(40, 1, 0);
+                case "wall": return new Quantity(5, 1, 0);
+                case "size": return new Quantity(50.8, 1, 0);
+                case "copies": return new Quantity(4, 0, 0);
+                case "lean": return new Quantity(Math.PI / 6, 0, 1);
+                default: return null;
+            }
+        }
+
+        private static string Translated(string expression, string unit, double value)
+        {
+            Quantity own = Formula.Unit(unit).Value;
+            Formula found = Formula.Read(expression, own, new Quantity(value, own.Length, own.Angle), FormulaValue);
+            return found == null ? null : found.Text;
+        }
+
+        private static void FormulaTests()
+        {
+            string[][] lengths = {
+                new[] { "40 mm", "mm", "40", "40 mm" },
+                new[] { "1 in + 5 mm", "mm", "30.4", "1 in + 5 mm" },
+                new[] { "width / 2 ul", "mm", "20", "width / 2" },
+                new[] { "( width - wall ) * 2 ul", "mm", "70", "(width - wall) * 2" },
+                new[] { "wall + 2", "mm", "7", "wall + 2 mm" },
+                new[] { "wall + 2", "in", "55.8", "wall + 2 in" },
+                new[] { "5", "in", "127", "5 in" },
+                new[] { "copies * 2 ul", "mm", "8", "(copies * 2) * 1 mm" },
+                new[] { "-wall", "mm", "-5", "-wall" },
+                new[] { "wall - -wall", "mm", "10", "wall - -wall" },
+                new[] { "10 mil", "in", "0.254", "(10 * 0.0254 mm)" },
+                new[] { "1,5 mm", "mm", "1.5", "1.5 mm" },
+                new[] { "sqrt(width ^ 2 ul)", "mm", "40", "sqrt(width ^ 2)" },
+                new[] { "width * sin(lean)", "mm", "20", "width * sin(lean)" },
+            };
+            foreach (string[] row in lengths)
+            {
+                string text = Translated(row[0], row[1], Double.Parse(row[2], System.Globalization.CultureInfo.InvariantCulture));
+                Check(text == row[3], "formula " + row[0] + " in " + row[1] + ": " + text);
+            }
+            Check(Translated("width / 2 mm", "ul", 20) == "width / (2 mm)", "a unit behind a slash belongs to its number");
+            Check(Translated("copies * 2 ul - 1 ul", "ul", 7) == "copies * 2 - 1", "a count");
+            Check(Translated("360 deg / copies", "deg", Math.PI / 2) == "360 deg / copies", "an angle");
+            Check(Translated("lean * 2", "deg", Math.PI / 3) == "lean * 2", "twice an angle");
+            // Not read surely, or worth something else.
+            foreach (string text in new[] { "", "wall * 2 ul", "height", "max(wall;width)", "wall +", "(wall", "wall)", "wall lean",
+                "wall + lean", "sin(copies)", "floor(wall)", "wall ^ copies", "2 kg", "wall % 2 ul", "wall / 0 ul", "wall = 5 mm" })
+                Check(Translated(text, "mm", 5) == null, "formula refused: " + text);
+            Check(Formula.Unit("kg") == null && Formula.Unit("mm^2") == null, "a mass and an area are no size");
+            Check(String.Join(",", new List<string>(Formula.NamesIn("max(d0;d1 + 2 mm) * d0"))) == "d0,d1", "names of an unreadable formula");
+        }
+
+        private static PartParameters SomeParameters(List<string> notes, JArr written)
+        {
+            PartParameters found = new PartParameters();
+            found.AddUser("width", "40 mm", "mm", 4, "");
+            found.AddUser("copies", "4 ul", "ul", 4, "");
+            found.AddUser("later", "d2 * 2 ul", "mm", 2, "");
+            found.AddUser("top", "max(width;10 mm)", "mm", 4, "");
+            found.AddUser("measured", "d9 / 2 ul", "mm", 1.5, "");
+            found.AddModel("d0", "width / 2 ul", "mm", 2, "");
+            found.AddModel("d1", "12 mm", "mm", 1.2, "");
+            found.AddModel("d2", "10 mm", "mm", 1, "");
+            found.AddModel("Height", "25 mm", "mm", 2.5, "");
+            found.AddModel("d3", "max(width;d1)", "mm", 4, "");
+            found.AddModel("d4", "from_sheet + 1 mm", "mm", 0.8, "");
+            found.AddModel("d5", "copies", "ul", 4, "");
+            found.AddModel("d6", "360 deg / copies", "deg", Math.PI / 2, "");
+            found.AddModel("d7", "d8", "mm", 0.5, "");
+            found.AddLinked("from_sheet", "mm", 0.7, "");
+            found.AddReference("d9", "mm", 3);
+            found.HasList("copies");
+            found.NotANumber("label");
+            found.Settle(written, notes.Add);
+            return found;
+        }
+
+        private static JObj ParameterNamed(JArr written, string name)
+        {
+            foreach (JObj parameter in written) if ((string)parameter.Get("name") == name) return parameter;
+            return null;
+        }
+
+        private static void PartParameterTests()
+        {
+            List<string> notes = new List<string>();
+            JArr written = new JArr();
+            PartParameters found = SomeParameters(notes, written);
+            Check(found.TextOf("d0") == "width / 2", "a dimension gives its formula");
+            Check(found.TextOf("d1") == null, "a plain dimension has none");
+            Check(found.TextOf("d2") == "d2" && Equals(ParameterNamed(written, "d2").Get("named"), true), "a dimension that another formula uses is kept");
+            Check(found.TextOf("Height") == "Height" && Equals(ParameterNamed(written, "Height").Get("named"), true), "a renamed dimension is kept");
+            Check(!ParameterNamed(written, "d0").Has("named"), "any other dimension isn't a parameter of its own");
+            Check(found.TextOf("d3") == "" && found.TextOf("nowhere") == "", "a formula that can't be stated");
+            Check(found.TextOf("d7") == "", "a formula with an unknown name");
+            Check(found.TextOf("d4") == "from_sheet + 1 mm", "a linked parameter can be used");
+            Check((string)ParameterNamed(written, "from_sheet").Get("expression") == "7 mm"
+                && (string)ParameterNamed(written, "from_sheet").Get("kind") == "user", "a linked parameter is a number");
+            Check(ParameterNamed(written, "d9") == null && found.Measures("d9") && !found.Measures("d1"), "a measuring dimension isn't exported");
+            Check((string)ParameterNamed(written, "measured").Get("expression") == "15 mm", "a formula with a measuring dimension is a number");
+            Check((string)ParameterNamed(written, "top").Get("expression") == "40 mm", "a formula with an unknown function is a number");
+            string all = String.Join("|", notes.ToArray());
+            Check(notes.Count == 4, "one note for each kind: " + all);
+            Check(all.Contains("plain numbers: 2 (top, measured)"), "lost formulas of parameters: " + all);
+            Check(all.Contains("another part, exported as plain numbers: 1 (from_sheet)"), "linked parameters: " + all);
+            Check(all.Contains("current value only: 1 (copies)") && all.Contains("left out: 1 (label)"), "lists and texts: " + all);
+            foreach (string note in notes) Check(note.StartsWith("Info: ", StringComparison.Ordinal), "a note that refuses no part");
+
+            Func<object, string> name = delegate(object size) { return "d0"; };
+            Check(found.TextOfSize(delegate { return new object(); }, name) == "width / 2", "a size that is a parameter");
+            Check(found.TextOfSize(delegate { return 1.5; }, name) == null && found.TextOfSize(delegate { return "2 mm"; }, name) == null, "a size that is a number");
+            Check(found.TextOfSize(delegate { return " Height "; }, name) == "Height" && found.TextOfSize(delegate { return "Height * 2"; }, name) == "", "a size that is an expression");
+            Check(found.TextOfSize(delegate { throw new InvalidOperationException("unavailable"); }, name) == "", "a size without a readable parameter");
+
+            List<string> fixedNotes = new List<string>();
+            PartParameters.FixedNote(fixedNotes.Add, new List<string> { "Sketch2" }, false);
+            Check(fixedNotes.Count == 0, "nothing moves without a formula");
+            PartParameters.FixedNote(fixedNotes.Add, new List<string> { "Sketch2" }, true);
+            Check(fixedNotes.Count == 1 && fixedNotes[0].Contains("1 (Sketch2)"), "a sketch on a face stays");
+        }
+
+        private static string FormulasOf(StepFormulas formulas) { return W(formulas.Write(new JObj()).Get("formulas") ?? new JObj()); }
+
+        private static void StepFormulaTests()
+        {
+            PartParameters found = SomeParameters(new List<string>(), new JArr());
+            Func<StepFormulas> none = delegate { return new StepFormulas(found); };
+            Check(!none().Add("thickness_mm", null).Write(new JObj()).Has("formulas"), "a step of plain numbers stays as it is");
+            Check(StepFormulas.Signed("a + b", true) == "-(a + b)" && StepFormulas.Signed("a", false) == "a", "a turned size");
+            Check(StepFormulas.Signed(null, true) == null && StepFormulas.Half("") == "", "nothing to turn");
+            Check(StepFormulas.Half("a + b") == "(a + b) / 2", "a radius from a diameter");
+            Check(!none().Add("x", "").Follows && none().Add("x", "width").Follows, "an unstated formula follows nothing");
+
+            // The angle between copies: SolidCraft takes the one of the whole pattern.
+            Check(FormulasOf(none().Circular("copies", 4, null, 20, false, false))
+                == "{\"parameters.count\":\"copies\",\"parameters.angle\":\"(20 deg) * ((copies) - 1)\"}", "count between copies");
+            Check(FormulasOf(none().Circular(null, 4, "lean", 20, false, false)) == "{\"parameters.angle\":\"(lean) * ((4) - 1)\"}", "angle between copies");
+            Check(FormulasOf(none().Circular("copies", 4, "lean", 90, true, false))
+                == "{\"parameters.count\":\"copies\",\"parameters.angle\":\"lean\"}", "a fitted pattern takes both as they are");
+            Check(FormulasOf(none().Circular("copies", 4, found.TextOf("d6"), 90, false, true)) == "{\"parameters.count\":\"copies\"}", "a full turn stays full");
+            Check(FormulasOf(none().Circular("copies", 4, null, 90, false, true))
+                == "{\"parameters.count\":\"\",\"parameters.angle\":\"\"}", "a full turn that could open keeps its numbers");
+            Check(FormulasOf(none().Circular(null, 4, null, 90, false, true)) == "{}", "a plain full turn");
+
+            Func<string, double> value = delegate(string member) { return member == "Pitch" ? 0.5 : member == "Height" ? 2 : 4; };
+            Func<string, string> text = delegate(string member) { return member == "Height" ? "width / 2" : null; };
+            Check(FormulasOf(CoilCompatibility.Formulas(none(), 20745, text, value)) == "{\"pitch_mm\":\"(width / 2) / (4)\"}", "pitch from height and turns");
+            Check(FormulasOf(CoilCompatibility.Formulas(none(), 20746, text, value)) == "{\"revolutions\":\"(width / 2) / (5 mm)\"}", "turns from height and pitch");
+            Check(FormulasOf(CoilCompatibility.Formulas(none(), 20744, text, value)) == "{}", "a height that the coil doesn't state isn't asked for");
+
+            Check(WorkGeometryCompatibility.OffsetFormula("a", 5, -5) == "-(a)" && WorkGeometryCompatibility.OffsetFormula("a", -5, -5) == "a", "the side of a sketch plane");
+            Check(WorkGeometryCompatibility.OffsetFormula("a", 5, 6) == "" && WorkGeometryCompatibility.OffsetFormula("a", 0, 0) == ""
+                && WorkGeometryCompatibility.OffsetFormula(null, 5, 5) == null, "a plane offset that isn't the sketch's");
+            Check(WorkGeometryCompatibility.ThroughOrigin(new[] { 3.0, 4, 0 }, new[] { 0.0, 0, 1 })
+                && !WorkGeometryCompatibility.ThroughOrigin(new[] { 0.0, 0, 1 }, new[] { 0.0, 0, 1 }), "a plane through the origin");
+            Check(HoleCompatibility.TipAngle(new FlatHole()) == null && HoleCompatibility.TipAngle(new DrilledHole()) is AngleParameter, "what gives a tip angle");
+        }
+
+        private static void SketchFormulaTests()
+        {
+            Func<SketchBuilder> circles = delegate {
+                SketchBuilder sketch = new SketchBuilder("t1", "Sketch1", false);
+                for (int i = 0; i < 3; i++) sketch.AddCircle(i, 0, 0.25, false);
+                sketch.AddDimension("DiameterDim", new string[0], 5, "wall");
+                sketch.DimensionFormula("c2", true, "wall");
+                return sketch;
+            };
+            SketchBuilder one = circles();
+            one.AddDimension("TwoPointDistanceDim", new string[0], 40, "width");
+            one.DimensionFormula(null, false, "width");
+            one.AddDimension("RadiusDim", new string[0], 2.5, "2.5 mm");
+            one.DimensionFormula("c1", false, null);
+            one.SettleRadii();
+            Check(W(one.Build().Get("formulas")) == "{\"circles.1.radius_mm\":\"(wall) / 2\",\"dimensions.1.value\":\"width\"}",
+                "circle and other dimensions: " + W(one.Build()));
+            Check(one.Follows, "a sketch that follows");
+
+            SketchBuilder equal = circles();
+            equal.EqualRadii("c3", "c1");
+            equal.EqualRadii("c2", "c3");
+            equal.SettleRadii();
+            JObj texts = (JObj)equal.Build().Get("formulas");
+            for (int i = 0; i < 3; i++) Check((string)texts.Get("circles." + i + ".radius_mm") == "(wall) / 2", "equal circle " + i);
+
+            SketchBuilder arc = circles();
+            arc.EqualRadii("c2", null);
+            arc.SettleRadii();
+            Check(W(arc.Build().Get("formulas")) == "{\"circles.1.radius_mm\":\"\"}", "a circle that equals an arc keeps its number");
+            SketchBuilder unknown = circles();
+            unknown.KeepRadii();
+            Check(!unknown.Follows, "unread equal radii keep every number");
+            Check(!new SketchBuilder("t1", "Sketch1", false).Build().Has("formulas"), "a sketch of plain numbers stays as it is");
         }
 
         private static void ParameterTests()

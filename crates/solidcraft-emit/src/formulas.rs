@@ -1179,6 +1179,16 @@ mod tests {
     }
 
     #[test]
+    fn a_dimension_that_can_not_be_a_parameter_refuses_nothing() {
+        let list = json!([{"name": "le", "kind": "model", "named": true, "expression": "20 mm",
+            "unit": "mm", "quantity": "length", "value": 20.0}]);
+        let mut notes = Vec::new();
+        crate::emit_parameters(list.as_array().unwrap(), &mut Vec::new(), &mut notes);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].starts_with("Info: parameter le: "), "{notes:?}");
+    }
+
+    #[test]
     fn the_note_names_the_source_program() {
         for (app, name) in [
             (Some("inventor"), "in Inventor,"),

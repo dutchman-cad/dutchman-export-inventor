@@ -287,6 +287,15 @@ namespace Dutchman.Export
         public void EqualRadii(string first, string second) { _equalRadii.Add(new[] { first, second }); }
 
         /// <summary>
+        /// Every circle keeps its number: it isn't known which of them have to stay equal.
+        /// </summary>
+        public void KeepRadii()
+        {
+            for (int i = 0; i < _circles.Count; i++)
+                if (_formulas.Has(RadiusPath(i))) _formulas.Add(RadiusPath(i), "");
+        }
+
+        /// <summary>
         /// Give circles with equal radii the same formula, after every dimension was added. A circle that is equal to
         /// an arc or to an unknown curve keeps its number: it would change without the other one.
         /// </summary>

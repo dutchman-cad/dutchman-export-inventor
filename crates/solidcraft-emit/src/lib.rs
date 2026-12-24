@@ -308,12 +308,14 @@ fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Ve
         match str_of(p, "name") {
             Some(name) if !name.is_empty() && is_written_parameter(p) => {
                 if RESERVED_NAMES.contains(&name) {
-                    warnings.push(format!(
-                        "parameter {name}: SolidCraft reserves this name; left out"
+                    warnings.push(parameter_note(
+                        p,
+                        format!("parameter {name}: SolidCraft reserves this name; left out"),
                     ));
                 } else if !is_parameter_name(name) {
-                    warnings.push(format!(
-                        "parameter {name}: SolidCraft doesn't take this name; left out"
+                    warnings.push(parameter_note(
+                        p,
+                        format!("parameter {name}: SolidCraft doesn't take this name; left out"),
                     ));
                 } else {
                     waiting.push((p, name));
@@ -355,6 +357,16 @@ fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Ve
     }
 }
 
+/// A dimension of a feature is only written so that sizes can follow it. Without it they are numbers,
+/// so what is said about it is information and never a reason to refuse the part.
+fn parameter_note(p: &Value, note: String) -> String {
+    if str_of(p, "kind") == Some("model") {
+        format!("Info: {note}")
+    } else {
+        note
+    }
+}
+
 /// Write a parameter as the number its expression gave. False if the source states no number.
 fn emit_parameter_value(
     p: &Value,
@@ -365,11 +377,15 @@ fn emit_parameter_value(
 ) -> bool {
     let expr = str_of(p, "expression").unwrap_or("");
     let Some(value) = num_of(p, "value") else {
-        warnings.push(format!("parameter {name}: no usable expression or value"));
+        warnings.push(parameter_note(
+            p,
+            format!("parameter {name}: no usable expression or value"),
+        ));
         return false;
     };
-    warnings.push(format!(
-        "parameter {name}: expression \"{expr}\" {why}; used its value"
+    warnings.push(parameter_note(
+        p,
+        format!("parameter {name}: expression \"{expr}\" {why}; used its value"),
     ));
     let expression = match str_of(p, "quantity") {
         Some("length") => format!("{value} mm"),

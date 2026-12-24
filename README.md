@@ -78,13 +78,17 @@ Refused edge flanges, contour flanges, faces that join a sheet, lofts, mirrors, 
 Read from the part, in feature order, with each sketch placed just before the first feature that uses it:
 
 - **Sketch**: plane, lines, arcs, circles, and free points. Constraint and dimension types and dimension
-  values are recorded; they are not used when emitting.
+  values are recorded. The radius of a circle can follow a parameter; the other dimensions are not used when emitting.
 - **Extrude**: profiles by sketch loop; join, cut, new body, intersect; one side, symmetric (as a direction),
   two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
 - **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
-- **Parameters**: user and model parameters with expression, value, and unit.
+- **Parameters**: user and model parameters with expression, value, and unit. Named dimensions, and those that another
+  formula uses, become parameters in SolidCraft too. Parameters linked from a spreadsheet or another part come over as
+  plain numbers.
+- **Formulas**: a step's size follows the parameters when its Inventor expression can be translated and gives the same
+  size. See [formulas](docs/inventor-formulas.md) for the list of sizes and what stays a number.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name, and the export keeps the plane, compute type, and mirrored features it read.
 - **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.

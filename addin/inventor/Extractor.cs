@@ -59,12 +59,12 @@ namespace Dutchman.Export.Inv
             if (storedKind == null)
             {
                 WalkFeatures(def);
-                PartParameters.FixedNote(_ctx.Warn, _fixedSteps, _follows);
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
-                StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
+                bool stored = StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
                     return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies, _ctx.Warnings);
                 });
+                if (!stored) PartParameters.FixedNote(_ctx.Warn, _fixedSteps, _follows);
             }
             else
             {
@@ -257,36 +257,34 @@ namespace Dutchman.Export.Inv
         {
             object entity = null;
             try { entity = Property(sk, "PlanarEntity"); } catch (Exception) { }
+            if (entity == null) return null;
             WorkPlane work = entity as WorkPlane;
-            object offset = frame.Get("offset_mm");
-            try
+            object offset = frame.Get("offset_mm"), size = null;
+            bool fromOrigin = false;
+            if (work != null)
             {
-                if (work != null)
+                try
                 {
-                    object definition = Property(work, "Definition"), size = null;
-                    Plane start = null;
-                    try
-                    {
-                        size = Property(definition, "Offset");
-                        WorkPlane from = Property(definition, "Plane") as WorkPlane;
-                        if (from != null) start = WorkPlaneGeometry(from);
-                    }
-                    catch (Exception) { size = null; }
-                    if (size == null)
-                    {
-                        // A plane through the origin that states no offset is most likely one of the part's own.
-                        if (offset == null || (double)offset != 0) StaysFixed(sk.Name);
-                        return null;
-                    }
-                    string text = FormulaOf(delegate { return size; });
-                    if (text == null && start != null && offset != null && WorkGeometryCompatibility.ThroughOrigin(
-                        Coordinates(start.RootPoint), Coordinates(start.Normal))) return null;
-                    if (offset != null && start != null && WorkGeometryCompatibility.ThroughOrigin(
-                        Coordinates(start.RootPoint), Coordinates(start.Normal)))
-                        return WorkGeometryCompatibility.OffsetFormula(text, Units.CmToMm(ParameterValue(size)), (double)offset);
+                    object definition = Property(work, "Definition");
+                    size = Property(definition, "Offset");
+                    WorkPlane from = Property(definition, "Plane") as WorkPlane;
+                    Plane start = from == null ? null : WorkPlaneGeometry(from);
+                    fromOrigin = start != null
+                        && WorkGeometryCompatibility.ThroughOrigin(Coordinates(start.RootPoint), Coordinates(start.Normal));
                 }
+                catch (Exception) { }
+                // One of the part's own planes: it has no offset and never moves.
+                if (size == null && offset != null && (double)offset == 0) return null;
             }
-            catch (Exception) { }
+            if (size != null && offset != null && fromOrigin)
+            {
+                try
+                {
+                    return WorkGeometryCompatibility.OffsetFormula(FormulaOf(delegate { return size; }),
+                        Units.CmToMm(ParameterValue(size)), (double)offset);
+                }
+                catch (Exception) { return ""; }
+            }
             StaysFixed(sk.Name);
             return null;
         }
@@ -372,7 +370,7 @@ namespace Dutchman.Export.Inv
             try { ReadDimensions(sk, sb); }
             catch (Exception ex) { _ctx.Warn(sk.Name + ": dimensions could not be read: " + ex.Message); }
             try { ReadEqualRadii(sk, sb); }
-            catch (Exception) { sb.EqualRadii(null, null); }
+            catch (Exception) { sb.KeepRadii(); }
             sb.SettleRadii();
             sb.AddFormula("plane.offset_mm", PlaneOffsetFormula(sk, sb.Plane));
             if (sb.Follows) _follows = true;
@@ -493,9 +491,9 @@ namespace Dutchman.Export.Inv
             foreach (GeometricConstraint c in sk.GeometricConstraints)
             {
                 if (TypeName(c.Type) != "EqualRadiusConstraint") continue;
-                object pair = c;
-                sb.EqualRadii(CircleOf(sb, delegate { return Property(pair, "EntityOne"); }),
-                    CircleOf(sb, delegate { return Property(pair, "EntityTwo"); }));
+                object one = Property(c, "EntityOne"), two = Property(c, "EntityTwo");
+                if (one == null || two == null) throw new InvalidOperationException("an equal radius without its curves");
+                sb.EqualRadii(CircleOf(sb, delegate { return one; }), CircleOf(sb, delegate { return two; }));
             }
         }
 
@@ -3400,7 +3398,9 @@ namespace Dutchman.Export.Inv
                     object p = other;
                     ReadParameter(delegate { return Convert.ToString(Property(p, "Name")); }, delegate { return Property(p, "Value"); },
                         delegate(string name, double value) {
-                            string type = EnumName(Property(p, "ParameterType"), "ParameterTypeEnum");
+                            // Without its type, a formula that uses it is a number, as with a measuring one.
+                            string type = "Reference";
+                            try { type = EnumName(Property(p, "ParameterType"), "ParameterTypeEnum"); } catch (Exception) { }
                             string unit = Convert.ToString(Property(p, "Units"));
                             if (type.Contains("Table") || type.Contains("Derived"))
                                 _parameters.AddLinked(name, unit, value, Convert.ToString(Property(p, "Comment")));

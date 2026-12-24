@@ -129,8 +129,9 @@ namespace Dutchman.Export
             if (entry.Own != null) entry.Formula = Formula.Read(entry.Expression, entry.Own.Value, entry.Size, ValueOf);
             // A plain number that can't be read, such as 5' 3", loses nothing: the value is the same.
             if (entry.Formula != null) return;
+            // A name that nobody knows is still something that the value follows.
             foreach (string name in Formula.NamesIn(entry.Expression))
-                if (_byName.ContainsKey(name)) entry.Lost = true;
+                if (name != "PI") entry.Lost = true;
         }
 
         private Quantity? ValueOf(string name)
@@ -286,12 +287,12 @@ namespace Dutchman.Export
         /// The formulas of a circular pattern. SolidCraft takes the angle of the whole pattern. Inventor states either
         /// that, or with <paramref name="fit"/> false the angle from one copy to the next.
         /// </summary>
-        public StepFormulas Circular(string count, int countNumber, string angle, double angleRad, bool fit, bool full)
+        public StepFormulas Circular(string count, int countNumber, string angle, double angleDeg, bool fit, bool full)
         {
             const string countPath = "parameters.count", anglePath = "parameters.angle";
             if (count == null && angle == null) return this;
             if (fit) return Add(countPath, count).Add(anglePath, angle);
-            string step = angle ?? Json.Number(angleRad * 180 / Math.PI) + " deg";
+            string step = angle ?? Json.Number(angleDeg) + " deg";
             string number = count ?? countNumber.ToString(CultureInfo.InvariantCulture);
             if (count == "" || angle == "") return Add(countPath, count == null ? null : "").Add(anglePath, "");
             if (!full) return Add(countPath, count).Add(anglePath, "(" + step + ") * ((" + number + ") - 1)");
