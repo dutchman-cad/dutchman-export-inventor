@@ -36,6 +36,7 @@ If one of these fails, the number is written. One note for the part says how man
 | Rib, web, emboss | thickness, depth |
 | Sheet-metal face, contour flange | thickness, bend radius, width |
 | Edge flange | height, angle, radius |
+| Hem | length, gap; the flange before it is lower by its bend |
 
 Where the export changes a value, the text changes the same way. A negative direction gives `-(...)`, and a diameter
 `(...) / 2`. The two sides of an extrude change places together with their tapers. The angle between copies becomes the
@@ -50,6 +51,8 @@ angle of the whole pattern: `(angle) * ((count) - 1)`. A full turn only follows 
 - The relief sizes and K-factor of sheet metal.
 - Formulas with a function or unit that isn't shared (`max`, `min`, `round`, `log`, `%`, a mass), and ones that use a
   dimension which only measures the part.
+- The points that pick edges and faces, for a fillet or a hem. They are places at the exported sizes. Whether SolidCraft
+  still finds the edge after a parameter changes is not tested.
 - Parameters from a spreadsheet or another part. They become parameters with a plain number, which steps can follow.
 - A parameter with a list of values comes over with its current one. Text and yes/no parameters are left out.
 - A name that SolidCraft reads as a unit or function, such as `m` or `le`. That parameter is left out.
@@ -111,18 +114,14 @@ Sub ReadSketchPlanes()
 End Sub
 ```
 
-**4. The size of a step is a named parameter**, also while the end of the part is moved up, with a part that has a fillet:
+**4. The size of a step is a named parameter**, also while the end of the part is moved up, as the export does for some
+steps. Use a part with a fillet. Run it once, then drag the End of Part marker above the fillet by hand and run it again.
+Close the part without saving:
 
 ```vb
 Sub ReadFilletParameter()
-    Dim part As Object, f As Object
-    Set part = ThisApplication.ActiveDocument.ComponentDefinition
-    Set f = part.Features.FilletFeatures.Item(1)
-    Debug.Print f.FilletDefinition.EdgeSetItem(1).Radius.Name
-    f.SetEndOfPart True
-    Debug.Print f.FilletDefinition.EdgeSetItem(1).Radius.Name, f.FilletDefinition.EdgeSetItem(1).Radius.Expression
-    part.SetEndOfPartToTopOrBottom False
+    Dim r As Object
+    Set r = ThisApplication.ActiveDocument.ComponentDefinition.Features.FilletFeatures.Item(1).FilletDefinition.EdgeSetItem(1).Radius
+    Debug.Print r.Name, r.Expression, r.Value
 End Sub
 ```
-
-This one moves the end of the part and puts it back at the bottom, as the export does. Close the part without saving.

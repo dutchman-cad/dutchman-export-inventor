@@ -43,6 +43,33 @@ namespace Dutchman.Export
             hem.Add("length", Convert.ToDouble(hem.Get("length")) + radius);
         }
 
+        /// <summary>
+        /// The formulas of a hem that <see cref="CorrectUprightFlange"/> placed. Its length is the source's again, since
+        /// the bend that the flange lost went to it. The flange before it is lower by the bend's outer radius, so its
+        /// height states the thickness and the gap as well.
+        /// </summary>
+        public static StepFormulas Formulas(StepFormulas formulas, JObj row, JObj hem, string length, string gap,
+            string thickness, double thicknessMm)
+        {
+            JObj flange = (JObj)row.Get("parameters"), texts = row.Get("formulas") as JObj;
+            string height = texts == null ? null : texts.Get("parameters.height") as string;
+            if (height != null || gap != null || thickness != null)
+            {
+                double gapMm = Convert.ToDouble(hem.Get("gap"));
+                double heightMm = Units.Clean(Convert.ToDouble(flange.Get("height")) + thicknessMm + gapMm / 2);
+                string lower = height == "" || gap == "" || thickness == "" ? ""
+                    : "(" + (height ?? Json.Number(heightMm) + " mm") + ") - (" + (thickness ?? Json.Number(thicknessMm) + " mm")
+                        + ") - (" + (gap ?? Json.Number(gapMm) + " mm") + ") / 2";
+                if (texts == null)
+                {
+                    texts = new JObj();
+                    row.Add("formulas", texts);
+                }
+                texts.Add("parameters.height", lower);
+            }
+            return formulas.Add("parameters.length", length).Add("parameters.gap", gap);
+        }
+
         public static void RequireSingle(long type)
         {
             if (type == 75265) return;

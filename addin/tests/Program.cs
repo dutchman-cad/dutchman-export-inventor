@@ -4143,6 +4143,21 @@ namespace Dutchman.Export.Tests
             Check(StepFormulas.Half("a + b") == "(a + b) / 2", "a radius from a diameter");
             Check(!none().Add("x", "").Follows && none().Add("x", "width").Follows, "an unstated formula follows nothing");
 
+            // A hem takes its bend from the flange before it: 30 mm less 2 mm of sheet and half of a 1 mm gap.
+            Func<string, string, string, string, string> lowered = delegate(string height, string length, string gap, string thickness)
+            {
+                JObj flange = none().Add("parameters.height", height)
+                    .Write(new JObj().Add("parameters", new JObj().Add("height", 27.5)));
+                JObj hem = HemCompatibility.Formulas(none(), flange, new JObj().Add("gap", 1.0), length, gap, thickness, 2).Write(new JObj());
+                return (flange.Has("formulas") ? W(flange.Get("formulas")) : "{}") + (hem.Has("formulas") ? W(hem.Get("formulas")) : "{}");
+            };
+            Check(lowered(null, null, null, null) == "{}{}", "a hem and a flange of plain numbers");
+            Check(lowered("rise", "fold", null, null)
+                == "{\"parameters.height\":\"(rise) - (2 mm) - (1 mm) / 2\"}{\"parameters.length\":\"fold\"}", "a hem lowers its flange");
+            Check(lowered(null, null, "slit", "Thickness")
+                == "{\"parameters.height\":\"(30 mm) - (Thickness) - (slit) / 2\"}{\"parameters.gap\":\"slit\"}", "a flange follows its hem");
+            Check(lowered("rise", null, "", null) == "{\"parameters.height\":\"\"}{\"parameters.gap\":\"\"}", "an unstated gap leaves the flange unstated");
+
             // The angle between copies: SolidCraft takes the one of the whole pattern.
             Check(FormulasOf(none().Circular("copies", 4, null, 20, false, false))
                 == "{\"parameters.count\":\"copies\",\"parameters.angle\":\"(20 deg) * ((copies) - 1)\"}", "count between copies");

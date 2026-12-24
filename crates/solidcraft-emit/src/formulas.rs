@@ -518,6 +518,7 @@ fn places(item: &Value, path: &str) -> Option<(Measure, String, Vec<String>)> {
         ("scale", "factors.2") => (Number, "solid.scale", "factors/2"),
         ("sheet_flange", "height" | "radius") => (Length, "sheet.flange", key),
         ("sheet_flange", "angle") => (Angle, "sheet.flange", key),
+        ("sheet_hem", "length" | "gap") => (Length, "sheet.hem", key),
         ("sheet_contour", "distance_mm") => (Length, "sheet.flange", "distance"),
         ("sheet_face", "thickness_mm") | ("sheet_contour", "rule.thickness") => {
             (Length, SHEET_RULE, "thickness")
@@ -1176,6 +1177,24 @@ mod tests {
         };
         assert_eq!(text, "d7 / 2");
         assert_eq!(value, Quantity::new(5.0, 1, 0));
+    }
+
+    #[test]
+    fn a_hem_follows_its_length_and_gap() {
+        let list = json!([{"name": "fold", "kind": "user", "expression": "10 mm", "unit": "mm",
+            "quantity": "length", "value": 10.0}]);
+        let list = list.as_array().unwrap();
+        let mut commands = Vec::new();
+        crate::emit_parameters(list, &mut commands, &mut Vec::new());
+        let mut formulas = Formulas::new(list, &commands, Some("inventor"));
+        let item = json!({"name": "Hem1", "kind": "sheet_hem", "formulas":
+            {"parameters.length": "fold", "parameters.gap": "fold / 5"}});
+        let mut step =
+            vec![json!({"command": "sheet.hem", "params": {"length": 10.0, "gap": 2.0}})];
+        formulas.write(&item, &mut step);
+        assert_eq!(step[0]["params"]["length"], "fold");
+        assert_eq!(step[0]["params"]["gap"], "fold / 5");
+        assert_eq!(formulas.note(), None);
     }
 
     #[test]
