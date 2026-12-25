@@ -134,16 +134,27 @@ cargo test --workspace
 Set `SOLIDCRAFT_CLI` to a `solidcraft-cli` binary to also check that each emitted script builds to the
 model's mass properties.
 
-Assembly relationship coverage for SolidCraft 0.61: slider and cylindrical joints
-use separate Inventor start/end limit switches. Distances convert from cm to mm;
-angles convert from radians to degrees. Disabled endpoints produce an unbounded channel; unreadable limits
-and one-sided limits are refused by joint name. Angle constraints remain refused
-because the target tilt relation cannot preserve Inventor's angle solution and
-reference-vector semantics. Tangent constraints have no exact target relation.
+## Assemblies
+
+Every component is placed where Inventor shows it, in the active representation. Relationships come over from
+where the parts stand; one that would move a part is left out by name.
+
+- **Constraints:** mate, flush, insert, angle, and tangent (a cylinder or sphere on a plane), on faces,
+  edges, axes, points, and work and origin geometry, with their offset. Limits come over when the parts show which way
+  they count.
+- **Joints:** rigid, rotational, slider, cylindrical, planar, and ball, in subassemblies too, with limits. A locked joint
+  is rigid.
+- **Subassemblies and patterns:** a rigid subassembly moves as one, and a copy in a component pattern
+  follows its original.
+- **Named, not exported:** transitional and symmetry constraints, rotation constraints (with their ratio), tangents between
+  other surfaces, one-sided limits, rest positions, assembly features, and components whose file is missing.
+
+The full list is in [docs/assembly-relation-capabilities.md](docs/assembly-relation-capabilities.md), and components are in
+[docs/assembly-components.md](docs/assembly-components.md).
+
 Hidden occurrences retain their stored placement and geometry and are hidden in the
 browser after the build when SolidCraft supports occurrence paths; older targets
 use body-level hiding, and the few that cannot be hidden are named. See [visibility](docs/visibility.md).
-See [assembly capability evidence](docs/assembly-relation-capabilities.md).
 
 ## License
 
