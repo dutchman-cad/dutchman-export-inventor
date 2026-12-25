@@ -26,3 +26,21 @@ None of this has been tried in Inventor yet. The facts that are still open are l
 
 Open: whether `PathEntity.SketchEntity` gives the model edge, or is empty with the curve in `PathEntity.Curve`; the
 names of the guide sweep types; whether `TwistAngle` and `TaperAngle` can be read on a sweep with a guide surface.
+
+## Coil (`solid.coil`)
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Pitch and revolution | `pitch`, `revolutions` | Yes |
+| Revolution and height | `pitch` = height / revolutions | Yes |
+| Pitch and height | `revolutions` = height / pitch | Yes |
+| Spiral (no height) | - | No, refused: SolidCraft's coil always climbs |
+| Profile: one closed section of any shape without holes | `sketch`, `profiles` | Yes, when its plane contains the axis; refused otherwise |
+| Axis, axis direction, rotation | `axis`, `reversed`, `clockwise` | Yes |
+| Taper | - | No, refused |
+| Flat start or end, with its transition and flat angle | - | No, refused |
+
+The winding is measured on the finished faces, because a left-handed coil has the volume, area, and center of a
+right-handed one. Only where they don't tell it is `ClockwiseRotation` passed on as it reads.
+
+Open: the sense of `ClockwiseRotation` for a coil whose faces don't tell its winding.

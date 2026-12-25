@@ -2441,17 +2441,16 @@ namespace Dutchman.Export.Inv
             Profile profile = (Profile)CoilCompatibility.Read(f, "Profile");
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> regions = ReadProfile(profile, out sb, out sk);
-            if (regions.Count != 1 || profile.Count != 1 || profile[1].Count != 1)
-                throw new UnsupportedException("CoilFeature: Profile requires one circular section without holes");
-            SketchCircle circle = profile[1][1].SketchEntity as SketchCircle;
-            if (circle == null || !(profile[1][1].Curve is Circle2d))
-                throw new UnsupportedException("CoilFeature: Profile is not a complete circle");
+            if (regions.Count != 1 || regions[0].Loops.Count != 1)
+                throw new UnsupportedException("CoilFeature: Profile requires one closed section without holes");
             double[] origin;
             double[] axis;
             try { axis = PatternVector(CoilCompatibility.Read(f, "AxisEntity"), out origin); }
             catch (Exception ex) { throw new UnsupportedException("CoilFeature: unreadable AxisEntity: " + ex.Message); }
-            Point center = sk.SketchToModelSpace(circle.CenterSketchPoint.Geometry);
-            double[] frame = CoilCompatibility.Frame(origin, axis, new[] { center.X, center.Y, center.Z });
+            double[] corner = Coordinates(sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0)));
+            CoilCompatibility.CheckAxialSection(corner, SketchNormal(sk), origin, axis);
+            // Any point of the axis will do for a section from a sketch: the section itself sets the start.
+            double[] frame = CoilCompatibility.Frame(origin, axis, corner);
             double[] dimensions = CoilCompatibility.Dimensions(
                 Convert.ToInt32(CoilCompatibility.Read(f, "ExtentType", "CoilType")),
                 delegate(string member) {
@@ -2461,20 +2460,54 @@ namespace Dutchman.Export.Inv
             CoilCompatibility.CheckOptions(ParameterValue(CoilCompatibility.Taper(f)),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatStartType", "FlatStart")),
                 Convert.ToBoolean(CoilCompatibility.Read(f, "FlatEndType", "FlatEnd")));
+            bool clockwise = Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation"));
+            // The volume check can't tell a mirrored coil, so the finished faces decide where they show the winding.
+            int hand = suppressed ? 0 : CoilHand(f, profile, sk, origin, axis, dimensions[0]);
+            if (hand != 0) clockwise = hand < 0;
             // A sketch section preserves the axial plane and radial phase. Built-in
             // sections are not interchangeable with Inventor's evaluated profile.
             JObj item = ModelBuilder.Coil(_ctx.NextId(), name, suppressed, sb.Id,
                 regions, "", dimensions[0], dimensions[1],
-                Convert.ToBoolean(CoilCompatibility.Read(f, "ClockwiseRotation")),
+                clockwise,
                 Convert.ToBoolean(CoilCompatibility.Read(f, "AxisDirectionReversed")), 0,
                 Operation((PartFeatureOperationEnum)CoilCompatibility.Read(f, "Operation")));
             item.Add("axis", new JObj()
                 .Add("origin", Units.Point3Mm(frame[0], frame[1], frame[2]))
                 .Add("dir", new JArr(frame[3], frame[4], frame[5])));
+            if (!suppressed && Object.Equals(item.Get("operation"), "new")) NameNewBody(f, item);
             if (!suppressed) _hasBody = true;
             return item;
         }
 
+
+        private int CoilHand(PartFeature f, Profile profile, PlanarSketch sk, double[] origin, double[] axis, double pitch)
+        {
+            List<double[]> outline = new List<double[]>(), points = new List<double[]>();
+            for (int j = 1; j <= profile[1].Count; j++)
+            {
+                object curve = profile[1][j].Curve;
+                LineSegment2d line = curve as LineSegment2d;
+                Arc2d arc = curve as Arc2d;
+                Circle2d circle = curve as Circle2d;
+                if (line != null)
+                {
+                    double[] a = Coordinates(sk.SketchToModelSpace(line.StartPoint)), b = Coordinates(sk.SketchToModelSpace(line.EndPoint));
+                    outline.Add(new[] { a[0], a[1], a[2], b[0], b[1], b[2] });
+                }
+                else if (arc != null || circle != null)
+                {
+                    double[] c = Coordinates(sk.SketchToModelSpace(arc != null ? arc.Center : circle.Center));
+                    outline.Add(new[] { c[0], c[1], c[2], arc != null ? arc.Radius : circle.Radius });
+                }
+                else return 0;
+            }
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                foreach (Face face in f.Faces)
+                    if (!(face.Geometry is Plane)) points.Add(Coordinates(face.PointOnFace));
+                return CoilCompatibility.Hand(origin, axis, SketchNormal(sk), outline, pitch, points);
+            });
+        }
 
         private JObj ReadSweep(PartFeature f, string name, bool suppressed)
         {

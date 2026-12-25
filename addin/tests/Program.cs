@@ -2650,6 +2650,7 @@ namespace Dutchman.Export.Tests
             FeatureTests();
             PathFeatureTests();
             SweepOptionTests();
+            CoilOptionTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3365,6 +3366,30 @@ namespace Dutchman.Export.Tests
             sweep.Result.Circles.Add(new[] { 0.0, 0, 0, 1 });
             sweep.Result.Circles.Add(new[] { 0.0, 0, 5, endRadius });
             return sweep;
+        }
+
+        private static void CoilOptionTests()
+        {
+            double[] origin = { 0, 0, 0 }, up = { 0, 0, 2 };
+            CoilCompatibility.CheckAxialSection(new[] { 3.0, 0, 1 }, new[] { 0.0, 1, 0 }, origin, up);
+            Check(Refusal(delegate { CoilCompatibility.CheckAxialSection(new[] { 3.0, 1, 1 }, new[] { 0.0, 1, 0 }, origin, up); }).Contains("AxisEntity"), "section plane beside the axis refused");
+            Check(Refusal(delegate { CoilCompatibility.CheckAxialSection(origin, new[] { 0.0, 1, 0.1 }, origin, up); }).Contains("AxisEntity"), "leaning section refused");
+            // A round section 2 cm out on +X, climbing 1 cm a turn; a quarter turn on, at 0.25 cm up.
+            var round = new List<double[]> { new[] { 2.0, 0, 0, 0.25 } };
+            double[] facing = { 0, 1, 0 };
+            Check(CoilCompatibility.Hand(origin, up, facing, round, 1, new List<double[]> { new[] { 0.0, 2.25, 0.25 } }) == 1, "right-handed coil told by its face");
+            Check(CoilCompatibility.Hand(origin, up, facing, round, 1, new List<double[]> { new[] { 0.0, -2.25, 0.25 } }) == -1, "left-handed coil told by its face");
+            Check(CoilCompatibility.Hand(origin, new[] { 0.0, 0, -1 }, facing, round, 1, new List<double[]> { new[] { 0.0, 2.25, 3.25 } }) == 1, "the axis sense doesn't change the hand, nor do whole turns");
+            Check(CoilCompatibility.Hand(origin, up, facing, round, 1, new List<double[]> { new[] { 2.25, 0, 1.0 }, new[] { -2.25, 0, 0.5 } }) == 0, "points at half turns don't tell");
+            var square = new List<double[]> { new[] { 2.0, 0, 0, 2.2, 0, 0 }, new[] { 2.2, 0, 0, 2.2, 0, 0.2 }, new[] { 2.2, 0, 0.2, 2.0, 0, 0.2 }, new[] { 2.0, 0, 0.2, 2.0, 0, 0 } };
+            Check(CoilCompatibility.Hand(origin, up, facing, square, 1, new List<double[]> { new[] { 0.0, 2.1, 0.25 } }) == 1, "square coil told by its lower side");
+            foreach (int mode in new[] { 20744, 20745, 20746 })
+            {
+                double[] same = CoilCompatibility.Dimensions(mode, delegate(string key) { return key == "Pitch" ? 0.5 : key == "Height" ? 2 : 4; });
+                Near(same[0], 0.5, "pitch of extent " + mode);
+                Near(same[1], 4, "turns of extent " + mode);
+            }
+            Check(Refusal(delegate { CoilCompatibility.Dimensions(20747, delegate(string key) { return 1; }); }).Contains("climbs"), "spiral refused by name");
         }
 
         private static void SweepOptionTests()

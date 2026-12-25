@@ -870,6 +870,11 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn coil_of_a_rectangle_matches_golden() {
+    check("inventor_coil_rectangle");
+}
+
+#[test]
 fn sweep_guide_rail_and_end_scale_match_golden() {
     check("inventor_sweep_rail");
     check("inventor_sweep_end_scale");

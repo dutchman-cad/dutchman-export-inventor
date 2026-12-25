@@ -1581,7 +1581,26 @@
           }
         },
         "axis": {
-          "type": "string"
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "origin",
+                "dir"
+              ],
+              "properties": {
+                "origin": {
+                  "$ref": "#/$defs/point3"
+                },
+                "dir": {
+                  "$ref": "#/$defs/point3"
+                }
+              }
+            }
+          ]
         },
         "pitch_mm": {
           "type": "number",

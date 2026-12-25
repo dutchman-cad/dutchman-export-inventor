@@ -62,7 +62,7 @@ namespace Dutchman.Export
                 case 20744: pitch = read("Pitch"); turns = read("Revolutions"); break;
                 case 20745: turns = read("Revolutions"); pitch = read("Height") / turns; break;
                 case 20746: pitch = read("Pitch"); turns = read("Height") / pitch; break;
-                default: throw new InvalidOperationException("CoilFeature: ExtentType " + mode + " (spiral/unknown) has no exact mapping");
+                default: throw new InvalidOperationException("CoilFeature: ExtentType " + mode + " (spiral/unknown) has no exact mapping; SolidCraft's coil always climbs");
             }
             if (!(pitch > 0) || Double.IsInfinity(pitch) || !(turns > 0) || Double.IsInfinity(turns))
                 throw new InvalidOperationException("CoilFeature: Extent pitch/revolutions/height must be finite and positive");
@@ -103,6 +103,81 @@ namespace Dutchman.Export
             }
             frame[6] = Math.Sqrt(radius2);
             return frame;
+        }
+
+        /// <summary>
+        /// Which way a finished coil winds: 1 right-handed, -1 left-handed, 0 when its faces don't tell. A point on
+        /// it is turned back to the section's plane both ways, and only the coil's own way ends on the outline.
+        /// Outline entries are lines {x, y, z, x, y, z} and circles {x, y, z, radius} in the section's plane; all in cm.
+        /// </summary>
+        public static int Hand(double[] axisOrigin, double[] axisDirection, double[] sectionNormal,
+            IList<double[]> outline, double pitch, IList<double[]> facePoints)
+        {
+            if (outline.Count == 0) return 0;
+            double[] k = Geo.Normalize(axisDirection), e = Geo.Normalize(Geo.Cross(sectionNormal, k));
+            Func<double[], double[], double> along = delegate(double[] p, double[] d) {
+                return Geo.Dot(new[] { p[0] - axisOrigin[0], p[1] - axisOrigin[1], p[2] - axisOrigin[2] }, d); };
+            if (along(outline[0], e) < 0) e = Geo.Negate(e);
+            double[] side = Geo.Cross(k, e);
+            var flat = new List<double[]>();
+            double low = Double.PositiveInfinity, high = Double.NegativeInfinity;
+            foreach (double[] piece in outline)
+            {
+                double x = along(piece, e), z = along(piece, k);
+                if (piece.Length == 4)
+                {
+                    flat.Add(new[] { x, z, piece[3] });
+                    low = Math.Min(low, z - piece[3]); high = Math.Max(high, z + piece[3]);
+                    continue;
+                }
+                double[] end = { piece[3], piece[4], piece[5] };
+                flat.Add(new[] { x, z, along(end, e), along(end, k) });
+                low = Math.Min(low, Math.Min(z, along(end, k))); high = Math.Max(high, Math.Max(z, along(end, k)));
+            }
+            int hand = 0;
+            foreach (double[] point in facePoints)
+            {
+                double u = along(point, e), v = along(point, side), z = along(point, k);
+                double radius = Math.Sqrt(u * u + v * v), climb = pitch * Math.Atan2(v, u) / (2 * Math.PI);
+                bool right = OnOutline(flat, radius, z - climb, pitch, low, high), left = OnOutline(flat, radius, z + climb, pitch, low, high);
+                if (right == left) continue;
+                int found = right ? 1 : -1;
+                if (hand != 0 && hand != found) return 0;
+                hand = found;
+            }
+            return hand;
+        }
+
+        private static bool OnOutline(IList<double[]> flat, double x, double height, double pitch, double low, double high)
+        {
+            const double tolerance = 1e-4; // cm
+            for (double z = height + Math.Ceiling((low - height) / pitch - 1e-6) * pitch; z <= high + tolerance; z += pitch)
+                foreach (double[] piece in flat)
+                {
+                    double away;
+                    if (piece.Length == 3)
+                        away = Math.Abs(Math.Sqrt((x - piece[0]) * (x - piece[0]) + (z - piece[1]) * (z - piece[1])) - piece[2]);
+                    else
+                    {
+                        double dx = piece[2] - piece[0], dz = piece[3] - piece[1], squared = dx * dx + dz * dz;
+                        double t = squared > 0 ? ((x - piece[0]) * dx + (z - piece[1]) * dz) / squared : 0;
+                        t = Math.Max(0, Math.Min(1, t));
+                        double ox = x - piece[0] - t * dx, oz = z - piece[1] - t * dz;
+                        away = Math.Sqrt(ox * ox + oz * oz);
+                    }
+                    if (away <= tolerance) return true;
+                }
+            return false;
+        }
+
+        // Both programs turn and lift a section that lies in a plane with the axis. How Inventor treats one
+        // that leans out of it is not known, so that is refused.
+        public static void CheckAxialSection(double[] sketchOrigin, double[] sketchNormal, double[] axisOrigin, double[] axis)
+        {
+            double[] n = Geo.Normalize(sketchNormal), k = Geo.Normalize(axis);
+            double[] off = new[] { axisOrigin[0] - sketchOrigin[0], axisOrigin[1] - sketchOrigin[1], axisOrigin[2] - sketchOrigin[2] };
+            if (!(Math.Abs(Geo.Dot(n, k)) <= 1e-9) || !(Math.Abs(Geo.Dot(n, off)) <= 1e-7))
+                throw new InvalidOperationException("CoilFeature: Profile is not in a plane with AxisEntity; only a section drawn in such a plane has a known shape");
         }
 
         public static JObj Placed(JObj item, double[] frame, string sketchName)

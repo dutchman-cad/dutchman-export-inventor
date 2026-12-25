@@ -1059,6 +1059,9 @@ fn emit_coil(
     p.insert("name".into(), json!(name));
     p.insert("sketch".into(), json!(sketch));
     p.insert("operation".into(), json!(operation_of(item)));
+    if let Some(body) = str_of(item, "body_name") {
+        p.insert("body_name".into(), json!(body));
+    }
     let profiles =
         profiles_param(item).ok_or_else(|| format!("{name}: missing selected profiles"))?;
     p.insert("profiles".into(), profiles);
