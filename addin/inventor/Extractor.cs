@@ -5,7 +5,7 @@ using Inventor;
 namespace Dutchman.Export.Inv
 {
     /// <summary>Reads a part's feature history through Inventor's typed API into the neutral model.</summary>
-    public sealed class Extractor
+    public sealed partial class Extractor
     {
         private readonly Inventor.Application _app;
         private readonly TransientGeometry _tg;
@@ -53,6 +53,8 @@ namespace Dutchman.Export.Inv
             if (storedKind == null)
             {
                 WalkFeatures(def);
+                if (_styleRelief != null && !SheetRules.AddRelief(_timeline, _styleRelief))
+                    _ctx.Warn("the sheet-metal style's bend relief isn't on the exported rule: a flange has another size, and a sheet has one");
                 string part = "part";
                 try { part = doc.DisplayName; } catch (Exception) { }
                 StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
@@ -159,7 +161,19 @@ namespace Dutchman.Export.Inv
         {
             if (typeName == "UnfoldFeature" || typeName == "RefoldFeature")
                 return ReadSheetFold(f, name, suppressed, typeName == "RefoldFeature");
-            if (typeName == "CornerSeamFeature")
+            if (typeName == "FoldFeature") return ReadFold(f, name, suppressed);
+            if (typeName == "CutFeature") return ReadSheetCut(f, name, suppressed);
+            if (typeName == "PunchToolFeature")
+                return ReadOutlineCut(f, name, suppressed, delegate(SheetFaces made, double thickness) { return SheetOutline.Punch(made, thickness, "punch"); });
+            if (typeName == "RipFeature")
+                return ReadOutlineCut(f, name, suppressed, delegate(SheetFaces made, double thickness) { return SheetOutline.Rip(made, thickness, "rip"); });
+            if (typeName == "CornerChamferFeature")
+                return ReadOutlineCut(f, name, suppressed, delegate(SheetFaces made, double thickness) {
+                    List<SheetEdge> corners = BeforeFeature(f, delegate {
+                        return SheetEdges(delegate(double[] a, double[] b) { return Math.Abs(SheetSection.Distance(a, b) - thickness) < SheetSection.Tol; }); });
+                    return SheetOutline.Corners(made, corners, thickness, "corner chamfer"); });
+            if (typeName == "ContourRollFeature") return ReadContourRoll(f, name, suppressed);
+            if (typeName == "CornerSeamFeature" || typeName == "CornerFeature")
                 throw new UnsupportedException(FlangeCompatibility.CornerSeamRefusal(
                     delegate(string path) { return FeatureProperty(f, path); }));
             if (typeName == "HemFeature")
@@ -676,17 +690,34 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFlange(PartFeature f, string name, bool suppressed, bool contour)
         {
-            if (contour) return ReadContourFlange(f, name, suppressed);
+            if (contour)
+            {
+                try { return ReadContourFlange(f, name, suppressed); }
+                catch (UnsupportedException ex)
+                {
+                    if (!_hasBody) throw;
+                    // Attached to a sheet: its bends and walls are measured, one edge flange for each.
+                    ContourFlangeDefinition attached = ((ContourFlangeFeature)f).Definition;
+                    bool listed = false;
+                    try { listed = BeforeFeature(f, delegate { return attached.Edges != null && attached.Edges.Count > 0; }); }
+                    catch (Exception) { }
+                    try { return ReadMeasured(f, name, suppressed, attached, !listed); }
+                    catch (UnsupportedException measured) { throw new UnsupportedException(ex.Message + "; " + measured.Message); }
+                }
+            }
             object definition = FlangeProperty(f, "Definition");
             string audit = ModelBuilder.FlangeAudit(contour,
                 delegate(string path) { return FlangePath(definition, path); });
             try
             {
-                return ReadFlangeCore(f, name, suppressed, contour);
+                JObj item = ReadFlangeCore(f, name, suppressed, contour);
+                CheckFlange(f, item, suppressed);
+                return item;
             }
             catch (UnsupportedException ex)
             {
-                throw new UnsupportedException(ex.Message + "; " + audit);
+                try { return ReadMeasured(f, name, suppressed, definition, false); }
+                catch (UnsupportedException measured) { throw new UnsupportedException(ex.Message + "; " + measured.Message + "; " + audit); }
             }
         }
 
@@ -1207,11 +1238,16 @@ namespace Dutchman.Export.Inv
                 .Add("distance_mm", Units.CmToMm(ParameterValue(extent.Distance)))
                 .Add("symmetric", direction == "symmetric")
                 .Add("reverse", (direction == "negative") != InventorNormalFlipped(sk));
-            // An observation beside the replay: the emitter and the script don't use it.
-            SourceValues observed = SourceValues.OnReplayedFeature();
-            observed.Read("thickness_side", delegate { return ContourThicknessSide(f, item); });
-            item.Add("source_values", observed.Build());
-            if (!suppressed) _hasBody = true;
+            if (!suppressed)
+            {
+                // The profile can lie on either face of the sheet or in its middle, and only the faces say which.
+                string side;
+                try { side = AfterFeature(f, delegate { return ContourThicknessSide(f, item); }); }
+                catch (Exception ex) { throw new UnsupportedException("ContourFlange_side: the side the sheet lies on couldn't be measured: " + ex.Message); }
+                item.Add("thickness_side", side);
+                NameNewBody(f, item);
+                _hasBody = true;
+            }
             return item;
         }
 
@@ -1532,6 +1568,21 @@ namespace Dutchman.Export.Inv
             HemDefinition definition = feature.Definition;
             try
             {
+                JObj item = ReadUprightHem(feature, definition, name, suppressed);
+                if (!suppressed) RememberEdges((PartFeature)feature, definition);
+                return item;
+            }
+            catch (UnsupportedException ex)
+            {
+                try { return ReadMeasured((PartFeature)feature, name, suppressed, definition, false); }
+                catch (UnsupportedException measured) { throw new UnsupportedException(ex.Message + "; " + measured.Message); }
+            }
+        }
+
+        private JObj ReadUprightHem(HemFeature feature, HemDefinition definition, string name, bool suppressed)
+        {
+            try
+            {
                 if ((long)definition.HemType != 75265)
                     throw new UnsupportedException(HemCompatibility.Refusal(name, feature));
                 HemCompatibility.RequireVerifiedPlacement(name);
@@ -1641,6 +1692,9 @@ namespace Dutchman.Export.Inv
                 if (bodies.HasValue && bodies.Value != body)
                     throw new UnsupportedException("pattern_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
+                if (_severalSteps.Contains(Convert.ToString(Property(parent, "Name"))))
+                    throw new UnsupportedException("pattern_parent_steps: " + Convert.ToString(Property(parent, "Name"))
+                        + " became several steps in the export, and a pattern would repeat only one");
                 parents.Add(Convert.ToString(Property(parent, "Name")));
             }
             object elements = EdgeCompatibility.FeatureInput(feature, "PatternElements");
@@ -1788,7 +1842,7 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSheetFace(PartFeature f, string name, bool suppressed)
         {
-            if (_hasBody) throw new UnsupportedException("sheet-metal face joining an existing body requires bend and junction translation");
+            if (_hasBody) return ReadJoinedFace(f, name, suppressed);
             object definition = Property(f, "Definition");
             Profile profile = (Profile)Property(definition, "Profile");
             SketchBuilder sb; PlanarSketch sk;
@@ -1801,7 +1855,8 @@ namespace Dutchman.Export.Inv
             object unfold = Property(sheet, "UnfoldMethod");
             // Table and custom equations cannot be represented by one constant K-factor.
             string method = EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum");
-            if (method != "kLinearUnfoldMethod") throw new UnsupportedException("sheet-metal unfold rule is not a linear K-factor: " + method);
+            if (method != "kLinearUnfoldMethod")
+                throw new UnsupportedException(SheetRules.NotLinear(method, delegate { return Property(unfold, "Name"); }));
             double k = Convert.ToDouble(Property(unfold, "kFactor"), System.Globalization.CultureInfo.InvariantCulture);
             if (!(thickness > 0) || radius < 0 || !(k >= 0 && k <= 1))
                 throw new UnsupportedException("invalid sheet-metal thickness, bend radius, or K-factor");
@@ -1810,7 +1865,13 @@ namespace Dutchman.Export.Inv
                 .Add("suppressed", suppressed).Add("sketch", sb.Id).Add("profiles", ModelBuilder.Profiles(regions))
                 .Add("thickness_mm", Units.CmToMm(thickness)).Add("bend_radius_mm", Units.CmToMm(radius))
                 .Add("k_factor", k).Add("flip", flip);
-            if (!suppressed) _hasBody = true;
+            ReadStyle(sheet, item);
+            if (!suppressed)
+            {
+                _sheet.AddFace(MmPoint(sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0))), SketchNormal(sk), flip, Units.CmToMm(thickness));
+                NameNewBody(f, item);
+                _hasBody = true;
+            }
             return item;
         }
 
@@ -2408,7 +2469,7 @@ namespace Dutchman.Export.Inv
                 foreach (string target in _extrudeTargets) targetNames.Add(target);
                 item.Add("targets", targetNames);
             }
-            if (!suppressed && op == "new") NameNewBody(f, item);
+            if (!suppressed && op == "new") NameNewBody((PartFeature)f, item);
             if (!suppressed) _hasBody = true;
             return item;
         }
@@ -2416,11 +2477,12 @@ namespace Dutchman.Export.Inv
         // Give a new body its Inventor name so later body-scoped steps (subset
         // booleans, a fillet, a split) can name it. An unreadable or ambiguous body
         // stays unnamed and those steps keep refusing.
-        private void NameNewBody(ExtrudeFeature f, JObj item)
+        private void NameNewBody(PartFeature f, JObj item)
         {
             try
             {
-                SurfaceBodies made = f.SurfaceBodies;
+                ExtrudeFeature extrude = f as ExtrudeFeature;
+                SurfaceBodies made = extrude != null ? extrude.SurfaceBodies : Property(f, "SurfaceBodies") as SurfaceBodies;
                 if (made == null || made.Count != 1) return;
                 string bodyName = made[1].Name;
                 if (SolidFeatureCompatibility.ReplayBodyNameAllowed(bodyName, _namedBodies))

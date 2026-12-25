@@ -32,7 +32,8 @@ NO_SHAPE = {"sketch", "construction_plane", "empty_base", "base_wire"}
 STORED = {"base_step", "base_mesh"}
 # The source types of refused rows that shape nothing.
 NO_SHAPE_TYPES = {"Sketch", "ConstructionPlane", "ConstructionAxis", "ConstructionPoint", "Joint", "AsBuiltJoint",
-                  "JointOrigin", "Snapshot", "Occurrence", "AssemblyConstraintSet", "ThreadFeature", "DecalFeature"}
+                  "JointOrigin", "Snapshot", "Occurrence", "AssemblyConstraintSet", "ThreadFeature", "DecalFeature",
+                  "CosmeticBendFeature"}
 # The exporter replaces the history of a part with a refused step by the finished shape. Only this
 # warning, "component/step: type ...: reason; kept as stored geometry", still names the step.
 KEPT = re.compile(r"(?P<step>[^:]*/.*?): (?P<reason>(?P<type>\w+).*); kept as stored geometry", re.S)

@@ -8,11 +8,12 @@ namespace Dutchman.Export
     /// Everything that was read of the history is kept beside it.</summary>
     public static class StoredFallback
     {
-        // Inventor's part features that leave every body as it is: a thread and a decal are only drawn on a face.
+        // Inventor's part features that leave every body as it is: a thread and a decal are only drawn on a face,
+        // and a cosmetic bend line only marks where a flat pattern would be bent.
         // The rebuild check keeps the same list.
         // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/ThreadFeature.htm
         // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/DecalFeature.htm
-        private static readonly string[] NoShape = { "ThreadFeature", "DecalFeature" };
+        private static readonly string[] NoShape = { "ThreadFeature", "DecalFeature", "CosmeticBendFeature" };
 
         private static List<JObj> Refused(JArr timeline)
         {

@@ -1219,6 +1219,8 @@ namespace Dutchman.Export
                 case "ShellFeature": return "shell removed faces, thickness, and direction are not translated";
                 case "MirrorFeature": return "mirror plane and source feature/body selection are not translated";
                 case "LoftFeature": return "loft sections, rails, and end conditions are not translated";
+                case "LoftedFlangeFeature": return "a lofted flange runs from one profile to another over formed or pressed bends, and SolidCraft's sheet metal has no such sheet; its finished shape is kept";
+                case "BendFeature": return "a bend that joins two sheets which exist already: SolidCraft bends a sheet out from an edge and doesn't join a second one";
                 default: return "no exact geometry translation for " + type;
             }
         }
