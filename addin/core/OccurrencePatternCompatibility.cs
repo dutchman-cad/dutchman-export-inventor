@@ -31,6 +31,24 @@ namespace Dutchman.Export
             throw new InvalidOperationException(name + ": tried " + String.Join("; ", errors.ToArray()));
         }
 
+        /// <summary>
+        /// Pairs every copy of a pattern with the component it was made from: the one at the same place in the
+        /// first element. Each element lists its component names in one order. An element of another length can't
+        /// be paired and gives nothing, so its components stay free where they stand.
+        /// </summary>
+        public static List<KeyValuePair<string, string>> Copies(IList<IList<string>> elements)
+        {
+            var pairs = new List<KeyValuePair<string, string>>();
+            for (int i = 1; i < elements.Count; i++)
+            {
+                if (elements[i].Count != elements[0].Count) continue;
+                for (int k = 0; k < elements[i].Count; k++)
+                    if (elements[0][k] != elements[i][k])
+                        pairs.Add(new KeyValuePair<string, string>(elements[0][k], elements[i][k]));
+            }
+            return pairs;
+        }
+
         public static List<T> Unique<T>(IEnumerable<T> occurrences, Func<T, string> name)
         {
             var result = new List<T>();
