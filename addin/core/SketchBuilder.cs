@@ -168,6 +168,13 @@ namespace Dutchman.Export
             return state != null && state.Turned;
         }
 
+        /// <summary>Whether a profile added this spline: the sketch as read has no such curve.</summary>
+        public bool IsPiece(string id)
+        {
+            SplineState state = Spline(id);
+            return state != null && state.Piece;
+        }
+
         private SplineState Spline(string id)
         {
             foreach (SplineState state in _splineStates)

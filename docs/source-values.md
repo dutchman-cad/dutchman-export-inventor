@@ -98,10 +98,12 @@ A profile that an extrusion could not export, such as an open one, is named in
 The curves are compared with the exported `profile_sketch` one by one, and only those the
 cut uses. A region given by a `point` needs every curve that can bound a region, since any
 of them could cut it. A curve that is missing or really different is named in `unread`.
+The sketch must also lie in the same plane as the exported one.
 
 An exported extrusion turns the record of a spline it runs along backward, and adds the
-piece of a spline it uses. A refused cut does neither. So a cut along a piece that no
-earlier feature added is unread. A turned spline is still the same curve: `reversed` says how
+piece of a spline it uses. A refused cut does neither. So a region written as `loops` along
+a piece that no earlier feature added is unread. A `point` needs only the spline that the
+piece lies on. A turned spline is still the same curve: `reversed` says how
 the cut runs along the record as it is exported in the end, also when a feature after the
 cut turned it.
 
