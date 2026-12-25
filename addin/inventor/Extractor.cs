@@ -244,7 +244,7 @@ namespace Dutchman.Export.Inv
                     LineSegment2d geometry = l.Geometry;
                     if (geometry == null) throw new UnsupportedException("SketchLine.Geometry: null");
                     Point2d a = geometry.StartPoint, b = geometry.EndPoint;
-                    sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction);
+                    MarkFacts(sb, l, sb.AddLine(a.X, a.Y, b.X, b.Y, l.Construction));
                 }
                 catch (Exception) { bad++; }
             }
@@ -253,7 +253,7 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     Point2d c = ar.CenterSketchPoint.Geometry, s = ar.StartSketchPoint.Geometry, e = ar.EndSketchPoint.Geometry;
-                    sb.AddArc(c.X, c.Y, s.X, s.Y, e.X, e.Y, ar.Radius, ar.SweepAngle, ar.Construction);
+                    MarkFacts(sb, ar, sb.AddArc(c.X, c.Y, s.X, s.Y, e.X, e.Y, ar.Radius, ar.SweepAngle, ar.Construction));
                 }
                 catch (Exception) { bad++; }
             }
@@ -262,7 +262,7 @@ namespace Dutchman.Export.Inv
                 try
                 {
                     Point2d c = ci.CenterSketchPoint.Geometry;
-                    sb.AddCircle(c.X, c.Y, ci.Radius, ci.Construction);
+                    MarkFacts(sb, ci, sb.AddCircle(c.X, c.Y, ci.Radius, ci.Construction));
                 }
                 catch (Exception) { bad++; }
             }
@@ -288,7 +288,11 @@ namespace Dutchman.Export.Inv
                 for (int index = 1; index <= count; index++)
                 {
                     string kind = collection.Substring(0, collection.Length-1);
-                    try { sb.AddSpline(SketchCurveCompatibility.Read(Indexed(curves, index), kind)); }
+                    try
+                    {
+                        object curve = Indexed(curves, index);
+                        MarkFacts(sb, curve, sb.AddSpline(SketchCurveCompatibility.Read(curve, kind)));
+                    }
                     catch (Exception ex)
                     {
                         if (!_profileOnly) throw new UnsupportedException(sk.Name + ": " + ex.Message);
@@ -298,10 +302,7 @@ namespace Dutchman.Export.Inv
                 }
             }
             if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
-            try { ReadConstraints(sk, sb); }
-            catch (Exception ex) { _ctx.Warn(sk.Name + ": constraints could not be read: " + ex.Message); }
-            try { ReadDimensions(sk, sb); }
-            catch (Exception ex) { _ctx.Warn(sk.Name + ": dimensions could not be read: " + ex.Message); }
+            ReadRelations(sk, sb);
             _ctx.SketchesByName[sk.Name] = sb;
             _timeline.Add(sb.Build());
             return sb;
@@ -373,29 +374,23 @@ namespace Dutchman.Export.Inv
             return null;
         }
 
-        private void ReadConstraints(PlanarSketch sk, SketchBuilder sb)
+        /// <summary>Note on a curve's record that Inventor projects it or draws it as a center line.</summary>
+        private static void MarkFacts(SketchBuilder sb, object curve, string id)
         {
-            foreach (GeometricConstraint c in sk.GeometricConstraints)
-            {
-                string type = TypeName(c.Type);
-                if (type.EndsWith("Constraint", StringComparison.Ordinal)) type = type.Substring(0, type.Length - 10);
-                sb.AddConstraint(type.ToLowerInvariant(), new string[0]);
-            }
+            if (SketchReader.Flag(curve, "Reference")) sb.Mark(id, "projected");
+            if (curve is SketchLine && SketchReader.Flag(curve, "Centerline")) sb.Mark(id, "centerline");
         }
 
-        private void ReadDimensions(PlanarSketch sk, SketchBuilder sb)
+        /// <summary>Read the constraints and dimensions. What can't be read is noted and never fails the sketch.</summary>
+        private void ReadRelations(PlanarSketch sk, SketchBuilder sb)
         {
-            foreach (DimensionConstraint d in sk.DimensionConstraints)
-            {
-                string type = TypeName(d.Type);
-                if (type.EndsWith("Constraint", StringComparison.Ordinal)) type = type.Substring(0, type.Length - 10);
-                Parameter p = d.Parameter;
-                double v = (double)p.Value;
-                string unit = (string)p.get_Units();
-                string q = ModelBuilder.Quantity(unit);
-                double value = q == "angle" ? Units.RadToDeg(v) : (q == "length" ? Units.CmToMm(v) : v);
-                sb.AddDimension(type, new string[0], value, p.Expression);
-            }
+            List<SketchRelation> relations = new List<SketchRelation>();
+            try { SketchReader.Constraints(sk, relations, TypeName, KeyOf); }
+            catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": constraints could not be read: " + ex.Message); }
+            try { SketchReader.Dimensions(sk, relations, TypeName, KeyOf, EnumName); }
+            catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": dimensions could not be read: " + ex.Message); }
+            try { SketchRelations.Apply(sb, relations, _ctx.Warn); }
+            catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": constraints and dimensions left out: " + ex.Message); }
         }
 
         // ---- profiles ----

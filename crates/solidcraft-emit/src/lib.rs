@@ -399,7 +399,8 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             json!([need_val(l, "start", &what)?, need_val(l, "end", &what)?]),
         );
         p.insert("ids".into(), json!([need_str(l, "id", &what)?]));
-        if l.get("construction").and_then(Value::as_bool) == Some(true) {
+        // SolidCraft has a line as construction or as a center line, not both. Neither bounds a profile.
+        if is_true(l, "construction") && !is_true(l, "centerline") {
             p.insert("construction".into(), json!(true));
         }
         out.push(cmd("sketch.line", Value::Object(p)));
@@ -426,8 +427,15 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         out.push(cmd("sketch.arc.center_point", Value::Object(p)));
     }
     for spline in arr_of(item, "splines") {
-        let mut p = spline.as_object().ok_or("invalid spline")?.clone();
-        p.remove("construction");
+        let mut p = Map::new();
+        for key in ["id", "points", "degree", "knots", "weights"] {
+            if let Some(value) = spline.get(key) {
+                p.insert(key.into(), value.clone());
+            }
+        }
+        if is_true(spline, "construction") {
+            p.insert("construction".into(), json!(true));
+        }
         out.push(cmd("sketch.spline.control_knots", Value::Object(p)));
     }
     for pt in arr_of(item, "points") {
@@ -439,7 +447,177 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             }),
         ));
     }
+    let centerlines: Vec<&Value> = arr_of(item, "lines")
+        .iter()
+        .filter(|l| is_true(l, "construction") && is_true(l, "centerline"))
+        .filter_map(|l| l.get("id"))
+        .collect();
+    if !centerlines.is_empty() {
+        out.push(cmd(
+            "sketch.centerline",
+            json!({"curves": centerlines, "value": true}),
+        ));
+    }
+    emit_relations(item, &what, out)?;
     out.push(cmd("sketch.finish", json!({})));
+    Ok(())
+}
+
+fn is_true(v: &Value, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+/// The sketch's constraints and dimensions. Only a record with `solve` has a counterpart in
+/// SolidCraft that holds where the curves are drawn; the others stay in the model file.
+fn emit_relations(item: &Value, what: &str, out: &mut Vec<Value>) -> Result<(), String> {
+    // SolidCraft can't link these curves under the names the profiles use, so they are held.
+    let held: Vec<&Value> = ["lines", "arcs", "circles", "splines", "points"]
+        .iter()
+        .flat_map(|list| arr_of(item, list))
+        .filter(|entity| is_true(entity, "projected"))
+        .filter_map(|entity| entity.get("id"))
+        .collect();
+    for part in held.chunks(200) {
+        out.push(cmd(
+            "sketch.constraint.fix",
+            json!({"entities": part, "fixed": true}),
+        ));
+    }
+    for constraint in arr_of(item, "constraints") {
+        let Some(solve) = constraint.get("solve") else {
+            continue;
+        };
+        let relation = need_str(solve, "relation", what)?;
+        if ![
+            "coincident",
+            "tangent",
+            "equal",
+            "parallel",
+            "perpendicular",
+            "collinear",
+            "concentric",
+            "midpoint",
+            "horizontal",
+            "vertical",
+            "symmetry",
+            "fix",
+        ]
+        .contains(&relation)
+        {
+            return Err(format!("{what}: unknown constraint {relation:?}"));
+        }
+        let mut params = solve
+            .as_object()
+            .ok_or_else(|| format!("{what}: invalid constraint"))?
+            .clone();
+        params.remove("relation");
+        out.push(cmd(
+            &format!("sketch.constraint.{relation}"),
+            Value::Object(params),
+        ));
+    }
+    for dimension in arr_of(item, "dimensions") {
+        let Some(solve) = dimension.get("solve") else {
+            continue;
+        };
+        let kind = need_str(solve, "type", what)?;
+        let mut params = json!({"entities": need_val(solve, "entities", what)?, "type": kind});
+        if is_true(dimension, "driven") {
+            params["driven"] = json!(true);
+        } else {
+            let value = need_num(dimension, "value", what)?;
+            let unit = if kind == "angle" { "deg" } else { "mm" };
+            params["value"] = json!(format!("{value} {unit}"));
+            params["if_redundant"] = json!("driven");
+        }
+        // For an angle the place of the text picks which of the angles it measures.
+        if kind != "angle" {
+            if let Some(at) = dimension.get("text_at") {
+                params["text_at"] = at.clone();
+            }
+        }
+        out.push(cmd("sketch.dimension", params));
+    }
+    Ok(())
+}
+
+/// A sketch in space: lines, arcs through a point, and Bezier pieces.
+fn emit_sketch_3d(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+    let name = need_str(item, "name", "3D sketch")?;
+    let what = format!("3D sketch {name}");
+    let curves = arr_of(item, "curves");
+    if curves.is_empty() {
+        return Err(format!("{what}: no curves"));
+    }
+    out.push(cmd("sketch.create3d", json!({"name": name})));
+    for curve in curves {
+        let points = arr_of(curve, "points_mm");
+        let (command, params) = match (need_str(curve, "type", &what)?, points) {
+            ("line", [_, _]) => ("sketch.line3d", json!({"points": points})),
+            ("arc", [start, through, end]) => (
+                "sketch.arc3d",
+                json!({"start": start, "through": through, "end": end}),
+            ),
+            ("bezier", [_, _, _, _]) => (
+                "sketch.spline3d.control_point",
+                json!({"points": points}),
+            ),
+            (other, _) => return Err(format!("{what}: invalid {other} curve")),
+        };
+        out.push(cmd(command, params));
+    }
+    out.push(cmd("sketch.finish", json!({})));
+    Ok(())
+}
+
+/// Two or three values of a list, as the parameters `a`, `b`, and `c`.
+fn letters(values: Vec<Value>, name: &str) -> Value {
+    let mut params = json!({"name": name});
+    for (letter, value) in ["a", "b", "c"].iter().zip(values) {
+        params[*letter] = value;
+    }
+    params
+}
+
+/// A work plane, axis, or point that no feature needs. It follows the planes it names, or keeps
+/// the place it has.
+fn emit_construction(item: &Value, kind: &str, name: &str, out: &mut Vec<Value>) -> Result<(), String> {
+    let fixed = |list: &[Value]| -> Vec<Value> {
+        list.iter().map(|at| json!({"point": at})).collect()
+    };
+    let points = arr_of(item, "points_mm");
+    let planes: Vec<Value> = arr_of(item, "planes")
+        .iter()
+        .map(|plane| json!({"plane": plane}))
+        .collect();
+    let (command, params) = match kind {
+        "construction_plane" => match item.get("offset") {
+            Some(offset) => (
+                "construct.plane.offset",
+                json!({"base": need_str(offset, "base", name)?,
+                    "offset": need_num(offset, "distance_mm", name)?, "name": name}),
+            ),
+            None if points.len() == 3 => {
+                ("construct.plane.three_points", letters(fixed(points), name))
+            }
+            None => return Err("no offset and no three points".into()),
+        },
+        "construction_axis" if planes.len() == 2 => {
+            ("construct.axis.two_planes", letters(planes, name))
+        }
+        "construction_axis" if points.len() == 2 => {
+            ("construct.axis.two_points", letters(fixed(points), name))
+        }
+        "construction_point" if planes.len() == 3 => {
+            ("construct.point.three_planes", letters(planes, name))
+        }
+        "construction_point" if points.len() == 1 => (
+            "construct.point.vertex",
+            json!({"point": {"point": points[0]}, "name": name}),
+        ),
+        _ => return Err("nothing to place it by".into()),
+    };
+    out.push(cmd(command, params));
     Ok(())
 }
 
@@ -1580,6 +1758,13 @@ fn qualify_commands(commands: &[Value], id: u64, component: &str) -> Vec<Value> 
             Value::String(text) => {
                 if let Some(name) = names.get(text) {
                     *text = name.clone();
+                } else if let Some((name, end)) = text
+                    .rsplit_once('.')
+                    .filter(|(_, end)| ["start", "end", "center"].contains(end))
+                    .and_then(|(id, end)| names.get(id).map(|name| (name, end)))
+                {
+                    // An end or center of a curve whose id is also the name of something else.
+                    *text = format!("{name}.{end}");
                 } else {
                     // Parameter expressions use identifiers, not substring replacement
                     // (L must not rewrite Length or the mm unit).
@@ -1601,8 +1786,17 @@ fn qualify_commands(commands: &[Value], id: u64, component: &str) -> Vec<Value> 
             }
             Value::Object(values) => {
                 for (key, value) in values {
-                    if !["command", "operation", "type", "unit", "quantity", "path"]
-                        .contains(&key.as_str())
+                    if ![
+                        "command",
+                        "operation",
+                        "type",
+                        "unit",
+                        "quantity",
+                        "path",
+                        "mode",
+                        "if_redundant",
+                    ]
+                    .contains(&key.as_str())
                     {
                         rewrite(value, names, parameters);
                     }
@@ -1922,6 +2116,11 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                                 &empty
                             }
                         };
+                        let (source, unused) = without_standalone(source);
+                        if unused > 0 {
+                            self.warnings.push(format!("Info: {name}: {unused} sketches, work planes, axes, and points that no feature uses are left out of the assembly; exporting the part alone brings them"));
+                        }
+                        let source = &source;
                         let linked = source["source"]["linked"].as_bool() == Some(true);
                         let result = emit(source);
                         let refused = result.as_ref().map_or(true, |part| {
@@ -2353,13 +2552,26 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     })
 }
 
+/// A part without its standalone items, and how many there were. In an assembly each would need a
+/// name that no other part uses, and the work geometry refers to each other by name.
+fn without_standalone(source: &Value) -> (Value, usize) {
+    let mut source = source.clone();
+    let mut left_out = 0;
+    if let Some(timeline) = source.get_mut("timeline").and_then(Value::as_array_mut) {
+        let before = timeline.len();
+        timeline.retain(|item| !is_true(item, "standalone"));
+        left_out = before - timeline.len();
+    }
+    (source, left_out)
+}
+
 /// Timeline items with a sketch whose name is already taken, with a free one in its place. That
 /// includes the sketches inside a stored wire. SolidCraft refuses the whole script at a second
 /// feature of the same name, and features address a sketch by its id.
 fn renamed_sketches(timeline: &[Value]) -> HashMap<usize, Value> {
     fn sketch_names(item: &mut Value) -> Vec<&mut Value> {
         match str_of(item, "kind") {
-            Some("sketch") => item.get_mut("name").into_iter().collect(),
+            Some("sketch" | "sketch_3d") => item.get_mut("name").into_iter().collect(),
             Some("base_wire") => item
                 .get_mut("sketches")
                 .and_then(Value::as_array_mut)
@@ -2374,7 +2586,7 @@ fn renamed_sketches(timeline: &[Value]) -> HashMap<usize, Value> {
     // Names given so far. The other features keep theirs, so those come first.
     let mut given: HashSet<String> = items
         .iter()
-        .filter(|item| !matches!(str_of(item, "kind"), Some("sketch" | "base_wire")))
+        .filter(|item| !matches!(str_of(item, "kind"), Some("sketch" | "sketch_3d" | "base_wire")))
         .filter_map(|item| str_of(item, "name").map(str::to_owned))
         .collect();
     // A new name must not be one that a later sketch has of its own either.
@@ -2513,6 +2725,8 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     let mut sidecars = Vec::new();
     let timeline = arr_of(model, "timeline");
     let renamed = renamed_sketches(timeline);
+    // Standalone sketches and work geometry that are hidden in the source.
+    let mut hidden_items: Vec<String> = Vec::new();
     for (index, item) in timeline.iter().enumerate() {
         let item = renamed.get(&index).unwrap_or(item);
         let kind = str_of(item, "kind").unwrap_or("");
@@ -2888,6 +3102,12 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
                 "hole" => emit_hole(item, &mut commands)?,
+                "sketch_3d" => emit_sketch_3d(item, &mut commands)?,
+                "construction_plane" | "construction_axis" | "construction_point"
+                    if is_true(item, "standalone") =>
+                {
+                    emit_construction(item, kind, name, &mut commands)?
+                }
                 // Sketches carry evaluated frames; no standalone plane command is needed.
                 "construction_plane" => {
                     need_val(item, "plane", "construction plane")?;
@@ -2996,8 +3216,13 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         if let Err(reason) = result {
             commands.truncate(checkpoint);
             named_bodies = body_checkpoint;
-            warnings.push(format!("{kind} {name}: {reason}; skipped"));
+            // Nothing is made from a standalone item, so the part's shape is right without it.
+            let info = if is_true(item, "standalone") { "Info: " } else { "" };
+            warnings.push(format!("{info}{kind} {name}: {reason}; skipped"));
         } else {
+            if is_true(item, "standalone") && item["visible"].as_bool() == Some(false) {
+                hidden_items.push(name.to_string());
+            }
             for c in &commands[checkpoint..] {
                 if let Some(body) = c.get("params").and_then(|p| str_of(p, "body_name")) {
                     named_bodies.insert(body.to_string());
@@ -3049,6 +3274,13 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         commands.push(cmd(
             "browser.visibility",
             json!({"items": hidden_bodies, "visible": false}),
+        ));
+    }
+    // Hidden last, since a later work plane can follow a hidden one.
+    if !hidden_items.is_empty() {
+        commands.push(cmd(
+            "browser.visibility",
+            json!({"items": hidden_items, "visible": false}),
         ));
     }
     let all_bodies_named = named.len() == solids.len();
@@ -3360,6 +3592,141 @@ mod wire_tests {
         .unwrap();
         assert_eq!(out[1]["command"], "sketch.spline.control_knots");
         assert_eq!(out[1]["params"]["weights"], json!([1, 0.5, 1]));
+    }
+}
+
+#[cfg(test)]
+mod sketch_relation_tests {
+    use super::*;
+
+    fn part(timeline: Value) -> Value {
+        json!({"schema": MODEL_SCHEMA, "timeline": timeline, "bodies": []})
+    }
+
+    fn commands(model: &Value) -> Vec<Value> {
+        let emitted = emit(model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        arr_of(&emitted.script, "commands").to_vec()
+    }
+
+    #[test]
+    fn constraints_come_before_dimensions_and_only_solved_ones_are_written() {
+        let mut out = Vec::new();
+        emit_sketch(
+            &json!({"name": "Plate", "plane": {"standard": "XY"},
+                "lines": [{"id": "l1", "start": [0, 0], "end": [40, 0]},
+                    {"id": "l2", "start": [0, 0], "end": [0, 20], "projected": true}],
+                "constraints": [
+                    {"type": "horizontal", "entities": ["l1"], "solve": {"relation": "horizontal", "line": "l1"}},
+                    {"type": "smooth", "entities": [], "left_out": "no counterpart"}],
+                "dimensions": [
+                    {"type": "TwoPointDistanceDim", "entities": ["origin", "l1.end"], "value": 40.0,
+                        "driven": false, "text_at": [20, -5],
+                        "solve": {"relation": "dimension", "type": "distance", "entities": ["origin", "l1.end"]}},
+                    {"type": "TwoLineAngleDim", "entities": ["l1", "l2"], "value": 90.0, "driven": true, "text_at": [5, 5],
+                        "solve": {"relation": "dimension", "type": "angle", "entities": ["l1", "l2"]}}]}),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            out[3..].to_vec(),
+            vec![
+                cmd("sketch.constraint.fix", json!({"entities": ["l2"], "fixed": true})),
+                cmd("sketch.constraint.horizontal", json!({"line": "l1"})),
+                cmd(
+                    "sketch.dimension",
+                    json!({"entities": ["origin", "l1.end"], "type": "distance", "value": "40 mm",
+                        "if_redundant": "driven", "text_at": [20, -5]})
+                ),
+                cmd(
+                    "sketch.dimension",
+                    json!({"entities": ["l1", "l2"], "type": "angle", "driven": true})
+                ),
+                cmd("sketch.finish", json!({})),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_construction_center_line_is_drawn_plain_and_then_marked() {
+        let mut out = Vec::new();
+        emit_sketch(
+            &json!({"name": "Axis", "plane": {"standard": "XY"}, "lines": [
+                {"id": "l1", "start": [0, 0], "end": [0, 9], "construction": true, "centerline": true},
+                {"id": "l2", "start": [0, 0], "end": [9, 0], "construction": true}]}),
+            &mut out,
+        )
+        .unwrap();
+        assert!(out[1]["params"].get("construction").is_none());
+        assert_eq!(out[2]["params"]["construction"], true);
+        assert_eq!(out[3], cmd("sketch.centerline", json!({"curves": ["l1"], "value": true})));
+    }
+
+    #[test]
+    fn standalone_items_are_built_and_hidden_ones_are_hidden_last() {
+        let model = part(json!([
+            {"id": "w1", "kind": "construction_plane", "name": "Top", "standalone": true,
+                "offset": {"base": "XY", "distance_mm": 30}},
+            {"id": "w2", "kind": "construction_plane", "name": "Tilted", "standalone": true, "visible": false,
+                "points_mm": [[0, 0, 0], [1, 0, 0], [0, 1, 1]]},
+            {"id": "w3", "kind": "construction_axis", "name": "Edge", "standalone": true, "planes": ["Top", "Tilted"]},
+            {"id": "w4", "kind": "construction_point", "name": "Tip", "standalone": true, "points_mm": [[1, 2, 3]]},
+            {"id": "w5", "kind": "sketch_3d", "name": "Path", "standalone": true, "curves": [
+                {"type": "line", "points_mm": [[0, 0, 0], [0, 0, 5]]},
+                {"type": "arc", "points_mm": [[0, 0, 5], [1, 0, 6], [2, 0, 5]]},
+                {"type": "bezier", "points_mm": [[2, 0, 5], [3, 0, 5], [4, 1, 5], [4, 2, 5]]}]}
+        ]));
+        let names: Vec<String> = commands(&model)
+            .iter()
+            .map(|c| c["command"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "construct.plane.offset",
+                "construct.plane.three_points",
+                "construct.axis.two_planes",
+                "construct.point.vertex",
+                "sketch.create3d",
+                "sketch.line3d",
+                "sketch.arc3d",
+                "sketch.spline3d.control_point",
+                "sketch.finish",
+                "browser.visibility",
+            ]
+        );
+        assert_eq!(
+            commands(&model).last().unwrap()["params"],
+            json!({"items": ["Tilted"], "visible": false})
+        );
+    }
+
+    #[test]
+    fn a_standalone_item_that_fails_is_only_information() {
+        let emitted = emit(&part(json!([
+            {"id": "w1", "kind": "construction_plane", "name": "Lost", "standalone": true}])))
+        .unwrap();
+        assert!(arr_of(&emitted.script, "commands").is_empty());
+        assert!(emitted.warnings.len() == 1 && emitted.warnings[0].starts_with("Info: "));
+    }
+
+    #[test]
+    fn an_assembly_leaves_standalone_items_out() {
+        let (left, count) = without_standalone(&part(json!([
+            {"kind": "sketch", "name": "Used"}, {"kind": "sketch", "name": "Unused", "standalone": true}])));
+        assert_eq!((count, arr_of(&left, "timeline").len()), (1, 1));
+    }
+
+    #[test]
+    fn relation_words_stay_when_a_parameter_has_the_same_name() {
+        let commands = [
+            cmd("parameters.add", json!({"name": "driven", "expression": "1"})),
+            cmd("solid.extrude", json!({"name": "l1"})),
+            cmd("sketch.dimension", json!({"entities": ["l1.start", "l1"], "if_redundant": "driven"})),
+        ];
+        let renamed = qualify_commands(&commands, 1, "Part");
+        assert_eq!(renamed[2]["params"]["if_redundant"], "driven");
+        assert_eq!(renamed[2]["params"]["entities"], json!(["l1 (Part).start", "l1 (Part)"]));
     }
 }
 

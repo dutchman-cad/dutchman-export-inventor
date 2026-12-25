@@ -346,6 +346,9 @@
             "fillet",
             "hole",
             "construction_plane",
+            "construction_axis",
+            "construction_point",
+            "sketch_3d",
             "mirror",
             "split",
             "split_face",
@@ -464,6 +467,15 @@
         },
         {
           "$ref": "#/$defs/construction_plane"
+        },
+        {
+          "$ref": "#/$defs/construction_axis"
+        },
+        {
+          "$ref": "#/$defs/construction_point"
+        },
+        {
+          "$ref": "#/$defs/sketch_3d"
         },
         {
           "$ref": "#/$defs/unsupported"
@@ -614,6 +626,14 @@
               },
               "construction": {
                 "type": "boolean"
+              },
+              "projected": {
+                "type": "boolean",
+                "description": "Projected or included geometry. It is written as a fixed curve or point, not as a link."
+              },
+              "centerline": {
+                "type": "boolean",
+                "description": "Drawn as a center line. It becomes one only when it is also construction."
               }
             }
           }
@@ -652,6 +672,10 @@
               },
               "construction": {
                 "type": "boolean"
+              },
+              "projected": {
+                "type": "boolean",
+                "description": "Projected or included geometry. It is written as a fixed curve or point, not as a link."
               }
             }
           }
@@ -677,6 +701,10 @@
               },
               "construction": {
                 "type": "boolean"
+              },
+              "projected": {
+                "type": "boolean",
+                "description": "Projected or included geometry. It is written as a fixed curve or point, not as a link."
               }
             }
           }
@@ -695,13 +723,17 @@
               },
               "position": {
                 "$ref": "#/$defs/point2"
+              },
+              "projected": {
+                "type": "boolean",
+                "description": "Projected or included geometry. It is written as a fixed curve or point, not as a link."
               }
             }
           }
         },
         "constraints": {
           "type": "array",
-          "description": "Recorded as read; not yet used when emitting.",
+          "description": "As read, in the order they are written. Only those with solve are emitted.",
           "items": {
             "type": "object",
             "required": [
@@ -717,13 +749,33 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "solve": {
+                "type": "object",
+                "required": [
+                  "relation"
+                ],
+                "description": "The relation as SolidCraft has it. Only there when it holds where the curves are drawn and holds something new. Entities are curve ids, their ends (l1.start, a1.center), points, or origin.",
+                "properties": {
+                  "relation": {
+                    "type": "string"
+                  }
+                }
+              },
+              "drawn": {
+                "type": "boolean",
+                "description": "The drawn curves share the point already, so nothing is written."
+              },
+              "left_out": {
+                "type": "string",
+                "description": "Why it has no solve."
               }
             }
           }
         },
         "dimensions": {
           "type": "array",
-          "description": "Recorded as read; not yet used when emitting.",
+          "description": "As read. Only those with solve are emitted.",
           "items": {
             "type": "object",
             "required": [
@@ -746,6 +798,39 @@
               },
               "expression": {
                 "type": "string"
+              },
+              "quantity": {
+                "enum": [
+                  "length",
+                  "angle",
+                  "unitless"
+                ]
+              },
+              "parameter": {
+                "type": "string"
+              },
+              "driven": {
+                "type": "boolean",
+                "description": "It only measures: driven in the source, or implied by the relations before it."
+              },
+              "text_at": {
+                "$ref": "#/$defs/point2"
+              },
+              "solve": {
+                "type": "object",
+                "required": [
+                  "relation"
+                ],
+                "description": "The relation as SolidCraft has it. Only there when it holds where the curves are drawn and holds something new. Entities are curve ids, their ends (l1.start, a1.center), points, or origin.",
+                "properties": {
+                  "relation": {
+                    "type": "string"
+                  }
+                }
+              },
+              "left_out": {
+                "type": "string",
+                "description": "Why it has no solve."
               }
             }
           }
@@ -787,6 +872,57 @@
                 "items": {
                   "type": "number",
                   "exclusiveMinimum": 0
+                }
+              },
+              "projected": {
+                "type": "boolean",
+                "description": "Projected or included geometry. It is written as a fixed curve or point, not as a link."
+              },
+              "construction": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "No feature uses it. It is written after the features and left out of assemblies, and one that fails is only noted."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "False: a standalone item that is hidden in the source and hidden after the build."
+        },
+        "texts": {
+          "type": "array",
+          "description": "Text as read; not drawn, because its outline can't be compared.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "font": {
+                "type": "string"
+              },
+              "height_mm": {
+                "type": "number"
+              },
+              "bold": {
+                "type": "boolean"
+              },
+              "italic": {
+                "type": "boolean"
+              },
+              "at": {
+                "$ref": "#/$defs/point2"
+              },
+              "rotation_deg": {
+                "type": "number"
+              },
+              "unread": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }
@@ -1480,10 +1616,9 @@
       ]
     },
     "construction_plane": {
-      "description": "Evaluated plane; dependent sketches carry their own resolved frame.",
+      "description": "Evaluated plane; dependent sketches carry their own resolved frame. A standalone one is built by offset or points_mm.",
       "required": [
-        "kind",
-        "plane"
+        "kind"
       ],
       "properties": {
         "kind": {
@@ -1491,8 +1626,62 @@
         },
         "plane": {
           "$ref": "#/$defs/plane"
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "No feature uses it. It is written after the features and left out of assemblies, and one that fails is only noted."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "False: a standalone item that is hidden in the source and hidden after the build."
+        },
+        "definition": {
+          "type": "string",
+          "description": "The source's own name for how it is defined."
+        },
+        "offset": {
+          "type": "object",
+          "required": [
+            "base",
+            "distance_mm"
+          ],
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "distance_mm": {
+              "type": "number"
+            }
+          }
+        },
+        "points_mm": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "plane"
+          ]
+        },
+        {
+          "required": [
+            "standalone",
+            "offset"
+          ]
+        },
+        {
+          "required": [
+            "standalone",
+            "points_mm"
+          ]
+        }
+      ]
     },
     "unsupported": {
       "properties": {
@@ -1575,12 +1764,37 @@
             "flip"
           ],
           "properties": {
-            "hem_type": { "type": "string", "enum": ["single", "double", "teardrop", "rolled"] },
-            "radius": { "type": "number", "description": "Source hem section radius in mm, when available." },
-            "angle": { "type": "number", "description": "Source hem section angle in degrees, when available." },
-            "bend_radius": { "type": "number", "description": "Source bend radius in mm, when available." },
-            "use_sheet_bend_radius": { "type": "boolean" },
-            "edge_side": { "type": "string", "enum": ["edge", "opposite"] },
+            "hem_type": {
+              "type": "string",
+              "enum": [
+                "single",
+                "double",
+                "teardrop",
+                "rolled"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "description": "Source hem section radius in mm, when available."
+            },
+            "angle": {
+              "type": "number",
+              "description": "Source hem section angle in degrees, when available."
+            },
+            "bend_radius": {
+              "type": "number",
+              "description": "Source bend radius in mm, when available."
+            },
+            "use_sheet_bend_radius": {
+              "type": "boolean"
+            },
+            "edge_side": {
+              "type": "string",
+              "enum": [
+                "edge",
+                "opposite"
+              ]
+            },
             "edges": {
               "type": "array",
               "minItems": 1,
@@ -2250,6 +2464,158 @@
         },
         "symmetric": {
           "type": "boolean"
+        }
+      }
+    },
+    "construction_axis": {
+      "required": [
+        "kind",
+        "standalone"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "planes"
+          ]
+        },
+        {
+          "required": [
+            "points_mm"
+          ]
+        }
+      ],
+      "properties": {
+        "kind": {
+          "const": "construction_axis"
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "No feature uses it. It is written after the features and left out of assemblies, and one that fails is only noted."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "False: a standalone item that is hidden in the source and hidden after the build."
+        },
+        "definition": {
+          "type": "string",
+          "description": "The source's own name for how it is defined."
+        },
+        "planes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "string"
+          },
+          "description": "XY, XZ, YZ, or the name of a standalone plane earlier in the timeline."
+        },
+        "points_mm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
+        }
+      }
+    },
+    "construction_point": {
+      "required": [
+        "kind",
+        "standalone"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "planes"
+          ]
+        },
+        {
+          "required": [
+            "points_mm"
+          ]
+        }
+      ],
+      "properties": {
+        "kind": {
+          "const": "construction_point"
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "No feature uses it. It is written after the features and left out of assemblies, and one that fails is only noted."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "False: a standalone item that is hidden in the source and hidden after the build."
+        },
+        "definition": {
+          "type": "string",
+          "description": "The source's own name for how it is defined."
+        },
+        "planes": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "string"
+          },
+          "description": "XY, XZ, YZ, or the name of a standalone plane earlier in the timeline."
+        },
+        "points_mm": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
+        }
+      }
+    },
+    "sketch_3d": {
+      "required": [
+        "kind",
+        "curves"
+      ],
+      "properties": {
+        "kind": {
+          "const": "sketch_3d"
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "No feature uses it. It is written after the features and left out of assemblies, and one that fails is only noted."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "False: a standalone item that is hidden in the source and hidden after the build."
+        },
+        "curves": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "points_mm"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "line",
+                  "arc",
+                  "bezier"
+                ]
+              },
+              "points_mm": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "items": {
+                  "$ref": "#/$defs/point3"
+                },
+                "description": "A line's ends, an arc's start, a point on it, and its end, or a cubic Bezier's four control points."
+              }
+            }
+          }
         }
       }
     }

@@ -27,7 +27,8 @@ import threading
 import time
 
 # Everything else shapes a body, so a kind added later is counted until someone lists it here.
-NO_SHAPE = {"sketch", "construction_plane", "empty_base", "base_wire"}
+NO_SHAPE = {"sketch", "sketch_3d", "construction_plane", "construction_axis", "construction_point", "empty_base",
+            "base_wire"}
 # Finished shape kept in place of steps. It is compared, but it is not a rebuilt step.
 STORED = {"base_step", "base_mesh"}
 # The source types of refused rows that shape nothing.

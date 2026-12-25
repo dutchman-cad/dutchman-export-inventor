@@ -33,6 +33,7 @@ namespace Dutchman.Export
         private readonly Dictionary<string, string> _keys = new Dictionary<string, string>();
         private readonly List<double[]> _occupiedMm = new List<double[]>();
         private readonly List<KeyValuePair<string, double[]>> _pointCandidates = new List<KeyValuePair<string, double[]>>();
+        private readonly HashSet<string> _projectedPoints = new HashSet<string>();
 
         public SketchBuilder(string id, string name, bool suppressed)
         {
@@ -246,24 +247,121 @@ namespace Dutchman.Export
             return null;
         }
 
+        /// <summary>Every curve, in the order of its kind: lines, arcs, circles, and splines.</summary>
+        public IEnumerable<JObj> Curves()
+        {
+            foreach (JArr list in new[] { _lines, _arcs, _circles, _splines })
+                foreach (JObj curve in list) yield return curve;
+        }
+
+        /// <summary>State a fact about a curve on its record: "projected" or "centerline".</summary>
+        public void Mark(string id, string fact)
+        {
+            foreach (JObj curve in Curves())
+                if ((string)curve.Get("id") == id) curve.Add(fact, true);
+        }
+
+        /// <summary>Where the points that aren't an end or center are, in mm.</summary>
+        public IEnumerable<double[]> FreePoints()
+        {
+            foreach (KeyValuePair<string, double[]> c in _pointCandidates) yield return c.Value;
+        }
+
+        /// <summary>Where the projected points among them are, in mm.</summary>
+        public IEnumerable<double[]> ProjectedPoints()
+        {
+            foreach (KeyValuePair<string, double[]> c in _pointCandidates)
+                if (_projectedPoints.Contains(c.Key)) yield return c.Value;
+        }
+
+        /// <summary>
+        /// What SolidCraft calls the point drawn here (in mm): the sketch's origin, an end or center of a curve
+        /// ("l1.start", "a2.center"), or a point of its own ("p3"). Null when nothing is drawn here. A spline's
+        /// ends are points of their own: a profile can turn its record around later.
+        /// </summary>
+        public string PointReference(double x, double y)
+        {
+            double[] at = new double[] { x, y };
+            if (Geo.Close(at, new double[] { 0, 0 }, SketchSystem.Holds)) return "origin";
+            foreach (JObj curve in Curves())
+            {
+                string id = (string)curve.Get("id");
+                foreach (string end in new[] { "start", "end", "center" })
+                {
+                    JArr place = curve.Get(end) as JArr;
+                    if (place != null && Geo.Close(at, new double[] { (double)place[0], (double)place[1] }, SketchSystem.Holds))
+                        return id + "." + end;
+                }
+            }
+            foreach (KeyValuePair<string, double[]> c in _pointCandidates)
+                if (Geo.Close(at, c.Value, SketchSystem.Holds)) return c.Key;
+            return null;
+        }
+
+        /// <summary>The reference of the point drawn here (in cm), which is added as a projected one when nothing is.</summary>
+        public string PointFor(double x, double y)
+        {
+            string reference = PointReference(Units.CmToMm(x), Units.CmToMm(y));
+            if (reference != null) return reference;
+            AddPoint(x, y);
+            reference = _pointCandidates[_pointCandidates.Count - 1].Key;
+            if (!AtSplineEnd(Units.CmToMm(x), Units.CmToMm(y))) _projectedPoints.Add(reference);
+            return reference;
+        }
+
+        private bool AtSplineEnd(double x, double y)
+        {
+            foreach (JObj curve in _splines)
+            {
+                JArr poles = (JArr)curve.Get("points");
+                foreach (JArr end in new[] { (JArr)poles[0], (JArr)poles[poles.Count - 1] })
+                    if (Geo.Close(new double[] { x, y }, new double[] { (double)end[0], (double)end[1] }, SketchSystem.Holds)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Why SolidCraft can't draw one of the curves, or null. It would refuse the whole design over it.</summary>
+        public string DrawingProblem()
+        {
+            foreach (JObj curve in Curves())
+            {
+                string id = (string)curve.Get("id");
+                JArr poles = curve.Get("points") as JArr, start = curve.Get("start") as JArr, end = curve.Get("end") as JArr;
+                if (poles != null) { if (poles.Count > 500) return id + " has more than 500 control points"; continue; }
+                if (curve.Has("radius_mm") && !((double)curve.Get("radius_mm") > SketchSystem.Holds)) return id + " has no radius";
+                if (curve.Has("sweep_deg"))
+                {
+                    double sweep = (double)curve.Get("sweep_deg");
+                    if (!(sweep > SketchSystem.Holds && sweep < 360)) return id + " is an arc without an opening";
+                }
+                else if (start != null && Geo.Close(new double[] { (double)start[0], (double)start[1] },
+                    new double[] { (double)end[0], (double)end[1] }, SketchSystem.Holds)) return id + " has no length";
+            }
+            return null;
+        }
+
         public void AddConstraint(string type, IEnumerable<string> entityIds)
         {
-            JArr ids = new JArr();
-            foreach (string id in entityIds)
-            {
-                if (id != null) ids.Add(id);
-            }
-            _constraints.Add(new JObj().Add("type", type).Add("entities", ids));
+            AddConstraint(new JObj().Add("type", type).Add("entities", Present(entityIds)));
         }
+
+        public void AddConstraint(JObj record) { _constraints.Add(record); }
 
         public void AddDimension(string type, IEnumerable<string> entityIds, double valueMmOrDeg, string expression)
         {
+            AddDimension(new JObj().Add("type", type).Add("entities", Present(entityIds)).Add("value", Units.Clean(valueMmOrDeg)).Add("expression", expression ?? ""));
+        }
+
+        public void AddDimension(JObj record) { _dimensions.Add(record); }
+
+        private static JArr Present(IEnumerable<string> entityIds)
+        {
             JArr ids = new JArr();
             foreach (string id in entityIds)
             {
                 if (id != null) ids.Add(id);
             }
-            _dimensions.Add(new JObj().Add("type", type).Add("entities", ids).Add("value", Units.Clean(valueMmOrDeg)).Add("expression", expression ?? ""));
+            return ids;
         }
 
         public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
@@ -284,7 +382,10 @@ namespace Dutchman.Export
                 {
                     if (Geo.Close(o, c.Value, 1e-6)) { used = true; break; }
                 }
-                if (!used) points.Add(new JObj().Add("id", c.Key).Add("position", new JArr(c.Value[0], c.Value[1])));
+                if (used) continue;
+                JObj point = new JObj().Add("id", c.Key).Add("position", new JArr(c.Value[0], c.Value[1]));
+                if (_projectedPoints.Contains(c.Key)) point.Add("projected", true);
+                points.Add(point);
             }
             return new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
                 .Add("plane", Plane)

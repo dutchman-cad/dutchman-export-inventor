@@ -2646,6 +2646,7 @@ namespace Dutchman.Export.Tests
             JsonTests();
             GeometryTests();
             ExactSketchCurveTests();
+            SketchRelationTests();
             SketchTests();
             FeatureTests();
             PathFeatureTests();
@@ -3704,6 +3705,122 @@ namespace Dutchman.Export.Tests
                 Check(refusal.Contains("not supported yet") && refusal.Contains("degree " + geometry.Degree) &&
                     refusal.Contains("weights"), "rational refusal names degree and weight state");
             }
+        }
+
+        private static SketchRelation Relation(string type, params SketchOperand[] operands)
+        {
+            SketchRelation relation = new SketchRelation { Type = type + "Constraint" };
+            relation.Operands.AddRange(operands);
+            return relation;
+        }
+
+        private static SketchRelation Sized(string type, double value, params SketchOperand[] operands)
+        {
+            SketchRelation relation = Relation(type, operands);
+            relation.Dimension = true;
+            relation.Value = value;
+            relation.Quantity = type == "TwoLineAngleDim" ? "angle" : "length";
+            relation.Detail = type == "TwoPointDistanceDim" ? "kAlignedDim" : "";
+            relation.Parameter = "d1";
+            relation.Expression = "size";
+            return relation;
+        }
+
+        private static JObj Related(SketchBuilder sketch, IList<string> notes, params SketchRelation[] relations)
+        {
+            SketchRelations.Apply(sketch, relations, notes.Add);
+            return sketch.Build();
+        }
+
+        private static JObj Entry(JObj sketch, string list, int index) { return (JObj)((JArr)sketch.Get(list))[index]; }
+
+        // A 40 by 20 mm rectangle with its corner at the origin.
+        private static SketchBuilder Plate(out SketchOperand[] sides)
+        {
+            SketchBuilder sketch = new SketchBuilder("t1", "Plate", false);
+            double[][] corners = { new double[] { 0, 0 }, new double[] { 4, 0 }, new double[] { 4, 2 }, new double[] { 0, 2 } };
+            sides = new SketchOperand[4];
+            for (int i = 0; i < 4; i++)
+            {
+                double[] a = corners[i], b = corners[(i + 1) % 4];
+                sketch.AddLine(a[0], a[1], b[0], b[1], false);
+                sides[i] = SketchOperand.Curve(SketchBuilder.LineKey(a[0], a[1], b[0], b[1]), null);
+            }
+            return sketch;
+        }
+
+        private static void SketchRelationTests()
+        {
+            SketchOperand[] side;
+            List<string> notes = new List<string>();
+            JObj plate = Related(Plate(out side), notes,
+                Sized("TwoPointDistanceDim", 40, SketchOperand.Point(0, 0), SketchOperand.Point(4, 0)),
+                Relation("Horizontal", side[0]), Relation("Vertical", side[1]),
+                Relation("Coincident", SketchOperand.Point(4, 0), SketchOperand.Point(4, 0)),
+                Relation("Parallel", side[0], side[2]), Relation("Perpendicular", side[0], side[3]),
+                Relation("EqualLength", side[0], side[2]), Relation("Smooth"),
+                Sized("OffsetDim", 20, side[0], side[2]));
+            Check(Entry(plate, "constraints", 0).Has("drawn"), "a shared end needs no constraint");
+            Check(W(Entry(plate, "constraints", 1).Get("solve")) == "{\"relation\":\"horizontal\",\"line\":\"l1\"}", "horizontal line");
+            Check(W(Entry(plate, "constraints", 3).Get("solve")) == "{\"relation\":\"parallel\",\"a\":\"l1\",\"b\":\"l3\"}", "parallel lines");
+            // Two level lines between two upright ones are as long as each other already.
+            JObj equal = Entry(plate, "constraints", 5);
+            Check((string)equal.Get("type") == "equallength" && !equal.Has("solve") && equal.Has("left_out"), "a repeated constraint is left out");
+            Check(Entry(plate, "constraints", 6).Has("left_out"), "a kind without a counterpart is left out");
+            JObj width = Entry(plate, "dimensions", 0);
+            Check(W(((JObj)width.Get("solve")).Get("entities")) == "[\"origin\",\"l1.end\"]" && Equals(width.Get("driven"), false)
+                && (string)width.Get("parameter") == "d1", "distance between two points");
+            Check(W(((JObj)Entry(plate, "dimensions", 1).Get("solve")).Get("entities")) == "[\"l3\",\"l1\"]", "a distance is measured from the last line");
+            Check(notes.Count == 2 && notes.TrueForAll(delegate(string n) { return n.StartsWith("Info: Plate: "); }), "one note for each reason");
+            Check(String.Join(" ", notes.ToArray()).Contains("equallength (l1 and l3)"), "a constraint left out is named");
+
+            // The same distance twice: the second one only measures.
+            notes.Clear();
+            plate = Related(Plate(out side), notes, Sized("TwoPointDistanceDim", 40, SketchOperand.Point(0, 0), SketchOperand.Point(4, 0)),
+                Sized("TwoPointDistanceDim", 40, SketchOperand.Point(4, 0), SketchOperand.Point(0, 0)));
+            Check(Equals(Entry(plate, "dimensions", 1).Get("driven"), true) && notes.Count == 1, "a repeated dimension only measures");
+
+            // What doesn't hold where it is drawn would move a curve.
+            notes.Clear();
+            plate = Related(Plate(out side), notes, Relation("Parallel", side[0], side[1]),
+                Sized("TwoPointDistanceDim", 41, SketchOperand.Point(0, 0), SketchOperand.Point(4, 0)));
+            Check(!Entry(plate, "constraints", 0).Has("solve") && !Entry(plate, "dimensions", 0).Has("solve") && notes.Count == 2,
+                "a relation that doesn't hold is left out");
+
+            SketchRelation driven = Sized("TwoLineAngleDim", 90, side[0], side[1]);
+            driven.Driven = true;
+            SketchRelation unread = Relation("Tangent");
+            unread.Unread = "no EntityOne";
+            notes.Clear();
+            plate = Related(Plate(out side), notes, driven, unread);
+            Check(Equals(Entry(plate, "dimensions", 0).Get("driven"), true) && Entry(plate, "dimensions", 0).Has("solve"), "a driven dimension stays driven");
+            Check(((string)Entry(plate, "constraints", 0).Get("left_out")).Contains("no EntityOne"), "an unread constraint says why");
+
+            // A line that touches an arc at its end, and a line across a circle.
+            SketchBuilder slot = new SketchBuilder("t2", "Slot", false);
+            slot.AddLine(0, 1, 5, 1, false);
+            slot.AddArc(5, 0, 5, -1, 5, 1, 1, Math.PI, false);
+            slot.AddCircle(5, 0, 0.5, false);
+            SketchOperand top = SketchOperand.Curve(SketchBuilder.LineKey(0, 1, 5, 1), null);
+            SketchOperand end = SketchOperand.Curve(SketchBuilder.ArcKey(5, 0, 1, 5, -1, 5, 1), null);
+            SketchOperand hole = SketchOperand.Curve(SketchBuilder.CircleKey(5, 0, 0.5), null);
+            notes.Clear();
+            JObj drawn = Related(slot, notes, Relation("Tangent", top, end), Relation("Tangent", top, hole), Relation("Concentric", end, hole),
+                Sized("RadiusDim", 10, end), Sized("DiameterDim", 10, hole), Sized("ArcLengthDim", 10 * Math.PI, end));
+            Check(Entry(drawn, "constraints", 0).Has("drawn"), "one center is concentric already");
+            Check(Entry(drawn, "constraints", 1).Has("solve") && !Entry(drawn, "constraints", 2).Has("solve"), "tangent where it touches only");
+            Check((string)((JObj)Entry(drawn, "dimensions", 0).Get("solve")).Get("type") == "radius"
+                && (string)((JObj)Entry(drawn, "dimensions", 1).Get("solve")).Get("type") == "diameter"
+                && (string)((JObj)Entry(drawn, "dimensions", 2).Get("solve")).Get("type") == "arc_length", "radius, diameter, and arc length");
+
+            // A dimension from a projected point that no curve uses brings the point.
+            SketchBuilder line = new SketchBuilder("t3", "Line", false);
+            line.Mark(line.AddLine(1, 0, 2, 0, false), "projected");
+            notes.Clear();
+            drawn = Related(line, notes, Sized("TwoPointDistanceDim", 10, SketchOperand.Point(2, 1), SketchOperand.Point(2, 0)));
+            Check(((JArr)drawn.Get("points")).Count == 1 && Equals(Entry(drawn, "points", 0).Get("projected"), true)
+                && Equals(Entry(drawn, "lines", 0).Get("projected"), true), "projected geometry is marked");
+            Check(Equals(Entry(drawn, "dimensions", 0).Get("driven"), true), "a dimension between fixed points only measures");
         }
 
         private static void SketchTests()
