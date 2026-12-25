@@ -77,3 +77,16 @@ export shows a rib on the wrong side.
 | Unique thickness that is thinner, on round faces, or with both sides | - | No, refused |
 
 Open: `ShellDefinition.FaceSetItem(i)` gives a set with `Thickness` and with `Faces` or `InputFaces`.
+
+## Face draft (`solid.draft`)
+
+Nothing of Inventor's own inputs is needed: the walls before and after the draft give the neutral plane, the pull
+direction, and the angle. Exactly one draft has to explain all changed walls.
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Fixed plane, with pull direction and angle | `neutral`, `pull`, `angle` | Measured, for flat walls square to the plane |
+| Fixed edge, all edges in one plane | the same; the plane is the one through the edges | Measured, as above |
+| Fixed edge, edges at several heights | - | No, refused |
+| Parting line, symmetric, or two angles | `solid.parting_draft` takes all walls only | No, refused: seen by the split walls |
+| Round walls, walls that already leaned | - | No, refused |

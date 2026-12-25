@@ -870,6 +870,11 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn draft_about_a_neutral_plane_matches_golden() {
+    check("inventor_draft_neutral_plane");
+}
+
+#[test]
 fn shell_with_a_thicker_floor_matches_golden() {
     check("inventor_shell_thick_floor");
 }

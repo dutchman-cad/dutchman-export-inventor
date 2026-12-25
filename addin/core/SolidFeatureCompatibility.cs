@@ -13,7 +13,16 @@ namespace Dutchman.Export
         public double Second;     // a cone's half angle, or a torus's small radius
         public double[] On;       // a point on the face itself
         public List<double[]> Corners = new List<double[]>();
+        public double Area;
         public string Body;
+    }
+
+    /// <summary>The solids of a part at one place in its history, in cm.</summary>
+    public sealed class SolidState
+    {
+        public List<string> Bodies = new List<string>();
+        public List<FaceRecord> Faces = new List<FaceRecord>();
+        public double Volume;
     }
 
     /// <summary>The walls of a rib as they came out: how thick at the sketch, and which way they narrow (null for no draft).</summary>
@@ -470,6 +479,175 @@ namespace Dutchman.Export
             object faces = EdgeCompatibility.Property(definition, "InputFaces");
             if (faces == null) throw new InvalidOperationException("Shell: InputFaces is null");
             return faces;
+        }
+    }
+
+    /// <summary>
+    /// What a step did to the faces of the solids, told from the faces before and after it. Drafts, moved, replaced,
+    /// and deleted faces are read this way: Inventor's own inputs name faces that are gone and conventions that
+    /// aren't stated, while the surfaces themselves leave nothing open. A change that isn't fully explained is refused.
+    /// </summary>
+    public static class FaceChanges
+    {
+        private const double Length = 1e-5;  // cm
+        private const double Turn = 1e-7;    // of unit vectors
+
+        /// <summary>One surface and all the faces on it.</summary>
+        private sealed class Surface
+        {
+            public FaceRecord First;
+            public List<FaceRecord> Faces = new List<FaceRecord>();
+        }
+
+        private static double[] Less(double[] a, double[] b) { return new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
+        private static double Size(double[] v) { return Math.Sqrt(Geo.Dot(v, v)); }
+
+        // Where a plane lies along its own normal.
+        private static double Reach(FaceRecord plane) { return Geo.Dot(plane.Point, plane.Direction); }
+
+        private static bool SameLine(FaceRecord a, FaceRecord b)
+        {
+            return Size(Geo.Cross(a.Direction, b.Direction)) <= Turn && Size(Geo.Cross(Less(b.Point, a.Point), a.Direction)) <= Length;
+        }
+
+        /// <summary>Whether two faces lie on the same surface. For one without an exact surface, whether its corners are the same.</summary>
+        public static bool Same(FaceRecord a, FaceRecord b)
+        {
+            if (a.Kind != b.Kind) return false;
+            switch (a.Kind)
+            {
+                case "plane":
+                    return Size(Less(a.Direction, b.Direction)) <= Turn && Math.Abs(Geo.Dot(Less(b.Point, a.Point), a.Direction)) <= Length;
+                case "cylinder":
+                    return SameLine(a, b) && Math.Abs(a.Radius - b.Radius) <= Length;
+                case "cone":
+                    double apart = Math.Abs(Geo.Dot(Less(b.Point, a.Point), a.Direction)) * Math.Tan(Math.Abs(a.Second));
+                    return SameLine(a, b) && Math.Abs(a.Second - b.Second) <= Turn && Math.Abs(Math.Abs(a.Radius - b.Radius) - apart) <= Length;
+                case "sphere":
+                    return Size(Less(a.Point, b.Point)) <= Length && Math.Abs(a.Radius - b.Radius) <= Length;
+                case "torus":
+                    return Size(Less(a.Point, b.Point)) <= Length && Size(Geo.Cross(a.Direction, b.Direction)) <= Turn
+                        && Math.Abs(a.Radius - b.Radius) <= Length && Math.Abs(a.Second - b.Second) <= Length;
+                default:
+                    if (a.Corners.Count == 0 || a.Corners.Count != b.Corners.Count) return false;
+                    foreach (double[] corner in a.Corners)
+                    {
+                        bool found = false;
+                        foreach (double[] other in b.Corners) found |= Geo.Close(corner, other, Length);
+                        if (!found) return false;
+                    }
+                    return true;
+            }
+        }
+
+        // The surfaces of some faces that none of the others lie on.
+        private static List<Surface> Only(IList<FaceRecord> faces, IList<FaceRecord> others)
+        {
+            var found = new List<Surface>();
+            foreach (FaceRecord face in faces)
+            {
+                bool kept = false;
+                foreach (FaceRecord other in others) if (Same(face, other)) { kept = true; break; }
+                if (kept) continue;
+                Surface surface = null;
+                foreach (Surface one in found) if (Same(one.First, face)) { surface = one; break; }
+                if (surface == null) found.Add(surface = new Surface { First = face });
+                surface.Faces.Add(face);
+            }
+            return found;
+        }
+
+        private static JArr Points(IEnumerable<Surface> surfaces)
+        {
+            var points = new JArr();
+            foreach (Surface surface in surfaces)
+                foreach (FaceRecord face in surface.Faces) points.Add(Units.Point3Mm(face.On[0], face.On[1], face.On[2]));
+            return points;
+        }
+
+        // The body the changed faces are on, by the name an exported step gave it, or null for the only body of the part.
+        private static string BodyOf(string what, IList<Surface> changed, SolidState before, SolidState after, ICollection<string> named)
+        {
+            if (!new HashSet<string>(before.Bodies).SetEquals(after.Bodies))
+                throw new InvalidOperationException(what + ": the step makes or removes a solid; which one is not established");
+            string body = null;
+            foreach (Surface surface in changed)
+                foreach (FaceRecord face in surface.Faces)
+                {
+                    if (body != null && face.Body != body) throw new InvalidOperationException(what + ": faces of several bodies change");
+                    body = face.Body;
+                }
+            if (named.Contains(body)) return body;
+            if (before.Bodies.Count != 1)
+                throw new InvalidOperationException(what + ": body " + body + " has no established replay body name, and the part has " + before.Bodies.Count + " solids");
+            return null;
+        }
+
+        private static void RequirePlanes(string what, IList<Surface> surfaces)
+        {
+            foreach (Surface surface in surfaces)
+                if (surface.First.Kind != "plane")
+                    throw new InvalidOperationException(what + ": a " + (surface.First.Kind == "other" ? "face without an exact plane, cylinder, cone, sphere, or torus" : surface.First.Kind)
+                        + " changes; only flat faces have an exact mapping here");
+        }
+
+        /// <summary>
+        /// A draft of flat walls that stood square to the neutral plane. Exactly one neutral plane, pull direction, and
+        /// angle has to turn every wall that is gone into one that is new. Drafts to both sides of a parting line
+        /// split the walls, which changes the number of faces.
+        /// </summary>
+        public static JObj Draft(string id, string name, bool suppressed, SolidState before, SolidState after, ICollection<string> named)
+        {
+            const string what = "FaceDraftFeature";
+            List<Surface> gone = Only(before.Faces, after.Faces), made = Only(after.Faces, before.Faces);
+            if (gone.Count == 0) throw new InvalidOperationException(what + ": no face of the part changes");
+            RequirePlanes(what, gone);
+            RequirePlanes(what, made);
+            if (gone.Count != made.Count || before.Faces.Count != after.Faces.Count)
+                throw new InvalidOperationException(what + ": the draft splits or merges faces, as one with a parting line or both sides does; SolidCraft's parting draft takes all walls, so there is no exact mapping");
+            FaceRecord first = gone[0].First;
+            double[] pull = null;
+            double angle = 0, height = 0;
+            foreach (Surface turned in made)
+            {
+                double cos = Geo.Dot(first.Direction, turned.First.Direction);
+                double[] k = Less(turned.First.Direction, new[] { cos * first.Direction[0], cos * first.Direction[1], cos * first.Direction[2] });
+                double sin = Size(k);
+                if (cos < 0.7 || sin <= Turn) continue;
+                k = new[] { k[0] / sin, k[1] / sin, k[2] / sin };
+                double at = (Reach(turned.First) - cos * Reach(first)) / sin;
+                if (!Explains(gone, made, k, cos, sin, at)) continue;
+                if (pull != null) throw new InvalidOperationException(what + ": more than one draft explains the finished walls");
+                pull = k; angle = Math.Atan2(sin, cos); height = at;
+            }
+            if (pull == null)
+                throw new InvalidOperationException(what + ": no single neutral plane, pull direction, and angle explains the finished walls (walls that already leaned are not mapped)");
+            var parameters = new JObj().Add("name", name).Add("faces", Points(gone)).Add("angle", Units.RadToDeg(angle))
+                .Add("neutral", new JObj().Add("origin", Units.Point3Mm(height * pull[0], height * pull[1], height * pull[2]))
+                    .Add("normal", Units.Vector3(pull[0], pull[1], pull[2])))
+                .Add("pull", Units.Vector3(pull[0], pull[1], pull[2]));
+            string body = BodyOf(what, gone, before, after, named);
+            if (body != null) parameters.Add("body", body);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "draft").Add("suppressed", suppressed).Add("parameters", parameters);
+        }
+
+        // Whether turning each wall by one angle about its line on the plane at this height gives the new walls, one each.
+        private static bool Explains(IList<Surface> gone, IList<Surface> made, double[] pull, double cos, double sin, double height)
+        {
+            var used = new HashSet<Surface>();
+            foreach (Surface wall in gone)
+            {
+                double[] n = wall.First.Direction;
+                if (Math.Abs(Geo.Dot(n, pull)) > Turn) return false;
+                double[] leaning = { cos * n[0] + sin * pull[0], cos * n[1] + sin * pull[1], cos * n[2] + sin * pull[2] };
+                double reach = cos * Reach(wall.First) + sin * height;
+                Surface match = null;
+                foreach (Surface other in made)
+                    if (!used.Contains(other) && Size(Less(other.First.Direction, leaning)) <= Turn && Math.Abs(Reach(other.First) - reach) <= Length) match = other;
+                if (match == null) return false;
+                used.Add(match);
+            }
+            return true;
         }
     }
 }

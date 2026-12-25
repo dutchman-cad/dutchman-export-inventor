@@ -187,9 +187,7 @@ namespace Dutchman.Export.Inv
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return FeatureProperty(f, path); }));
             if (typeName == "ThreadFeature") return ReadThread(f, name, suppressed);
-            if (typeName == "FaceDraftFeature")
-                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
-                    delegate(string path) { return SolidFeatureCompatibility.RequiredInput(f, path); }));
+            if (typeName == "FaceDraftFeature") return ReadFaceDraft(f, name, suppressed);
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
             if (typeName == "ThickenFeature") return ReadThicken(f, name, suppressed);
             if (typeName == "BoundaryPatchFeature" || typeName == "StitchFeature" || typeName == "KnitFeature"
@@ -2032,6 +2030,29 @@ namespace Dutchman.Export.Inv
             catch (Exception) { return Property(set, "InputFaces"); }
         }
 
+        // The solids just before a step (its end of part mark above it), or just after it.
+        private SolidState Solids(PartFeature f, bool before)
+        {
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(before); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                var state = new SolidState();
+                foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+                {
+                    if (!body.IsSolid) continue;
+                    state.Bodies.Add(body.Name);
+                    state.Faces.AddRange(FaceRecords(body.Faces));
+                    state.Volume += body.get_Volume(0.000001);
+                }
+                return state;
+            });
+        }
+
+        private JObj ReadFaceDraft(PartFeature f, string name, bool suppressed)
+        {
+            try { return FaceChanges.Draft(_ctx.NextId(), name, suppressed, Solids(f, true), Solids(f, false), _namedBodies); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
         private static T ShellStep<T>(string step, Func<T> read)
         {
             try { return read(); }
@@ -3119,7 +3140,8 @@ namespace Dutchman.Export.Inv
             var records = new List<FaceRecord>();
             foreach (Face face in faces)
             {
-                var record = new FaceRecord { Kind = "other", Body = face.SurfaceBody.Name, On = Coordinates(face.PointOnFace) };
+                var record = new FaceRecord { Kind = "other", Body = face.SurfaceBody.Name, On = Coordinates(face.PointOnFace),
+                    Area = face.Evaluator.Area };
                 foreach (Vertex vertex in face.Vertices) record.Corners.Add(Coordinates(vertex.Point));
                 object surface = face.Geometry;
                 Plane plane = surface as Plane;

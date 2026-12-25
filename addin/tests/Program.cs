@@ -2651,6 +2651,7 @@ namespace Dutchman.Export.Tests
             CoilOptionTests();
             RibTests();
             ShellWallTests();
+            FaceDraftTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3416,6 +3417,57 @@ namespace Dutchman.Export.Tests
             var inPlane = new List<FaceRecord> { Flat(new[] { 0.0, 0, 2.1 }, up), Flat(new[] { 0.0, 0, 1.9 }, new[] { 0.0, 0, -1 }), Round(at, up, 1) };
             Check(SolidFeatureCompatibility.RibWalls(false, 0.2, at, up, arc, inPlane).Pull == null, "rib in the sketch's plane");
             Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(false, 0.4, at, up, arc, inPlane); }).Contains("ThicknessDirection"), "off-center rib in the plane refused");
+        }
+
+        // The six sides of a block, in the order -X, +X, -Y, +Y, -Z, +Z.
+        private static SolidState Block(string body, double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            var state = new SolidState { Volume = (x1 - x0) * (y1 - y0) * (z1 - z0) };
+            state.Bodies.Add(body);
+            double[] low = { x0, y0, z0 }, high = { x1, y1, z1 }, middle = { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 };
+            for (int axis = 0; axis < 3; axis++)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double[] point = (double[])middle.Clone(), normal = { 0, 0, 0 };
+                    point[axis] = side < 0 ? low[axis] : high[axis];
+                    normal[axis] = side;
+                    FaceRecord face = Flat(point, normal);
+                    face.Body = body;
+                    face.Area = state.Volume / (high[axis] - low[axis]);
+                    state.Faces.Add(face);
+                }
+            return state;
+        }
+
+        private static readonly HashSet<string> NoNames = new HashSet<string>();
+
+        private static void FaceDraftTests()
+        {
+            // A block on Z = 0 whose two X walls lean in by 3 degrees going up, about the plane Z = 1.
+            double sin = Math.Sin(Math.PI / 60), cos = Math.Cos(Math.PI / 60);
+            SolidState before = Block("Solid1", 0, 0, 0, 6, 4, 3), after = Block("Solid1", 0, 0, 0, 6, 4, 3);
+            after.Faces[0] = Flat(new[] { 0.0, 2, 1 }, new[] { -cos, 0, sin });
+            after.Faces[1] = Flat(new[] { 6.0, 2, 1 }, new[] { cos, 0, sin });
+            JObj draft = FaceChanges.Draft("t2", "Draft1", false, before, after, NoNames);
+            JObj p = (JObj)draft.Get("parameters");
+            Check(W(p.Get("faces")) == "[[0,20,15],[60,20,15]]", "drafted walls picked before the draft: " + W(p.Get("faces")));
+            Near((double)p.Get("angle"), 3, "draft angle measured");
+            Check(W(p.Get("neutral")) == "{\"origin\":[0,0,10],\"normal\":[0,0,1]}" && W(p.Get("pull")) == "[0,0,1]", "neutral plane and pull measured: " + W(p));
+            Check(!p.Has("body"), "the only body needs no name");
+            Check(W(FaceChanges.Draft("t2", "Draft1", false, before, after, new HashSet<string> { "Solid1" })).Contains("\"body\":\"Solid1\""), "named body kept");
+
+            after.Faces[1] = Flat(new[] { 6.0, 2, 1 }, new[] { cos, 0, -sin });
+            Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, before, after, NoNames); }).Contains("single neutral plane"), "walls that lean the same way in space refused");
+            after.Faces[1] = Flat(new[] { 6.0, 2, 2 }, new[] { cos, 0, sin });
+            Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, before, after, NoNames); }).Contains("single neutral plane"), "two neutral planes refused");
+            after.Faces.Add(Flat(new[] { 6.0, 2, 1 }, new[] { cos, 0, -sin }));
+            Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, before, after, NoNames); }).Contains("parting line"), "split walls refused");
+            Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, before, before, NoNames); }).Contains("no face"), "a draft that changes nothing refused");
+
+            SolidState round = Block("Solid1", 0, 0, 0, 6, 4, 3), cone = Block("Solid1", 0, 0, 0, 6, 4, 3);
+            round.Faces.Add(Round(new[] { 3.0, 2, 0 }, new[] { 0.0, 0, 1 }, 1));
+            cone.Faces.Add(new FaceRecord { Kind = "cone", Point = new[] { 3.0, 2, 0 }, On = new[] { 4.0, 2, 0 }, Direction = new[] { 0.0, 0, 1 }, Radius = 1, Second = 0.05, Body = "Solid1" });
+            Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, round, cone, NoNames); }).Contains("cylinder"), "round wall refused by name");
         }
 
         private static void ShellWallTests()

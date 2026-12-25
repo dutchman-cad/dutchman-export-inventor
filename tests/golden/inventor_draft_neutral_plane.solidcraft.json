@@ -1,0 +1,161 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            1,
+            0
+          ]
+        },
+        "name": "Sketch Block"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            60,
+            0
+          ]
+        ],
+        "ids": [
+          "l1"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            0
+          ],
+          [
+            60,
+            40
+          ]
+        ],
+        "ids": [
+          "l2"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            40
+          ],
+          [
+            0,
+            40
+          ]
+        ],
+        "ids": [
+          "l3"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "ids": [
+          "l4"
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "sketch": "Sketch Block",
+        "name": "Block",
+        "body_name": "Solid1",
+        "operation": "new",
+        "distance": 30,
+        "direction": "positive",
+        "profiles": [
+          {
+            "curves": [
+              "l1",
+              "l2",
+              "l3",
+              "l4"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "command": "solid.draft",
+      "params": {
+        "name": "FaceDraft1",
+        "faces": [
+          [
+            0,
+            20,
+            15
+          ],
+          [
+            60,
+            20,
+            15
+          ]
+        ],
+        "angle": 3,
+        "neutral": {
+          "origin": [
+            0,
+            0,
+            10
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "pull": [
+          0,
+          0,
+          1
+        ],
+        "body": "Solid1"
+      }
+    }
+  ]
+}
