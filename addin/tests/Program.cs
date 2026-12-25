@@ -2669,6 +2669,7 @@ namespace Dutchman.Export.Tests
             ShellWallTests();
             FaceDraftTests();
             BodyChangeTests();
+            FaceEditTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3578,6 +3579,75 @@ namespace Dutchman.Export.Tests
             Check(Refusal(delegate { BodyChanges.Move("M", false, placed(false, 0), placed(false, 2), new HashSet<string>(), id); }).Contains("Solid1"), "unnamed moved solid refused");
             Check(Refusal(delegate { BodyChanges.Move("M", false, placed(false, 0), placed(false, 0), names, id); }).Contains("no solid moves"), "no motion refused");
             Check(Refusal(delegate { BodyChanges.Move("M", false, whole, Block("Solid1", 1, 0, 0, 7, 4, 3), names, id); }).Contains("no single motion"), "solids without corners refused");
+        }
+
+        private static void FaceEditTests()
+        {
+            Func<double, double, double, SolidState> block = delegate(double x, double y, double z) {
+                return Cornered(Block("Solid1", 0, 0, 0, x, y, z), new double[3], new[] { x, y, z }, false, 0); };
+            int next = 0;
+            Func<string> id = delegate { return "t" + (++next); };
+            Func<bool, SolidState, SolidState, List<JObj>> moved = delegate(bool replace, SolidState from, SolidState to) {
+                return FaceChanges.Moved("MoveFaceFeature", replace, "Move1", false, from, to, NoNames, id); };
+
+            List<JObj> steps = moved(false, block(6, 4, 3), block(7, 4, 3));
+            Check(steps.Count == 1 && W(steps[0]) == "{\"id\":\"t1\",\"name\":\"Move1\",\"kind\":\"offset_faces\",\"suppressed\":false,\"distance_mm\":10,\"faces\":[[60,20,15]]}", "one wall moved out: " + W(steps[0]));
+            steps = moved(false, block(6, 4, 3), block(7, 5, 3));
+            Check(steps.Count == 2 && W(steps[1]).Contains("\"name\":\"Move1 2\"") && W(steps[1]).Contains("[[30,40,15]]"), "two walls, a step each");
+            Check(Refusal(delegate { moved(false, Block("Solid1", 0, 0, 0, 6, 4, 3), Block("Solid1", 0, 0, 0, 7, 5, 3)); }).Contains("no point"), "a wall that can't be picked again refused");
+            Check(W(FaceChanges.Moved("M", false, "Move1", false, block(6, 4, 3), block(7, 4, 3), new HashSet<string> { "Solid1" }, id)[0]).Contains("\"body\":\"Solid1\""), "named body kept");
+
+            double sin = Math.Sin(Math.PI / 60), cos = Math.Cos(Math.PI / 60);
+            SolidState tilted = block(6, 4, 3);
+            tilted.Faces[1] = Flat(new[] { 6.0, 2, 1 }, new[] { cos, 0, sin });
+            JObj tilt = moved(false, block(6, 4, 3), tilted)[0];
+            Check((string)tilt.Get("kind") == "move_face" && W(tilt.Get("face")) == "[60,20,15]" && W(tilt.Get("axis")) == "[0,-1,0]" && W(tilt.Get("origin")) == "[60,0,10]", "tilted wall: " + W(tilt));
+            Near((double)tilt.Get("angle_deg"), 3, "tilt angle");
+
+            Func<double, double, double, SolidState> drilled = delegate(double x, double radius, double volume) {
+                SolidState part = block(6, 4, 3);
+                part.Faces.Add(Round(new[] { x, 2, 0 }, new[] { 0.0, 0, 1 }, radius));
+                part.Volume = volume;
+                return part; };
+            Near((double)moved(false, drilled(3, 1, 60), drilled(3, 0.8, 65))[0].Get("distance_mm"), 2, "a smaller hole adds material");
+            Near((double)moved(false, drilled(3, 1, 60), drilled(3, 1.2, 55))[0].Get("distance_mm"), -2, "a larger hole takes material");
+            Check(W(moved(false, drilled(3, 1, 60), drilled(4, 1, 60))[0]).Contains("\"translate\":[10,0,0]"), "a hole shifted");
+            Check(Refusal(delegate { moved(false, drilled(3, 1, 60), drilled(4, 0.9, 62)); }).Contains("changes its radius"), "a hole shifted and resized refused");
+            SolidState row = drilled(3, 1, 60), rowAfter = drilled(4, 1, 60);
+            row.Faces.Add(Round(new[] { 3.5, 2, 0 }, new[] { 0.0, 0, 1 }, 1));
+            rowAfter.Faces.Add(row.Faces[7]);
+            Check(Refusal(delegate { moved(false, row, rowAfter); }).Contains("passes another"), "a hole that passes its like refused");
+
+            FaceRecord ledge = Flat(new[] { 5.0, 2, 2 }, new[] { 1.0, 0, 0 });
+            foreach (double[] corner in new[] { new[] { 5.0, 1, 1 }, new[] { 5.0, 3, 1 }, new[] { 5.0, 3, 3 }, new[] { 5.0, 1, 3 } }) ledge.Corners.Add(corner);
+            SolidState stepped = block(6, 4, 3);
+            stepped.Faces.Add(ledge);
+            steps = moved(true, stepped, block(8, 4, 3));
+            Check(steps.Count == 2 && W(steps[0]).Contains("\"distance_mm\":20") && W(steps[1]).Contains("\"distance_mm\":30,\"faces\":[[50,20,20]]"), "two faces replaced by one plane");
+            Check(Refusal(delegate { moved(false, stepped, block(8, 4, 3)); }).Contains("number of faces"), "faces that merge refused for a move");
+
+            Func<double, double, SolidState> shelf = delegate(double low, double top) {
+                SolidState part = block(6, 4, top);
+                part.Faces.Add(Flat(new[] { 1.0, 1, low }, new[] { 0.0, 0, 1 }));
+                return part; };
+            Check(Refusal(delegate { moved(false, shelf(1, 3), shelf(1.2, 3.5)); }).Contains("which of the 2"), "two tops by two distances refused");
+            Check(Refusal(delegate { moved(false, shelf(1, 3), shelf(3.5, 3)); }).Contains("passes another"), "a top that passes another refused");
+            Check(Refusal(delegate { moved(false, block(6, 4, 3), block(6, 4, 3)); }).Contains("no face"), "nothing moved refused");
+
+            SolidState hole = drilled(3, 1, 60);
+            hole.Faces[5].Area -= 3;
+            JObj deleted = FaceChanges.Deleted("DeleteFaceFeature", "t9", "Delete1", false, hole, block(6, 4, 3), NoNames);
+            Check(W(deleted) == "{\"id\":\"t9\",\"name\":\"Delete1\",\"kind\":\"delete_faces\",\"suppressed\":false,\"faces\":[[30,20,0]],\"heal\":true}", "hole deleted: " + W(deleted));
+            SolidState less = block(6, 4, 3);
+            less.Faces[5].Area = 10;
+            Check(Refusal(delegate { FaceChanges.Deleted("D", "t", "D", false, hole, less, NoNames); }).Contains("only some"), "part of a surface deleted refused");
+            Check(Refusal(delegate { FaceChanges.Deleted("D", "t", "D", false, hole, tilted, NoNames); }).Contains("new surface"), "gap closed by a new surface refused");
+
+            var names = new HashSet<string> { "Solid1" };
+            JObj scale = BodyChanges.Scale("t9", "Scale1", false, block(6, 4, 3), block(12, 8, 6), names);
+            Check(W(scale.Get("parameters")) == "{\"bodies\":[\"Solid1\"],\"factor\":2,\"origin\":[0,0,0]}", "scaled to twice the size: " + W(scale));
+            Check(Refusal(delegate { BodyChanges.Scale("t", "S", false, block(6, 4, 3), block(12, 4, 3), names); }).Contains("not all scaled"), "stretched solid refused");
+            Check(Refusal(delegate { BodyChanges.Scale("t", "S", false, block(6, 4, 3), block(12, 8, 6), NoNames); }).Contains("Solid1"), "unnamed scaled solid refused");
         }
 
         private static void ShellWallTests()

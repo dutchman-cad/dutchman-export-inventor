@@ -282,6 +282,41 @@ namespace Dutchman.Export
             return steps;
         }
 
+        /// <summary>One solid made larger or smaller by the same factor in every direction, about one point.</summary>
+        public static JObj Scale(string id, string name, bool suppressed, SolidState before, SolidState after, ICollection<string> named)
+        {
+            const string what = "Scale";
+            string body = Changed(what, before, after);
+            double old = before.Volumes[body], now;
+            if (!after.Volumes.TryGetValue(body, out now) || !(old > 0) || !(now > 0)) throw new InvalidOperationException(what + ": body " + body + " is gone");
+            double factor = Math.Pow(now / old, 1.0 / 3);
+            List<FaceRecord> from = FacesOf(before, body), to = FacesOf(after, body);
+            double[] point = null, moved = null;
+            for (int i = 0; i < from.Count && i < to.Count && point == null; i++)
+                if (from[i].Corners.Count > 0 && from[i].Corners.Count == to[i].Corners.Count) { point = from[i].Corners[0]; moved = to[i].Corners[0]; }
+            if (point == null) throw new InvalidOperationException(what + ": body " + body + " has no corner to measure from");
+            var origin = new double[3];
+            for (int i = 0; i < 3; i++) origin[i] = (moved[i] - factor * point[i]) / (1 - factor);
+            var larger = new List<FaceRecord>();
+            foreach (FaceRecord face in from)
+            {
+                var one = new FaceRecord { Kind = face.Kind, Radius = face.Radius * factor, Second = face.Kind == "torus" ? face.Second * factor : face.Second,
+                    Point = face.Point == null ? null : About(origin, factor, face.Point), Direction = face.Direction, Area = face.Area * factor * factor };
+                foreach (double[] corner in face.Corners) one.Corners.Add(About(origin, factor, corner));
+                larger.Add(one);
+            }
+            if (!Carries(Unmoved, larger, to)) throw new InvalidOperationException(what + ": the faces of body " + body + " are not all scaled by one factor about one point");
+            RequireNamed(what, body, named);
+            return new JObj().Add("id", id).Add("name", name).Add("kind", "scale").Add("suppressed", suppressed)
+                .Add("parameters", new JObj().Add("bodies", new JArr(body)).Add("factor", Units.Clean(factor))
+                    .Add("origin", Units.Point3Mm(origin[0], origin[1], origin[2])));
+        }
+
+        private static double[] About(double[] origin, double factor, double[] p)
+        {
+            return new[] { origin[0] + factor * (p[0] - origin[0]), origin[1] + factor * (p[1] - origin[1]), origin[2] + factor * (p[2] - origin[2]) };
+        }
+
         // Three rows of a rotation, then the shift.
         private static readonly double[][] Unmoved = { new[] { 1.0, 0, 0 }, new[] { 0.0, 1, 0 }, new[] { 0.0, 0, 1 }, new[] { 0.0, 0, 0 } };
 

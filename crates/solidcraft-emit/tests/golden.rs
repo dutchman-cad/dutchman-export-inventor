@@ -880,6 +880,11 @@ fn a_named_split_a_move_and_a_combine_match_golden() {
 }
 
 #[test]
+fn moved_faces_and_a_scaled_body_match_golden() {
+    check("inventor_face_edits_scale");
+}
+
+#[test]
 fn draft_about_a_neutral_plane_matches_golden() {
     check("inventor_draft_neutral_plane");
 }

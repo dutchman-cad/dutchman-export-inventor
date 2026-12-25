@@ -185,8 +185,12 @@ namespace Dutchman.Export.Inv
                 }
             }
             if (typeName == "MoveFaceFeature" || typeName == "DeleteFaceFeature" || typeName == "ReplaceFaceFeature")
-                throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
-                    delegate(string path) { return FeatureProperty(f, path); }));
+            {
+                try { return ReadFaceEdit(f, name, suppressed, typeName); }
+                catch (Exception ex) { throw new UnsupportedException(ex.Message + "; " + ModelBuilder.FeatureReadRefusal(typeName,
+                    delegate(string path) { return FeatureProperty(f, path); })); }
+            }
+            if (typeName == "DirectEditFeature") return ReadDirectEdit(f, name, suppressed);
             if (typeName == "ThreadFeature") return ReadThread(f, name, suppressed);
             if (typeName == "FaceDraftFeature") return ReadFaceDraft(f, name, suppressed);
             if (typeName == "ShellFeature") return ReadShell(f, name, suppressed);
@@ -1996,6 +2000,34 @@ namespace Dutchman.Export.Inv
         {
             try { return LastOf(BodyChanges.Move(name, suppressed, Solids(f, true), Solids(f, false), _namedBodies, delegate { return _ctx.NextId(); })); }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        // None of the feature's own inputs are needed: the solids before and after it show what it did.
+        private JObj ReadFaceEdit(PartFeature f, string name, bool suppressed, string typeName)
+        {
+            SolidState before = Solids(f, true), after = Solids(f, false);
+            if (typeName == "DeleteFaceFeature") return FaceChanges.Deleted(typeName, _ctx.NextId(), name, suppressed, before, after, _namedBodies);
+            return LastOf(FaceChanges.Moved(typeName, typeName == "ReplaceFaceFeature", name, suppressed, before, after, _namedBodies,
+                delegate { return _ctx.NextId(); }));
+        }
+
+        // A direct edit is any of these, or several of them at once. Each one is taken only when it explains every change.
+        private JObj ReadDirectEdit(PartFeature f, string name, bool suppressed)
+        {
+            SolidState before = Solids(f, true), after = Solids(f, false);
+            Func<string> nextId = delegate { return _ctx.NextId(); };
+            var ways = new Func<JObj>[] {
+                delegate { return LastOf(BodyChanges.Move(name, suppressed, before, after, _namedBodies, nextId)); },
+                delegate { return BodyChanges.Scale(_ctx.NextId(), name, suppressed, before, after, _namedBodies); },
+                delegate { return FaceChanges.Deleted("Delete", _ctx.NextId(), name, suppressed, before, after, _namedBodies); },
+                delegate { return LastOf(FaceChanges.Moved("Move or size", false, name, suppressed, before, after, _namedBodies, nextId)); } };
+            var reasons = new List<string>();
+            foreach (Func<JObj> way in ways)
+            {
+                try { return way(); }
+                catch (InvalidOperationException ex) { reasons.Add(ex.Message); }
+            }
+            throw new UnsupportedException("DirectEditFeature: " + String.Join("; ", reasons.ToArray()));
         }
 
         // One feature that takes several steps: all but the last go to the timeline here, the last one is returned.

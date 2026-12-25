@@ -127,3 +127,27 @@ A body has a known name when the step that made it is exported and Inventor list
 Open: `CombineFeature` gives `BaseBody`, `ToolBodies`, and `KeepToolBodies`; the splitting tool comes back as a
 `WorkSurface` or a `SurfaceBody`; Inventor extends a tool surface that ends inside the solid or refuses it (SolidCraft
 refuses it, so it can't give a wrong shape).
+
+## Moved, replaced, and deleted faces, and direct edits
+
+The features' own inputs aren't used. The exporter compares the faces of the solids before and after the step, so a
+move by distance, by a point pair, or freely comes out the same.
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Move flat faces so that they stay parallel | `solid.offset_face`, one step for each distance | Measured. Moving a face along itself changes nothing |
+| Tilt one flat face by less than 90 degrees | `solid.transform_face` with `axis`, `origin`, `angle` | Measured |
+| Tilt several faces | - | No, refused |
+| Change the size of one hole or pin | `solid.offset_face`; the sign from whether material is added | Measured |
+| Shift one hole or pin sideways | `solid.transform_face` with `translate` | Measured, when its wall is one face |
+| Move round and flat faces together, cones, spheres, and others | - | No, refused |
+| Move faces past others that look the same way | - | Refused: which went where isn't established |
+| Replace flat faces by one plane | `solid.offset_face`, or `solid.transform_face` for one tilted face | Measured; refused when they end in a plane the part already has |
+| Delete faces with heal | `face.delete` with `heal: true` | Measured: no new surface, and nothing left of the deleted ones |
+| Delete faces without heal, or a part of a surface | - | No, refused |
+| Direct edit: move or rotate a whole solid | `solid.move` | Measured |
+| Direct edit: scale a solid evenly | `solid.scale` | Measured; needs a known body name |
+| Direct edit: scale by different factors | - | Only where it comes out as moved flat faces; refused otherwise |
+| Several different edits in one direct edit | - | Refused, unless they are moves of flat faces |
+
+Open: the type name `DirectEditFeature`.

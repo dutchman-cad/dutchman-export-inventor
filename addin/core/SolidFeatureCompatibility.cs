@@ -642,5 +642,210 @@ namespace Dutchman.Export
             }
             return true;
         }
+
+        // How far a plane went along its own normal.
+        private static double Shift(FaceRecord old, FaceRecord now) { return Reach(now) - Reach(old); }
+
+        private static JObj Offset(string id, string name, bool suppressed, double shift, JArr points, string body)
+        {
+            JObj item = new JObj().Add("id", id).Add("name", name).Add("kind", "offset_faces").Add("suppressed", suppressed)
+                .Add("distance_mm", Units.CmToMm(shift)).Add("faces", points);
+            return body == null ? item : item.Add("body", body);
+        }
+
+        /// <summary>
+        /// Faces moved, turned, resized, or replaced (MoveFaceFeature, ReplaceFaceFeature, DirectEditFeature), told from
+        /// the solids before and after. The faces around them have to stay on their surfaces. Flat faces that stay
+        /// parallel are offset, one step for each distance; a single flat face may tilt; a single round face may
+        /// change its radius or shift sideways.
+        /// </summary>
+        public static List<JObj> Moved(string what, bool replace, string name, bool suppressed, SolidState before, SolidState after,
+            ICollection<string> named, Func<string> nextId)
+        {
+            List<Surface> gone = Only(before.Faces, after.Faces), made = Only(after.Faces, before.Faces);
+            if (gone.Count == 0) throw new InvalidOperationException(what + ": no face of the part changes");
+            if (made.Count == 0) throw new InvalidOperationException(what + ": the changed faces end on surfaces the part already had, or are gone; where each went is not established");
+            if (!replace && before.Faces.Count != after.Faces.Count)
+                throw new InvalidOperationException(what + ": the number of faces changes from " + before.Faces.Count + " to " + after.Faces.Count);
+            var kept = new List<FaceRecord>();
+            foreach (FaceRecord face in before.Faces)
+                foreach (FaceRecord now in after.Faces) if (Same(face, now)) { kept.Add(face); break; }
+            string body = BodyOf(what, gone, before, after, named);
+            if (gone.Count == 1 && made.Count == 1 && gone[0].First.Kind == "cylinder" && made[0].First.Kind == "cylinder")
+                return new List<JObj> { Round(what, name, suppressed, gone[0], made[0].First, kept, after.Volume > before.Volume, body, nextId) };
+            RequirePlanes(what, gone);
+            RequirePlanes(what, made);
+            if (gone.Count == 1 && made.Count == 1 && Size(Less(gone[0].First.Direction, made[0].First.Direction)) > Turn)
+                return new List<JObj> { Tilted(what, name, suppressed, gone[0], made[0].First, body, nextId) };
+
+            // Which plane went where: planes that look the same way keep their order, and go by the same distance.
+            var target = new Dictionary<Surface, Surface>();
+            foreach (Surface wall in gone)
+            {
+                List<Surface> from = Alike(wall, gone), to = Alike(wall, made);
+                if (replace && to.Count == 1) { target[wall] = to[0]; continue; }
+                if (from.Count != to.Count)
+                    throw new InvalidOperationException(what + ": " + from.Count + " flat faces that look the same way become " + to.Count + "; flat faces that turn together have no exact mapping");
+                double shift = Shift(from[0].First, to[0].First);
+                for (int i = 0; i < from.Count; i++)
+                    if (Math.Abs(Shift(from[i].First, to[i].First) - shift) > Length
+                        || (i > 0 && Math.Abs(shift) >= Reach(from[i].First) - Reach(from[i - 1].First)))
+                        throw new InvalidOperationException(what + ": which of the " + from.Count + " flat faces that look the same way went where is not established");
+                target[wall] = to[from.IndexOf(wall)];
+            }
+            foreach (Surface wall in gone)
+            {
+                double low = Math.Min(Reach(wall.First), Reach(target[wall].First)), high = Math.Max(Reach(wall.First), Reach(target[wall].First));
+                foreach (FaceRecord face in kept)
+                    if (face.Kind == "plane" && Size(Less(face.Direction, wall.First.Direction)) <= Turn && Reach(face) > low && Reach(face) < high)
+                        throw new InvalidOperationException(what + ": a flat face passes another that looks the same way; which went where is not established");
+            }
+
+            var groups = new List<KeyValuePair<double, List<Surface>>>();
+            foreach (Surface wall in gone)
+            {
+                double shift = Shift(wall.First, target[wall].First);
+                List<Surface> group = null;
+                foreach (KeyValuePair<double, List<Surface>> one in groups) if (Math.Abs(one.Key - shift) <= Length) { group = one.Value; break; }
+                if (group == null) groups.Add(new KeyValuePair<double, List<Surface>>(shift, group = new List<Surface>()));
+                group.Add(wall);
+            }
+            var steps = new List<JObj>();
+            foreach (KeyValuePair<double, List<Surface>> group in groups)
+            {
+                JArr points = Points(group.Value);
+                if (steps.Count > 0)
+                {
+                    // Earlier steps have changed the outline of these faces: take points that are on them either way.
+                    points = new JArr();
+                    foreach (Surface wall in group.Value)
+                    {
+                        if (wall.Faces.Count != 1 || (!replace && target[wall].Faces.Count != 1))
+                            throw new InvalidOperationException(what + ": several faces of one plane move while others move by another distance");
+                        double[] at = OnBoth(wall.First, replace ? wall.First : target[wall].First, replace ? 0 : group.Key);
+                        if (at == null) throw new InvalidOperationException(what + ": a face has no point that stays on it while the other faces move");
+                        points.Add(Units.Point3Mm(at[0], at[1], at[2]));
+                    }
+                }
+                steps.Add(Offset(nextId(), steps.Count == 0 ? name : name + " " + (steps.Count + 1), suppressed, group.Key, points, body));
+            }
+            return steps;
+        }
+
+        // The planes that look the same way as this one, from the back to the front.
+        private static List<Surface> Alike(Surface wall, IList<Surface> all)
+        {
+            var found = new List<Surface>();
+            foreach (Surface other in all)
+                if (Size(Less(other.First.Direction, wall.First.Direction)) <= Turn) found.Add(other);
+            found.Sort(delegate(Surface a, Surface b) { return Reach(a.First).CompareTo(Reach(b.First)); });
+            return found;
+        }
+
+        private static JObj Tilted(string what, string name, bool suppressed, Surface old, FaceRecord now, string body, Func<string> nextId)
+        {
+            double[] n = old.First.Direction, m = now.Direction, axis = Geo.Cross(n, m);
+            double sin = Size(axis), cos = Geo.Dot(n, m);
+            if (old.Faces.Count != 1) throw new InvalidOperationException(what + ": " + old.Faces.Count + " faces of one plane tilt; only one has an exact mapping");
+            if (cos <= 0 || sin <= Turn) throw new InvalidOperationException(what + ": a flat face turns by 90 degrees or more");
+            axis = new[] { axis[0] / sin, axis[1] / sin, axis[2] / sin };
+            // The point of both planes that is nearest to the origin: a n + b m with the right reach along each.
+            double a = (Reach(old.First) - cos * Reach(now)) / (sin * sin), b = (Reach(now) - cos * Reach(old.First)) / (sin * sin);
+            JObj item = new JObj().Add("id", nextId()).Add("name", name).Add("kind", "move_face").Add("suppressed", suppressed)
+                .Add("face", Units.Point3Mm(old.First.On[0], old.First.On[1], old.First.On[2]));
+            if (body != null) item.Add("body", body);
+            return item.Add("axis", Units.Vector3(axis[0], axis[1], axis[2]))
+                .Add("origin", Units.Point3Mm(a * n[0] + b * m[0], a * n[1] + b * m[1], a * n[2] + b * m[2]))
+                .Add("angle_deg", Units.RadToDeg(Math.Atan2(sin, cos)));
+        }
+
+        private static JObj Round(string what, string name, bool suppressed, Surface old, FaceRecord now, IList<FaceRecord> kept,
+            bool grows, string body, Func<string> nextId)
+        {
+            FaceRecord first = old.First;
+            double change = Math.Abs(now.Radius - first.Radius);
+            // Outward is away from the material: a pin that gets thicker and a hole that gets smaller both add some.
+            if (SameLine(first, now)) return Offset(nextId(), name, suppressed, grows ? change : -change, Points(new[] { old }), body);
+            if (change > Length || Size(Geo.Cross(first.Direction, now.Direction)) > Turn)
+                throw new InvalidOperationException(what + ": a round face tilts, or shifts and changes its radius");
+            if (old.Faces.Count != 1) throw new InvalidOperationException(what + ": " + old.Faces.Count + " faces of one cylinder shift; only one has an exact mapping");
+            double[] d = Less(now.Point, first.Point);
+            double along = Geo.Dot(d, first.Direction);
+            d = new[] { d[0] - along * first.Direction[0], d[1] - along * first.Direction[1], d[2] - along * first.Direction[2] };
+            foreach (FaceRecord face in kept)
+            {
+                if (face.Kind != "cylinder" || Math.Abs(face.Radius - first.Radius) > Length || Size(Geo.Cross(face.Direction, first.Direction)) > Turn) continue;
+                double[] w = Less(face.Point, first.Point);
+                double up = Geo.Dot(w, first.Direction), part = Geo.Dot(w, d) / Geo.Dot(d, d);
+                w = new[] { w[0] - up * first.Direction[0] - part * d[0], w[1] - up * first.Direction[1] - part * d[1], w[2] - up * first.Direction[2] - part * d[2] };
+                if (Size(w) <= Length && part > 0 && part < 1)
+                    throw new InvalidOperationException(what + ": a round face passes another like it; which went where is not established");
+            }
+            JObj item = new JObj().Add("id", nextId()).Add("name", name).Add("kind", "move_face").Add("suppressed", suppressed)
+                .Add("face", Units.Point3Mm(first.On[0], first.On[1], first.On[2]));
+            if (body != null) item.Add("body", body);
+            return item.Add("translate", Units.Point3Mm(d[0], d[1], d[2]));
+        }
+
+        // A point of a flat face that is inside its old outline and inside its new one (moved back onto the old plane).
+        private static double[] OnBoth(FaceRecord old, FaceRecord now, double shift)
+        {
+            double[] n = old.Direction;
+            var back = new List<double[]>();
+            foreach (double[] corner in now.Corners) back.Add(new[] { corner[0] - shift * n[0], corner[1] - shift * n[1], corner[2] - shift * n[2] });
+            if (old.Corners.Count < 3 || back.Count < 3) return null;
+            double[] a = Mean(old.Corners), b = Mean(back);
+            foreach (double[] at in new[] { old.On, a, b, Mean(new List<double[]> { a, b }) })
+                if (Holds(old.Corners, n, at) && Holds(back, n, at)) return at;
+            return null;
+        }
+
+        private static double[] Mean(IList<double[]> points)
+        {
+            var sum = new double[3];
+            foreach (double[] point in points) for (int i = 0; i < 3; i++) sum[i] += point[i] / points.Count;
+            return sum;
+        }
+
+        // Whether a point is inside the convex outline through these corners. False for any other outline.
+        private static bool Holds(IList<double[]> corners, double[] n, double[] at)
+        {
+            double[] middle = Mean(corners), x = Less(corners[0], middle), y = Geo.Cross(n, x);
+            var ring = new List<double[]>(corners);
+            ring.Sort(delegate(double[] p, double[] q) {
+                double[] u = Less(p, middle), v = Less(q, middle);
+                return Math.Atan2(Geo.Dot(u, y), Geo.Dot(u, x)).CompareTo(Math.Atan2(Geo.Dot(v, y), Geo.Dot(v, x))); });
+            for (int i = 0; i < ring.Count; i++)
+            {
+                double[] from = ring[i], to = ring[(i + 1) % ring.Count], next = ring[(i + 2) % ring.Count];
+                double[] side = Less(to, from);
+                if (Geo.Dot(Geo.Cross(side, Less(next, from)), n) < -Length * Size(side)) return false;
+                if (Geo.Dot(Geo.Cross(side, Less(at, from)), n) <= Length * Size(side)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Faces deleted with the gap healed (DeleteFaceFeature): the faces around them close it, so no surface is new
+        /// and none that stays gets smaller.
+        /// </summary>
+        public static JObj Deleted(string what, string id, string name, bool suppressed, SolidState before, SolidState after, ICollection<string> named)
+        {
+            List<Surface> gone = Only(before.Faces, after.Faces), made = Only(after.Faces, before.Faces);
+            if (gone.Count == 0) throw new InvalidOperationException(what + ": no face of the part is gone");
+            string body = BodyOf(what, gone, before, after, named);
+            if (made.Count > 0) throw new InvalidOperationException(what + ": the gap is closed by a new surface; only healing by the faces around it has an exact mapping");
+            foreach (FaceRecord face in before.Faces)
+            {
+                double old = 0, now = 0;
+                foreach (FaceRecord other in before.Faces) if (other.Body == face.Body && Same(face, other)) old += other.Area;
+                foreach (FaceRecord other in after.Faces) if (other.Body == face.Body && Same(face, other)) now += other.Area;
+                if (now > 0 && now < old * (1 - 1e-6))
+                    throw new InvalidOperationException(what + ": only some of the faces on one surface are deleted; which ones is not established");
+            }
+            JObj item = new JObj().Add("id", id).Add("name", name).Add("kind", "delete_faces").Add("suppressed", suppressed)
+                .Add("faces", Points(gone)).Add("heal", true);
+            return body == null ? item : item.Add("body", body);
+        }
     }
 }
