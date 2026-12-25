@@ -468,8 +468,9 @@ namespace Dutchman.Export
                             double off = toRound(Along(on, middle, side * radius * (1 / half - 1)));
                             if (double.IsNaN(off)) off = double.PositiveInfinity;
                             worst = Math.Max(worst, off);
-                            // Leave the square of the slope for a ball that isn't cut square to the edge.
-                            beyond = Math.Max(beyond, off - 1e-4 - 2 * radius * steepest * steepest);
+                            // A ball rolling along a growing radius isn't cut square to the edge. Between square faces
+                            // that moves the middle of the round by less than 0.1 r slope^2; leave a bit more.
+                            beyond = Math.Max(beyond, off - 1e-4 - 0.25 * radius * steepest * steepest);
                         }
                         if (worst < best - 1e-9) { best = worst; over = beyond; fromStart = forward; found = law; }
                     }

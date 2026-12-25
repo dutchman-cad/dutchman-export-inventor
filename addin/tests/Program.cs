@@ -8,6 +8,7 @@ namespace Dutchman.Export.Tests
     public static class Program
     {
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
+        public sealed class CornerChamfer { public bool Setback { get { return true; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
         public sealed class LegacyThreadInfo { public string Designation { get { return "M20"; } } }
         public sealed class LimitParameter { public double Value { get; set; } }
@@ -115,6 +116,9 @@ namespace Dutchman.Export.Tests
         private static void ThreadChamferTests()
         {
             ThreadChamferCompatibility.CheckSetback("Chamfer1", new NoSetbackChamfer());
+            ThreadChamferCompatibility.CheckSetback("Chamfer1", new CornerChamfer());
+            Check(RoundPlan.Switch(new CornerChamfer(), "Missing", "Setback") == true, "a corner switch is read, not refused");
+            Check(RoundPlan.Switch(new CornerChamfer(), "Missing") == null, "a missing switch is unread, not off");
             try { ThreadChamferCompatibility.CheckSetback("Chamfer1", new SetbackChamfer()); Check(false, "setback refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("Chamfer1") && ex.Message.Contains("SetbackDistance"), "setback named"); }
             Check((string)ThreadChamferCompatibility.Read("Thread1", new LegacyThreadInfo(),
@@ -652,18 +656,6 @@ namespace Dutchman.Export.Tests
             }
             Check(EdgeCompatibility.ChamferDefinitionKind("unknown") == "unknown",
                 "unknown definition kind preserved for explicit refusal");
-            // Distinct wrappers with the same transient key represent the same face.
-            Func<object, object> faceKey = delegate(object face) { return ((double[])face)[0]; };
-            Func<object, double> faceNormal = delegate(object face) { return ((double[])face)[1]; };
-            object top = new double[] { 10, 1 }, side = new double[] { 20, 0 };
-            foreach (bool reverse in new[] { false, true })
-            {
-                object first = reverse ? side : top, other = reverse ? top : side;
-                Check(!EdgeCompatibility.ChamferReferenceFlip(new double[] { 10, 1 }, first, other, faceKey, faceNormal), "top reference independent of edge face enumeration");
-                Check(EdgeCompatibility.ChamferReferenceFlip(new double[] { 20, 0 }, first, other, faceKey, faceNormal), "side reference independent of edge face enumeration");
-            }
-            try { EdgeCompatibility.ChamferReferenceFlip(new double[] { 30, 1 }, top, side, faceKey, faceNormal); Check(false, "non-adjacent reference refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("not adjacent"), "non-adjacent reference named"); }
             var selected = new OldEdges();
             failures.Clear();
             Check(object.ReferenceEquals(EdgeCompatibility.SelectedEdges(selected, new DirectEdges(), failures),
@@ -1851,14 +1843,6 @@ namespace Dutchman.Export.Tests
             public int Count { get { return values.Length; } }
             public object this[int i] { get { return values[i - 1]; } }
         }
-        public sealed class VariableInput
-        {
-            public FilletList IntermediatePoints { get; set; }
-            public string RadiusLaw { get; set; }
-            public double StartRadius { get; set; }
-            public double EndRadius { get; set; }
-            public double[] StartPoint { get; set; }
-        }
         public sealed class SetbackInput
         {
             public FilletList Distances { get; set; }
@@ -1867,25 +1851,7 @@ namespace Dutchman.Export.Tests
         private static void FilletVariantTests()
         {
             var edges = new List<double[]> { new[] { 2.0, 0, 1 } };
-            var v = new VariableInput { IntermediatePoints = new FilletList(), RadiusLaw = "Linear",
-                StartRadius = 0.1, EndRadius = 0.2, StartPoint = new[] { 0.0, 0, 1 } };
             Func<object, double[]> point = delegate(object x) { return (double[])x; };
-            string json = W(FilletCompatibility.Variable("v", "Variable", false, v, edges, point));
-            Check(json.Contains("\"radius2_mm\":2") && json.Contains("\"start\":[0,0,10]") &&
-                json.Contains("\"fillet_type\":\"variable\""), "variable endpoints and orientation convert cm to mm");
-            v.RadiusLaw = "Spline";
-            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "spline refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("Spline"), "law refusal named"); }
-            v.RadiusLaw = "Linear"; v.IntermediatePoints = new FilletList(0.5);
-            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "stations refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("stations"), "stations refusal named"); }
-            v.IntermediatePoints = new FilletList(); v.EndRadius = Double.NaN;
-            try { FilletCompatibility.Variable("v", "V", false, v, edges, point); Check(false, "invalid endpoint refused"); }
-            catch (InvalidOperationException) { Check(true, "invalid endpoint refused"); }
-            string typed = W(FilletCompatibility.VariableEnds("v", "Typed", false, 0, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges));
-            Check(typed.Contains("\"radius2_mm\":2") && typed.Contains("\"fillet_type\":\"variable\""), "typed variable fillet reads end radii");
-            try { FilletCompatibility.VariableEnds("v", "T", false, 2, 0.1, 0.2, new[] { 0.0, 0, 1 }, edges); Check(false, "typed stations refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("2 intermediate"), "typed station count named"); }
             try { FilletCompatibility.Read(new object(), "First", "Second", "Third"); Check(false, "missing properties refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("First") && ex.Message.Contains("Second") && ex.Message.Contains("Third"), "all attempted names reported"); }
             var empty = new FilletList();
@@ -1894,7 +1860,7 @@ namespace Dutchman.Export.Tests
             Near(FilletCompatibility.Length(FilletCompatibility.Item(indexed, 2)), 0.2, "indexed fallback preserves one-based ordering");
             var entry = new SetbackInput { Point = new[] { 0.0, 0, 1 }, Distances = new FilletList(0.2, 0.2, 0.2) };
             var sets = new[] { new KeyValuePair<double, List<double[]>>(0.1, edges) };
-            json = W(FilletCompatibility.Setbacks(ModelBuilder.Fillet("s", "S", false, sets), new FilletList(entry), point));
+            string json = W(FilletCompatibility.Setbacks(ModelBuilder.Fillet("s", "S", false, sets), new FilletList(entry), point));
             Check(json.Contains("\"vertex\":[0,0,10]") && json.Contains("\"distance\":2"), "uniform setback converts cm to mm");
             entry.Distances = new FilletList(0.2, 0.3);
             try { FilletCompatibility.Setbacks(ModelBuilder.Fillet("s", "S", false, sets), new FilletList(entry), point); Check(false, "unequal setbacks refused"); }
@@ -2614,6 +2580,7 @@ namespace Dutchman.Export.Tests
             CoilNativeTests();
             SplitNameTests();
             FilletVariantTests();
+            RoundTests.Run(Check, Near);
             SharedKindTests();
             OccurrencePatternTests();
             AssemblyPlacementTests();
