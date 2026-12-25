@@ -81,6 +81,9 @@ namespace Dutchman.Export.Inv
             try { ReadWorkGeometry(def, work); }
             catch (Exception ex) { _ctx.Warn("work geometry could not be read: " + ex.Message); }
 
+            try { AddStandalone(def); }
+            catch (Exception ex) { _ctx.Warn("Info: sketches and work geometry that no feature uses are left out: " + ex.Message); }
+
             string version = "";
             try { version = _app.SoftwareVersion.DisplayVersion; } catch (Exception) { }
             string document = "";
@@ -303,6 +306,9 @@ namespace Dutchman.Export.Inv
             }
             if (bad > 0 || other > 0) _partialSketches.Add(sk.Name);
             ReadRelations(sk, sb);
+            try { SketchReader.Texts(sk, sb.Texts); }
+            catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": its texts could not be read: " + ex.Message); }
+            foreach (string note in SketchFacts.Notes(sb, SketchReader.Count(sk, "SketchBlocks"), SketchReader.Flag(sk, "Adaptive"))) _ctx.Warn(note);
             _ctx.SketchesByName[sk.Name] = sb;
             _timeline.Add(sb.Build());
             return sb;
@@ -391,6 +397,95 @@ namespace Dutchman.Export.Inv
             catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": dimensions could not be read: " + ex.Message); }
             try { SketchRelations.Apply(sb, relations, _ctx.Warn); }
             catch (Exception ex) { _ctx.Warn("Info: " + sk.Name + ": constraints and dimensions left out: " + ex.Message); }
+        }
+
+        // ---- what no feature uses ----
+
+        /// <summary>
+        /// Add the work geometry and the sketches that aren't in the timeline yet. No feature needs them, so one
+        /// that can't be written is only noted.
+        /// </summary>
+        private void AddStandalone(PartComponentDefinition def)
+        {
+            WorkGeometryItems items = new WorkGeometryItems(_timeline);
+            foreach (WorkPlane w in def.WorkPlanes)
+            {
+                WorkPlane work = w;
+                Standalone(work, delegate {
+                    Plane p = WorkPlaneGeometry(work);
+                    string[] basis = SketchReader.Planes(work, "Plane");
+                    return items.Plane(_ctx.NextId(), work.Name, SketchReader.Definition(work, "WorkPlaneDefinitionEnum", EnumName),
+                        Coordinates(p.RootPoint), Coordinates(p.Normal), basis == null ? null : basis[0]);
+                });
+            }
+            foreach (WorkAxis w in def.WorkAxes)
+            {
+                WorkAxis work = w;
+                Standalone(work, delegate {
+                    Line l = WorkAxisGeometry(work);
+                    return items.Axis(_ctx.NextId(), work.Name, SketchReader.Definition(work, "WorkAxisDefinitionEnum", EnumName),
+                        Coordinates(l.RootPoint), Coordinates(l.Direction), SketchReader.Planes(work, "Plane1", "Plane2"));
+                });
+            }
+            foreach (WorkPoint w in def.WorkPoints)
+            {
+                WorkPoint work = w;
+                Standalone(work, delegate {
+                    return items.Spot(_ctx.NextId(), work.Name, SketchReader.Definition(work, "WorkPointDefinitionEnum", EnumName),
+                        Coordinates(WorkPointGeometry(work)), SketchReader.Planes(work, "Plane1", "Plane2", "Plane3"));
+                });
+            }
+            foreach (PlanarSketch sk in def.Sketches) AddStandaloneSketch(sk);
+            int count = SketchReader.Count(def, "Sketches3D");
+            for (int i = 1; i <= count; i++)
+            {
+                object sketch = Indexed(Property(def, "Sketches3D"), i);
+                Standalone(sketch, delegate {
+                    string name = Convert.ToString(Property(sketch, "Name"));
+                    List<string> reasons = new List<string>();
+                    JArr curves = SketchReader.Curves3D(sketch, reasons);
+                    string note = Sketch3DCompatibility.LeftOut(name, reasons);
+                    if (note != null) _ctx.Warn(note);
+                    return curves.Count == 0 ? null : Sketch3DCompatibility.Item(_ctx.NextId(), name, curves);
+                });
+            }
+        }
+
+        private void Standalone(object source, Func<JObj> read)
+        {
+            try
+            {
+                JObj item = read();
+                if (item != null) _timeline.Add(SketchFacts.Standalone(item, SketchReader.Visible(source)));
+            }
+            catch (Exception ex)
+            {
+                string name = "a sketch or work feature";
+                try { name = Convert.ToString(Property(source, "Name")); } catch (Exception) { }
+                _ctx.Warn("Info: " + name + " is left out; no feature uses it: " + ex.Message);
+            }
+        }
+
+        private void AddStandaloneSketch(PlanarSketch sk)
+        {
+            int before = _timeline.Count;
+            try
+            {
+                if (SketchFacts.Has(_timeline, sk.Name)) return;
+                SketchBuilder sb = SketchFor(sk);
+                string problem;
+                JObj item = SketchFacts.Standalone(sb, SketchReader.Visible(sk), out problem);
+                _timeline.RemoveRange(before, _timeline.Count - before); // SketchFor adds it as a feature's sketch
+                if (item != null) _timeline.Add(item);
+                else if (problem != null) _ctx.Warn("Info: " + sk.Name + " is left out; no feature uses it: " + problem);
+            }
+            catch (Exception ex)
+            {
+                _timeline.RemoveRange(before, _timeline.Count - before);
+                string name = "a sketch";
+                try { name = sk.Name; } catch (Exception) { }
+                _ctx.Warn("Info: " + name + " is left out; no feature uses it: " + ex.Message);
+            }
         }
 
         // ---- profiles ----

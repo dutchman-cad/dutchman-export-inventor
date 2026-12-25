@@ -586,10 +586,7 @@ fn emit_construction(item: &Value, kind: &str, name: &str, out: &mut Vec<Value>)
         list.iter().map(|at| json!({"point": at})).collect()
     };
     let points = arr_of(item, "points_mm");
-    let planes: Vec<Value> = arr_of(item, "planes")
-        .iter()
-        .map(|plane| json!({"plane": plane}))
-        .collect();
+    let planes = arr_of(item, "planes").to_vec();
     let (command, params) = match kind {
         "construction_plane" => match item.get("offset") {
             Some(offset) => (

@@ -364,6 +364,9 @@ namespace Dutchman.Export
             return ids;
         }
 
+        /// <summary>The sketch's texts as read. They are recorded, not drawn.</summary>
+        public readonly JArr Texts = new JArr();
+
         public int EntityCount { get { return _lines.Count + _arcs.Count + _circles.Count + _splines.Count; } }
 
         /// <summary>Whether both write the same record apart from its id, so that one can stand for the other.</summary>
@@ -387,10 +390,11 @@ namespace Dutchman.Export
                 if (_projectedPoints.Contains(c.Key)) point.Add("projected", true);
                 points.Add(point);
             }
-            return new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
+            JObj sketch = new JObj().Add("id", Id).Add("name", Name).Add("kind", "sketch").Add("suppressed", Suppressed)
                 .Add("plane", Plane)
                 .Add("splines", _splines).Add("lines", _lines).Add("arcs", _arcs).Add("circles", _circles).Add("points", points)
                 .Add("constraints", _constraints).Add("dimensions", _dimensions);
+            return Texts.Count == 0 ? sketch : sketch.Add("texts", Texts);
         }
     }
 }
