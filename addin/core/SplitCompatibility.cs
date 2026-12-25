@@ -32,6 +32,12 @@ namespace Dutchman.Export
         }
     }
 
+    /// <summary>A split whose pieces would be more bodies in SolidCraft than in Inventor. No other way of splitting helps.</summary>
+    public sealed class LumpException : InvalidOperationException
+    {
+        public LumpException(string message) : base(message) { }
+    }
+
     /// <summary>
     /// Steps on whole bodies, worked out from the solids before and after them: which body a split takes and which
     /// piece keeps its name, what a combine leaves, and how far bodies moved. All lengths in cm.
@@ -52,8 +58,8 @@ namespace Dutchman.Export
             return faces;
         }
 
-        // The one body that is gone or has another volume, by the name an exported step gave it.
-        private static string Changed(string what, SolidState before, SolidState after, ICollection<string> named)
+        // The one body that is gone or has another volume.
+        private static string Changed(string what, SolidState before, SolidState after)
         {
             string changed = null;
             foreach (string body in before.Bodies)
@@ -64,8 +70,12 @@ namespace Dutchman.Export
                 changed = body;
             }
             if (changed == null) throw new InvalidOperationException(what + ": no solid changes");
-            if (!named.Contains(changed)) throw new InvalidOperationException(what + ": body " + changed + " has no established replay body name");
             return changed;
+        }
+
+        private static void RequireNamed(string what, string body, ICollection<string> named)
+        {
+            if (!named.Contains(body)) throw new InvalidOperationException(what + ": body " + body + " has no established replay body name");
         }
 
         // How many groups of faces don't share a corner. A void inside, and a face without corners, is a group of its own.
@@ -93,7 +103,7 @@ namespace Dutchman.Export
         private static void RequireWhole(string what, string body, SolidState before, SolidState after, string piece)
         {
             if (Groups(FacesOf(after, piece)) > Groups(FacesOf(before, body)))
-                throw new InvalidOperationException(what + ": " + piece + " comes out in several separate lumps");
+                throw new LumpException(what + ": " + piece + " comes out in several separate lumps");
         }
 
         // A point of a piece on one of the faces that the body had before, off the splitting plane.
@@ -135,7 +145,7 @@ namespace Dutchman.Export
             ISet<string> named, double[] origin, double[] normal, string toolBody, double[] toolPoint, out string other)
         {
             const string what = "Split";
-            string body = Changed(what, before, after, named);
+            string body = Changed(what, before, after);
             other = null;
             foreach (string made in after.Bodies)
             {
@@ -145,12 +155,13 @@ namespace Dutchman.Export
             }
             if (other == null || !after.Bodies.Contains(body))
                 throw new InvalidOperationException(what + ": " + body + " does not become itself and one new solid");
-            if (!SolidFeatureCompatibility.ReplayBodyNameAllowed(other, named))
-                throw new InvalidOperationException(what + ": the name " + other + " can't be given to the new piece");
             if (!Equal(after.Volumes[body] + after.Volumes[other], before.Volumes[body]))
                 throw new InvalidOperationException(what + ": the pieces don't add up to " + body);
             RequireWhole(what, body, before, after, body);
             RequireWhole(what, body, before, after, other);
+            RequireNamed(what, body, named);
+            if (!SolidFeatureCompatibility.ReplayBodyNameAllowed(other, named))
+                throw new InvalidOperationException(what + ": the name " + other + " can't be given to the new piece");
             return SplitStep(id, name, suppressed, body, other, PointOf(what, body, FacesOf(before, body), after, origin, normal),
                 origin, normal, toolBody, toolPoint);
         }
@@ -160,7 +171,7 @@ namespace Dutchman.Export
             double[] origin, double[] normal, string toolBody, double[] toolPoint, Func<string> nextId)
         {
             const string what = "Split_trim";
-            string body = Changed(what, before, after, named);
+            string body = Changed(what, before, after);
             if (!new HashSet<string>(before.Bodies).SetEquals(after.Bodies) || !(after.Volumes[body] < before.Volumes[body]))
                 throw new InvalidOperationException(what + ": " + body + " is not simply cut down");
             RequireWhole(what, body, before, after, body);
@@ -173,7 +184,8 @@ namespace Dutchman.Export
                 if (!old) cuts.Add(face);
             }
             if (Groups(cuts) != 1)
-                throw new InvalidOperationException(what + ": " + Groups(cuts) + " separate cuts; what is cut off may come apart in lumps");
+                throw new LumpException(what + ": " + Groups(cuts) + " separate cuts; what is cut off may come apart in lumps");
+            RequireNamed(what, body, named);
             JArr keep = PointOf(what, body, FacesOf(before, body), after, origin, normal);
             string rest = name + " rest";
             while (named.Contains(rest) || before.Bodies.Contains(rest)) rest += " 2";

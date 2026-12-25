@@ -3538,7 +3538,7 @@ namespace Dutchman.Export.Tests
                 + "\"keep_name_at\":[0,20,15],\"result_bodies\":[{\"name\":\"Solid1\"},{\"name\":\"Solid3\"}]}", "the piece that keeps the name is told by a point: " + W(split));
             Check(W(BodyChanges.Split("t5", "S", false, Part(whole, beside), halves, names, null, null, "Srf1", new[] { 2.0, 1, 1 }, out other))
                 .Contains("\"tool\":{\"body\":\"Srf1\",\"point\":[20,10,10]},\"tool_sheet\":\"body\""), "split by a surface body");
-            Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, halves, new HashSet<string>(), at, x, null, null, out other); }).Contains("Solid1"), "unnamed solid refused by name");
+            Check(Refusal(delegate { BodyChanges.Split("t", "S", false, Part(whole, beside), halves, new HashSet<string>(), at, x, null, null, out other); }).Contains("Solid1"), "unnamed solid refused by name");
             Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, Part(Block("Solid1", 0, 0, 0, 2, 4, 3), Block("Solid3", 3, 0, 0, 6, 4, 3)), names, at, x, null, null, out other); }).Contains("add up"), "lost material refused");
             Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, Part(Block("Solid3", 0, 0, 0, 2, 4, 3), Block("Solid4", 2, 0, 0, 6, 4, 3)), names, at, x, null, null, out other); }).Contains("more than two"), "two new names refused");
 

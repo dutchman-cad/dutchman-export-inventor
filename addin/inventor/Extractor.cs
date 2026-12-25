@@ -2354,6 +2354,7 @@ namespace Dutchman.Export.Inv
                 if (!suppressed) _namedBodies.Add(other);
                 return item;
             }
+            catch (LumpException) { throw; }
             catch (Exception ex) { refused = ex.Message; return null; }
         }
 
