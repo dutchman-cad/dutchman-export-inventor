@@ -870,6 +870,11 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn shell_with_a_thicker_floor_matches_golden() {
+    check("inventor_shell_thick_floor");
+}
+
+#[test]
 fn rib_with_draft_matches_golden() {
     check("inventor_rib_draft");
 }

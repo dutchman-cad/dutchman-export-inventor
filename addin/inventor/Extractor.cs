@@ -1989,19 +1989,47 @@ namespace Dutchman.Export.Inv
         // removed faces are then faces of the body the shell was applied to.
         private JObj ReadShell(PartFeature f, string name, bool suppressed)
         {
-            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
-                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
-                try
-                {
+            try
+            {
+                double thickness = 0;
+                int direction = 0;
+                JArr removed = null;
+                var sets = new List<KeyValuePair<double, List<FaceRecord>>>();
+                EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                     object d = ShellStep("Definition", delegate { return Property(f, "Definition"); });
                     int count = ShellStep("Definition.FaceSetCount", delegate { return SolidFeatureCompatibility.ShellFaceSetCount(d); });
-                    int direction = ShellStep("Definition.Direction", delegate { return Convert.ToInt32(Property(d, "Direction")); });
-                    double thickness = ShellStep("Definition.Thickness", delegate { return ParameterValue(Property(d, "Thickness")); });
-                    JArr faces = ShellStep("Definition.InputFaces", delegate { return FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)); });
-                    return SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces);
-                }
-                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
-            });
+                    direction = ShellStep("Definition.Direction", delegate { return Convert.ToInt32(Property(d, "Direction")); });
+                    thickness = ShellStep("Definition.Thickness", delegate { return ParameterValue(Property(d, "Thickness")); });
+                    removed = ShellStep("Definition.InputFaces", delegate { return FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)); });
+                    for (int i = 1; i <= count; i++)
+                    {
+                        int index = i;
+                        object set = ShellStep("Definition.FaceSetItem " + index, delegate {
+                            return d.GetType().InvokeMember("FaceSetItem", System.Reflection.BindingFlags.GetProperty, null, d, new object[] { index }); });
+                        double own = ShellStep("Definition.FaceSetItem.Thickness", delegate { return ParameterValue(Property(set, "Thickness")); });
+                        object faces = ShellStep("Definition.FaceSetItem.Faces", delegate { return ShellSetFaces(set); });
+                        sets.Add(new KeyValuePair<double, List<FaceRecord>>(own, FaceRecords((System.Collections.IEnumerable)faces)));
+                    }
+                    return true;
+                });
+                JObj shell = SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, removed);
+                if (sets.Count == 0) return shell;
+                List<FaceRecord> finished = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                    delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate { return FaceRecords(f.Faces); });
+                List<JObj> walls = SolidFeatureCompatibility.ShellWalls(name, suppressed, thickness, direction, sets, finished, _ctx.NextId);
+                // The caller adds the last step; nothing is added before every wall is known.
+                _timeline.Add(shell);
+                for (int i = 0; i + 1 < walls.Count; i++) _timeline.Add(walls[i]);
+                return walls[walls.Count - 1];
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private static object ShellSetFaces(object set)
+        {
+            try { return Property(set, "Faces"); }
+            catch (Exception) { return Property(set, "InputFaces"); }
         }
 
         private static T ShellStep<T>(string step, Func<T> read)

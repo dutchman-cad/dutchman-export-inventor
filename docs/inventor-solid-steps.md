@@ -65,3 +65,15 @@ Before this, a thickness on both sides was exported as growth to both sides, whi
 
 Open: which way SolidCraft grows a rib is found from the bodies around it, not stated; the volume check after the
 export shows a rib on the wrong side.
+
+## Shell (`solid.shell`)
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Inside, outside, both sides | `direction: inside`, `outside`, `both` | Yes |
+| Removed faces | `faces`, each as picked (`tangent_chain: false`) | Yes |
+| No removed face | `faces: []`, a closed hollow | Yes |
+| Unique thickness of flat faces, thicker than the shell | none; the shell, then `solid.offset_face` on each such wall | Yes for inside and outside; measured |
+| Unique thickness that is thinner, on round faces, or with both sides | - | No, refused |
+
+Open: `ShellDefinition.FaceSetItem(i)` gives a set with `Thickness` and with `Faces` or `InputFaces`.

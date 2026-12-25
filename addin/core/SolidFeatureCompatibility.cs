@@ -129,12 +129,8 @@ namespace Dutchman.Export
         }
 
         public static JObj Shell(string id, string name, bool suppressed, double thicknessMm, int direction,
-            int faceSetCount, JArr removedFacePoints)
+            JArr removedFacePoints)
         {
-            // A per-face thickness override must never be flattened to the nominal wall.
-            if (faceSetCount != 0)
-                throw new InvalidOperationException("Shell: " + faceSetCount + " unique face thickness set(s) (ShellDefinition.FaceSetItem 1.." + faceSetCount +
-                    "); SolidCraft solid.shell has no per-face thickness (0.60.2 ignores it), so there is no exact equivalent");
             if (!(thicknessMm > 0) || Double.IsInfinity(thicknessMm))
                 throw new InvalidOperationException("Shell: thickness must be finite and positive");
             string mapped = ShellDirection(direction);
@@ -142,6 +138,55 @@ namespace Dutchman.Export
             return new JObj().Add("id", id).Add("name", name).Add("kind", "shell")
                 .Add("suppressed", suppressed).Add("thickness_mm", thicknessMm)
                 .Add("direction", mapped).Add("faces", removedFacePoints);
+        }
+
+        /// <summary>
+        /// The walls of a shell with a thickness of their own. SolidCraft's shell has one thickness, so each such wall
+        /// is then moved by what it has more: the inner side of a shell to the inside, the outer side of one to the
+        /// outside. Every set is a thickness in cm and the outer faces of the body as it was before the shell; the
+        /// finished faces have to show each wall. A wall thinner than the others is refused: its finished side
+        /// reaches past the wall that is moved, so the wall can't be picked safely.
+        /// </summary>
+        public static List<JObj> ShellWalls(string name, bool suppressed, double thickness, int direction,
+            IList<KeyValuePair<double, List<FaceRecord>>> sets, IList<FaceRecord> finished, Func<string> nextId)
+        {
+            var steps = new List<JObj>();
+            if (sets.Count == 0) return steps;
+            string side = ShellDirection(direction);
+            if (side == "both")
+                throw new InvalidOperationException("Shell: unique face thicknesses (FaceSetItem) on both sides have no exact mapping: how a wall's own thickness is shared out isn't stated");
+            foreach (KeyValuePair<double, List<FaceRecord>> set in sets)
+            {
+                double more = set.Key - thickness;
+                if (!(more > WallTolerance) || Double.IsInfinity(more))
+                    throw new InvalidOperationException("Shell: a unique face thickness (FaceSetItem) of " + Units.CmToMm(set.Key) +
+                        " mm is not more than the shell's own; only thicker walls are mapped");
+                if (set.Value.Count == 0) throw new InvalidOperationException("Shell: a unique face thickness (FaceSetItem) has no faces");
+                var points = new JArr();
+                foreach (FaceRecord outer in set.Value)
+                {
+                    if (outer.Kind != "plane")
+                        throw new InvalidOperationException("Shell: a unique thickness (FaceSetItem) on a " + outer.Kind + " face has no exact mapping; only flat faces have");
+                    // Inside, the wall's other side looks away from the outer face; outside, it looks the same way.
+                    double sign = side == "inside" ? -1 : 1;
+                    FaceRecord wall = null;
+                    foreach (FaceRecord face in finished)
+                        if (face.Kind == "plane" && Math.Abs(Geo.Dot(face.Direction, outer.Direction) - sign) <= AngleTolerance
+                            && Math.Abs(Height(face.Point, outer.Point, outer.Direction) - sign * set.Key) <= WallTolerance)
+                        {
+                            if (wall != null) throw new InvalidOperationException("Shell: two finished faces fit one unique face thickness (FaceSetItem)");
+                            wall = face;
+                        }
+                    if (wall == null) throw new InvalidOperationException("Shell: no finished face shows the unique face thickness (FaceSetItem) of " + Units.CmToMm(set.Key) + " mm");
+                    // A point of the wall as the plain shell leaves it.
+                    double[] on = side == "inside" ? wall.On : outer.On;
+                    double shift = side == "inside" ? more : thickness;
+                    points.Add(Units.Point3Mm(on[0] + shift * outer.Direction[0], on[1] + shift * outer.Direction[1], on[2] + shift * outer.Direction[2]));
+                }
+                steps.Add(new JObj().Add("id", nextId()).Add("name", name + " wall " + (steps.Count + 1)).Add("kind", "offset_faces")
+                    .Add("suppressed", suppressed).Add("distance_mm", Units.CmToMm(more)).Add("faces", points));
+            }
+            return steps;
         }
 
         // ThickenFeature on solid faces (2016: Direction 20993 positive, 20994 negative, 20995 symmetric;

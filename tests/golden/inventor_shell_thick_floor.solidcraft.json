@@ -1,0 +1,154 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            1,
+            0
+          ]
+        },
+        "name": "Sketch Block"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            60,
+            0
+          ]
+        ],
+        "ids": [
+          "l1"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            0
+          ],
+          [
+            60,
+            40
+          ]
+        ],
+        "ids": [
+          "l2"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            40
+          ],
+          [
+            0,
+            40
+          ]
+        ],
+        "ids": [
+          "l3"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "ids": [
+          "l4"
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "sketch": "Sketch Block",
+        "name": "Block",
+        "body_name": "Solid1",
+        "operation": "new",
+        "distance": 20,
+        "direction": "positive",
+        "profiles": [
+          {
+            "curves": [
+              "l1",
+              "l2",
+              "l3",
+              "l4"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "command": "solid.shell",
+      "params": {
+        "name": "Shell1",
+        "thickness": 2,
+        "direction": "inside",
+        "faces": [
+          [
+            30,
+            20,
+            20
+          ]
+        ],
+        "tangent_chain": false
+      }
+    },
+    {
+      "command": "solid.offset_face",
+      "params": {
+        "name": "Shell1 wall 1",
+        "faces": [
+          [
+            30,
+            20,
+            2
+          ]
+        ],
+        "distance": 3
+      }
+    }
+  ]
+}

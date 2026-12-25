@@ -893,13 +893,11 @@ namespace Dutchman.Export.Tests
             Check(SolidFeatureCompatibility.ShellDirection(41219) == "both", "shell both sides");
             Check(Refusal(delegate { SolidFeatureCompatibility.ShellDirection(1); }) != null, "unknown shell direction refused");
             JArr top = new JArr(new JArr(20.0, 15.0, 20.0));
-            string both = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41219, 0, top));
+            string both = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41219, top));
             Check(both.Contains("\"kind\":\"shell\"") && both.Contains("\"direction\":\"both\"") && both.Contains("\"thickness_mm\":1"), "shell both: " + both);
-            string closed = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41217, 0, new JArr()));
+            string closed = W(SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41217, new JArr()));
             Check(closed.Contains("\"faces\":[]"), "closed void shell keeps an empty face list: " + closed);
-            string unequal = Refusal(delegate { SolidFeatureCompatibility.Shell("t2", "Shell1", false, 1.0, 41217, 2, top); });
-            Check(unequal != null && unequal.Contains("FaceSetItem 1..2"), "unequal thickness refused by name: " + unequal);
-            Check(Refusal(delegate { SolidFeatureCompatibility.Shell("t2", "Shell1", false, 0.0, 41217, 0, top); }) != null, "zero wall refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.Shell("t2", "Shell1", false, 0.0, 41217, top); }) != null, "zero wall refused");
 
             string join = W(SolidFeatureCompatibility.ThickenAsOffset("t3", "Thicken1", false, 2.0, 20993, 20481, false, false, false, top));
             Check(join.Contains("\"kind\":\"offset_faces\"") && join.Contains("\"distance_mm\":2"), "thicken join positive: " + join);
@@ -2652,6 +2650,7 @@ namespace Dutchman.Export.Tests
             SweepOptionTests();
             CoilOptionTests();
             RibTests();
+            ShellWallTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3417,6 +3416,28 @@ namespace Dutchman.Export.Tests
             var inPlane = new List<FaceRecord> { Flat(new[] { 0.0, 0, 2.1 }, up), Flat(new[] { 0.0, 0, 1.9 }, new[] { 0.0, 0, -1 }), Round(at, up, 1) };
             Check(SolidFeatureCompatibility.RibWalls(false, 0.2, at, up, arc, inPlane).Pull == null, "rib in the sketch's plane");
             Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(false, 0.4, at, up, arc, inPlane); }).Contains("ThicknessDirection"), "off-center rib in the plane refused");
+        }
+
+        private static void ShellWallTests()
+        {
+            // A 0.2 cm shell of a block on Z = 0 with a 0.5 cm floor. Its finished floor is at 0.5 inside, or -0.5 outside.
+            FaceRecord floor = Flat(new[] { 1.0, 1, 0 }, new[] { 0.0, 0, -1 });
+            var inside = new List<FaceRecord> { Flat(new[] { 2.0, 1, 0.5 }, new[] { 0.0, 0, 1 }), Flat(new[] { 0.2, 1, 1 }, new[] { 1.0, 0, 0 }) };
+            var outside = new List<FaceRecord> { Flat(new[] { 2.0, 1, -0.5 }, new[] { 0.0, 0, -1 }) };
+            Func<double, FaceRecord, IList<KeyValuePair<double, List<FaceRecord>>>> one = delegate(double size, FaceRecord face) {
+                return new[] { new KeyValuePair<double, List<FaceRecord>>(size, new List<FaceRecord> { face }) }; };
+            Func<string> id = delegate { return "t9"; };
+            Check(SolidFeatureCompatibility.ShellWalls("Shell1", false, 0.2, 41219, new KeyValuePair<double, List<FaceRecord>>[0], inside, id).Count == 0, "one thickness needs no wall steps");
+            string wall = W(SolidFeatureCompatibility.ShellWalls("Shell1", false, 0.2, 41217, one(0.5, floor), inside, id)[0]);
+            Check(wall == "{\"id\":\"t9\",\"name\":\"Shell1 wall 1\",\"kind\":\"offset_faces\",\"suppressed\":false,\"distance_mm\":3,\"faces\":[[20,10,2]]}", "thicker floor inside: " + wall);
+            wall = W(SolidFeatureCompatibility.ShellWalls("Shell1", false, 0.2, 41218, one(0.5, floor), outside, id)[0]);
+            Check(wall.Contains("\"distance_mm\":3") && wall.Contains("[[10,10,-2]]"), "thicker floor outside: " + wall);
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellWalls("S", false, 0.2, 41219, one(0.5, floor), inside, id); }).Contains("both sides"), "own thickness on both sides refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellWalls("S", false, 0.2, 41217, one(0.1, floor), inside, id); }).Contains("FaceSetItem"), "thinner wall refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellWalls("S", false, 0.2, 41217, one(0.6, floor), inside, id); }).Contains("no finished face"), "wall that the shell doesn't show refused");
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellWalls("S", false, 0.2, 41217, one(0.5, Round(new[] { 0.0, 0, 0 }, new[] { 0.0, 0, 1 }, 1)), inside, id); }).Contains("cylinder"), "own thickness of a round face refused");
+            inside.Add(Flat(new[] { 5.0, 1, 0.5 }, new[] { 0.0, 0, 1 }));
+            Check(Refusal(delegate { SolidFeatureCompatibility.ShellWalls("S", false, 0.2, 41217, one(0.5, floor), inside, id); }).Contains("two finished faces"), "ambiguous wall refused");
         }
 
         private static void CoilOptionTests()
