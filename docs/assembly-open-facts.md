@@ -18,7 +18,7 @@ from memory, not from a run. If a name is wrong, the exporter gets no value. The
 | `OccurrencePatternElement.Independent`, and the first element being the original | holding copies | a copy is held to another copy, or though it is independent |
 | `AssemblyComponentDefinition.RepresentationsManager` and its three collections | naming representations | no note |
 | `PartFeature.Participants` on an assembly feature | naming what it cuts | the feature is named without it |
-| `BOMStructureEnum.kPhantomBOMStructure` | phantom components | **the add-in doesn't compile** |
+| the name `kPhantomBOMStructure` | phantom components | placed without a note |
 
 ## Read-only macros
 

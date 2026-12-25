@@ -215,13 +215,36 @@ fn assembly_center_error(model: &Value, actual: &[Value]) -> Option<f64> {
     )
 }
 
+/// The volume of the reference components, which Inventor leaves out of an assembly's total.
+fn reference_volume(occurrences: &[Value], documents: &Value, inside: bool, depth: usize) -> f64 {
+    if depth > 60 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for occurrence in occurrences {
+        if occurrence["suppressed"].as_bool() == Some(true) {
+            continue;
+        }
+        let reference = inside || occurrence["reference"].as_bool() == Some(true);
+        if let (true, Some(id)) = (reference, occurrence["document"].as_str()) {
+            sum += list(&documents[id], "bodies")
+                .iter()
+                .filter_map(|body| body["volume_mm3"].as_f64())
+                .sum::<f64>();
+        }
+        let children = list(occurrence, "children");
+        sum += reference_volume(&children, documents, reference, depth + 1);
+    }
+    sum
+}
+
 /// Whether the built assembly's total volume is off from the one Inventor gives for the whole
 /// assembly. Each part can match its own file and the assembly still differ: a hole or cut made
 /// in the assembly itself, or a part left out.
 fn assembly_volume_differs(model: &Value, actual: &[Value]) -> bool {
-    if model.get("assembly").is_none() {
+    let Some(assembly) = model.get("assembly") else {
         return false;
-    }
+    };
     let totals = list(model, "bodies");
     let [total] = totals.as_slice() else {
         return false;
@@ -229,6 +252,8 @@ fn assembly_volume_differs(model: &Value, actual: &[Value]) -> bool {
     let Some(expected) = total.get("volume_mm3").and_then(Value::as_f64) else {
         return false;
     };
+    let occurrences = list(assembly, "occurrences");
+    let expected = expected + reference_volume(&occurrences, &assembly["documents"], false, 0);
     let built: Option<f64> = actual
         .iter()
         .map(|body| body.get("volume_mm3").and_then(Value::as_f64))
@@ -430,6 +455,17 @@ mod tests {
         assert!(!report.ok);
         assert_eq!(report.json["bodies"][0]["ok"], json!(true));
         assert_eq!(report.json["bodies"][1]["ok"], json!(false));
+    }
+
+    #[test]
+    fn a_reference_component_is_not_in_the_assembly_total() {
+        let mut model = assembly(json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]));
+        // Inventor counts only the first part.
+        model["bodies"] = json!([{"name": "Assembly", "volume_mm3": 12000.0, "area_mm2": 3800.0}]);
+        let eval = built(&[[20.0, 15.0, 5.0], [120.0, 15.0, 5.0]]);
+        assert!(assembly_volume_differs(&model, &list(&eval, "bodies")));
+        model["assembly"]["occurrences"][1]["reference"] = json!(true);
+        assert!(!assembly_volume_differs(&model, &list(&eval, "bodies")));
     }
 
     #[test]

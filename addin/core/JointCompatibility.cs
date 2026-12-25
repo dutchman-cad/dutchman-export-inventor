@@ -79,6 +79,7 @@ namespace Dutchman.Export
         private static double? Turned(JointRecord r, double[] z)
         {
             if (r.AlignA == null || r.AlignB == null || r.AlignA.Dir == null || r.AlignB.Dir == null) return null;
+            if (r.AlignA.Occurrence == null || r.AlignB.Occurrence == null) return null; // not known where it stands
             double[] u = r.AlignA.Dir, v = r.AlignB.Dir;
             double along = ConstraintMapper.Dot(ConstraintMapper.Cross(u, v), z), across = ConstraintMapper.Dot(u, v)
                 - ConstraintMapper.Dot(u, z) * ConstraintMapper.Dot(v, z);

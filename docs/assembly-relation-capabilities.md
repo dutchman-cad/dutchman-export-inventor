@@ -32,8 +32,8 @@ SolidCraft counts the same way as the one in Inventor.
 | Tangent | any other two surfaces | none | | named |
 | Symmetry | two entities and a plane | none: SolidCraft's `center` puts one part midway between two faces of another | | named |
 | Transitional | face and a chain of faces | none: `joint.cam` ties the values of two joints by an outline, and does not hold a contact | | named |
-| Rotation | two axes | `joint.motion_link` between two hinges | same | not known yet, so named |
-| Rotation-Translation | axis and direction | `joint.motion_link` between a hinge and a slider | same | not known yet, so named |
+| Rotation | two axes | `joint.motion_link` between two hinges | same | not known yet, so named with its ratio and the two joints |
+| Rotation-Translation | axis and direction | `joint.motion_link` between a hinge and a slider | same | not known yet, so named with its ratio and the two joints |
 
 A coaxial mate and a face mate square to it on the same two parts are one hinge (`revolute`), as an
 Insert is. Any other constraints between two parts come over one by one; SolidCraft adds them up.

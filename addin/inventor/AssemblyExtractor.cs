@@ -415,9 +415,10 @@ namespace Dutchman.Export.Inv
                     if (structure == (int)BOMStructureEnum.kReferenceBOMStructure)
                     {
                         references.Add(where);
+                        item.Add("reference", true);
                         notes.Add(where + ": a reference component; it is exported in its place, and counts toward the mass in SolidCraft but not in Inventor");
                     }
-                    else if (structure == (int)BOMStructureEnum.kPhantomBOMStructure)
+                    else if (((BOMStructureEnum)structure).ToString() == "kPhantomBOMStructure")
                         notes.Add(where + ": a phantom component; it is exported in its place, and its parts list setting is not");
                 }
                 catch (Exception) { }
