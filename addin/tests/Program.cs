@@ -28,6 +28,71 @@ namespace Dutchman.Export.Tests
             public LimitParameter LinearPositionStartLimit { get; set; }
             public LimitParameter LinearPositionEndLimit { get; set; }
         }
+        public sealed class SyntheticConstraintLimits
+        {
+            public bool MinimumEnabled { get; set; }
+            public bool MaximumEnabled { get; set; }
+            public bool RestingPositionEnabled { get; set; }
+            public LimitParameter Minimum { get; set; }
+            public LimitParameter Maximum { get; set; }
+            public LimitParameter RestingPosition { get; set; }
+        }
+
+        private static JointRecord JR(string kind, double[] pb, double[] zb)
+        {
+            return new JointRecord { Name = "J", Kind = kind, A = CE("axis", "A:1", new double[3], new[] { 0.0, 0, 1 }), B = CE("axis", "B:1", pb, zb) };
+        }
+
+        private static void AssemblyJointMapTests()
+        {
+            var limits = new SyntheticConstraintLimits();
+            Check(RelationLimits.Read(limits, false) == null, "constraint without limits");
+            limits.MinimumEnabled = true;
+            limits.Minimum = new LimitParameter { Value = 0.5 };
+            RelationLimits read = RelationLimits.Read(limits, false);
+            Check(read.Min == 5 && read.Max == null && read.Rest == null, "constraint limit in mm, other ends off");
+            try { RelationLimits.Read(new object(), false); Check(false, "unknown limits refused"); }
+            catch (InvalidOperationException) { }
+
+            // As-built limits count from where the part stands.
+            var notes = new List<string>();
+            JointRecord slider = JR("slider", new double[] { 0, 0, 20 }, new[] { 0.0, 0, 1 });
+            slider.TravelLimits = new JArr(0.0, 30.0);
+            slider.Travel = 20;
+            JObj joint = JointCompatibility.Map(slider, notes);
+            Check(notes.Count == 0 && NearLimits(((JArr)joint.Get("limits"))[0], -20, 10), "slider limits from its place: " + W(joint));
+            slider = JR("slider", new double[] { 4, 0, -20 }, new[] { 0.0, 0, -1 });
+            slider.TravelLimits = new JArr(0.0, 30.0);
+            slider.Travel = 20;
+            joint = JointCompatibility.Map(slider, notes);
+            Check(notes.Count == 0 && NearLimits(((JArr)joint.Get("limits"))[0], -10, 20), "slider counting the other way, beside the axis: " + W(joint));
+            slider = JR("slider", new double[3], new[] { 0.0, 0, 1 });
+            slider.TravelLimits = new JArr(0.0, 30.0);
+            slider.Travel = 0;
+            joint = JointCompatibility.Map(slider, notes);
+            Check(notes.Count == 1 && ((JArr)joint.Get("limits"))[0] == null, "a direction that doesn't show is named");
+            JointRecord hinge = JR("revolute", new double[] { 0, 0, 7 }, new[] { 0.0, 0, -1 });
+            hinge.TurnLimits = new JArr(-90.0, 180.0);
+            hinge.Turn = 30;
+            hinge.AlignA = CE("axis", "A:1", new double[3], new[] { 1.0, 0, 0 });
+            hinge.AlignB = CE("axis", "B:1", new double[3], new[] { Math.Cos(Math.PI / 6), -Math.Sin(Math.PI / 6), 0 });
+            notes.Clear();
+            joint = JointCompatibility.Map(hinge, notes);
+            Check(notes.Count == 0 && NearLimits(((JArr)joint.Get("limits"))[0], -150, 120), "hinge limits turned: " + W(joint));
+            hinge.Turn = null;
+            JointCompatibility.Map(hinge, notes);
+            Check(notes.Count == 1 && notes[0].Contains("-90 to 180 degrees"), "unread position named with its limits");
+            hinge.Locked = true;
+            notes.Clear();
+            joint = JointCompatibility.Map(hinge, notes);
+            Check((string)joint.Get("type") == "rigid" && ((JArr)joint.Get("limits")).Count == 0 && notes.Count == 1, "locked joint is rigid, and named");
+            try { JointCompatibility.Map(JR("revolute", new double[] { 1, 0, 0 }, new[] { 0.0, 0, 1 }), notes); Check(false, "hinge off its axis refused"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("coaxial"), "hinge off its axis named"); }
+            JointRecord own = JR("rigid", new double[3], new[] { 0.0, 0, 1 });
+            own.A.Occurrence = ConstraintEntity.Design;
+            Check((string)((JObj)JointCompatibility.Map(own, notes).Get("a")).Get("occurrence") == "", "joint to the assembly's own geometry");
+        }
+
         private static void AssemblyJointTests()
         {
             var unlimited = new Inventor2016Limits();
@@ -85,12 +150,14 @@ namespace Dutchman.Export.Tests
                     JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { 0.0, 0, offset }, Dir = new[] { 0.0, 0, 2 }, Occurrence = "Block:2" }, kind);
                     JointCompatibility.CheckAsBuiltAxes(kind, a, b);
                 }
-                foreach (bool reversed in new[] { false, true })
-                {
-                    JObj b = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { reversed ? 0.0 : 1, 0, 0 }, Dir = new[] { 0.0, 0, reversed ? -1.0 : 1 }, Occurrence = "Block:2" }, kind);
-                    try { JointCompatibility.CheckAsBuiltAxes(kind, a, b); Check(false, "conflicting joint axes refused"); }
-                    catch (InvalidOperationException ex) { Check(ex.Message.Contains(kind), "axis refusal identifies joint kind"); }
-                }
+                // Two faces that meet point at each other; that is the same axis.
+                JointCompatibility.CheckAsBuiltAxes(kind, a, JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new double[3], Dir = new[] { 0.0, 0, -1 }, Occurrence = "Block:2" }, kind));
+                JObj tilted = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new double[3], Dir = new[] { 0.0, 1, 1 }, Occurrence = "Block:2" }, kind);
+                try { JointCompatibility.CheckAsBuiltAxes(kind, a, tilted); Check(false, "conflicting joint axes refused"); }
+                catch (InvalidOperationException ex) { Check(ex.Message.Contains(kind), "axis refusal identifies joint kind"); }
+                JObj beside = JointCompatibility.Frame(new ConstraintEntity { Kind = "axis", Point = new[] { 1.0, 0, 0 }, Dir = new[] { 0.0, 0, 1 }, Occurrence = "Block:2" }, kind);
+                try { JointCompatibility.CheckAsBuiltAxes(kind, a, beside); Check(kind == "slider", "only a slider may stand beside its axis"); }
+                catch (InvalidOperationException ex) { Check(kind == "cylindrical" && ex.Message.Contains("coaxial"), "cylinder off its axis named"); }
             }
             string missing = JointCompatibility.MissingPoint("planar face", "kPointIntent", "kCenterPointIntent");
             Check(missing.Contains("kCenterPointIntent") && missing.Contains("no exact"), "face centroid refused by enum without approximation");
@@ -393,6 +460,73 @@ namespace Dutchman.Export.Tests
         {
             public FlexibleMatrix Transformation { get; set; }
         }
+        private static JObj Part(string name, double shift, bool grounded)
+        {
+            return new JObj().Add("name", name).Add("suppressed", false).Add("grounded", grounded)
+                .Add("matrix_mm", new double[] { 1,0,0,shift, 0,1,0,0, 0,0,1,0 }).Add("document", "p");
+        }
+
+        private static JObj Sub(string name, double shift, bool grounded, params object[] children)
+        {
+            return new JObj().Add("name", name).Add("suppressed", false).Add("grounded", grounded)
+                .Add("matrix_mm", new double[] { 1,0,0,shift, 0,1,0,0, 0,0,1,0 }).Add("children", new JArr(children));
+        }
+
+        private static void AssemblyMembersTests()
+        {
+            JObj inFixed = Part("a:1", 1, false), inMoving = Part("a:1", 1, true), free = Part("b:1", 2, false),
+                flexHeld = Part("h:1", 0, true), flexFree = Part("f:1", 5, false), lost = Part("lost:1", 0, false);
+            lost = new JObj().Add("name", "lost:1").Add("suppressed", false).Add("grounded", false).Add("matrix_mm", lost.Get("matrix_mm"));
+            var tree = new JArr(Sub("Fixed:1", 100, true, inFixed), Sub("Moving:1", 10, false, inMoving, free),
+                Sub("Flex:1", 20, false, flexHeld, flexFree), Part("seed:1", 0, false), Part("copy:1", 50, false), lost,
+                new JObj().Add("name", "off:1").Add("suppressed", true));
+            var members = new AssemblyMembers(tree, path => path == "Flex:1");
+            Check((bool)inFixed.Get("grounded"), "a part of a grounded subassembly is fixed");
+            Check(!(bool)inMoving.Get("grounded"), "a part grounded in a moving subassembly is not");
+            Near(members.Stands("Moving:1/b:1")[3], 12, "part placed through its subassembly");
+            members.Follow("Pattern:1", "seed:1", "copy:1");
+            var joints = new JArr();
+            members.AddTies(joints);
+            Check(joints.Count == 2, "one tie for the rigid subassembly and one for the pattern copy: " + W(joints));
+            var names = new List<string>();
+            foreach (JObj joint in joints) names.Add((string)joint.Get("name"));
+            Check(names.Contains("Moving:1 (rigid)") && names.Contains("Pattern:1 (copy:1)"), "ties named: " + string.Join("|", names.ToArray()));
+
+            var on = CE("plane", "Moving:1", new double[3], new[] { 0.0, 0, 1 });
+            Check(members.Resolve(on) == null && on.Occurrence == "Moving:1/a:1", "a subassembly's own plane moves with its parts");
+            on.Occurrence = "Flex:1";
+            Check(members.Resolve(on) == null && on.Occurrence == "Flex:1/h:1", "a flexible subassembly's plane moves with its grounded part");
+            foreach (string gone in new[] { "lost:1", "off:1", "off:1/x:1", "never:1" })
+            {
+                on.Occurrence = gone;
+                string why = members.Resolve(on);
+                Check(why != null && why.Contains(gone), gone + " named");
+            }
+            on.Occurrence = "a:1"; on.PathUnread = true;
+            Check(members.Resolve(on) != null, "a name without its path is not guessed");
+
+            // Geometry read in a flexible subassembly's own document goes where this placement has the part.
+            var moved = CE("plane", "f:1", new double[] { 12, 3, 4 }, new[] { 1.0, 0, 0 });
+            moved.Placement = new double[] { 1,0,0,10, 0,1,0,0, 0,0,1,0 };
+            double[] resolved = { 0,-1,0,100, 1,0,0,0, 0,0,1,0 };
+            AssemblyPlacement.Relocate(moved, "Flex:1", path => path == "Flex:1/f:1" ? resolved : null);
+            Near(moved.Point[0], 97, "relocated X"); Near(moved.Point[1], 2, "relocated Y"); Near(moved.Point[2], 4, "relocated Z");
+            Near(moved.Dir[1], 1, "relocated direction");
+            Check(moved.Occurrence == "Flex:1/f:1", "relocated path");
+            moved = CE("plane", "f:1", new double[3], new[] { 1.0, 0, 0 });
+            AssemblyPlacement.Relocate(moved, "Flex:1", path => resolved);
+            Check(moved.Occurrence == null, "without the part's placement the operand is unknown");
+            Check(AssemblyPlacement.Place(resolved) == "at (100, 0, 0) mm", "place named");
+
+            Check(AssemblyRepresentation.Note("positional", "Open", new[] { "Open" }) == null, "a single representation needs no note");
+            string note = AssemblyRepresentation.Note("positional", "Open", new[] { "Master", "Open", "Closed" });
+            Check(note.Contains("Open") && note.Contains("Master, Closed"), "representations named: " + note);
+
+            var pairs = OccurrencePatternCompatibility.Copies(new IList<string>[] {
+                new[] { "s:1", "t:1" }, new[] { "s:2", "t:2" }, new[] { "s:3" }, new[] { "s:1", "t:4" } });
+            Check(pairs.Count == 3 && pairs[1].Key == "t:1" && pairs[1].Value == "t:2" && pairs[2].Value == "t:4", "pattern copies paired by place");
+        }
+
         private static void FlexiblePlacementTests()
         {
             // Two proxies of the same native child, resolved differently by Inventor.
@@ -436,6 +570,7 @@ namespace Dutchman.Export.Tests
             AssemblyVolume.Validate(docs, items, 2000.1);
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
             catch (InvalidOperationException ex) { Check(ex.Message.Contains("2000.000000") && ex.Message.Contains("3000.000000"), "volume refusal includes both rounded totals"); }
+            AssemblyVolume.Validate(docs, new JArr(leaf, new JObj().Add("name", "S:1").Add("children", new JArr(leaf))), 1000, new[] { "S:1/P:1" });
             leaf.Add("visible", false);
             AssemblyVolume.Validate(docs, items, 2000); // a hidden occurrence still counts toward mass; visibility does not remove geometry
 
@@ -1945,62 +2080,226 @@ namespace Dutchman.Export.Tests
             return new ConstraintRecord { Name = name, Type = type, A = a, B = b };
         }
 
+        // B's frame seen from A's for the joint's own numbers, as SolidCraft's joints.rs works it out
+        // (motion, then flip_of, then tail), against where the two frames of the joint really are. No gap
+        // means that solving the joint moves nothing.
+        private static double JointGap(JObj joint)
+        {
+            string type = (string)joint.Get("type");
+            JObj a = (JObj)joint.Get("a"), b = (JObj)joint.Get("b");
+            if (Object.Equals(joint.Get("as_built"), true)) return 0; // both sides hold side A's frame
+            Func<JObj, string, double[]> read = delegate(JObj side, string key) {
+                JArr v = (JArr)side.Get(key);
+                return new[] { (double)v[0], (double)v[1], (double)v[2] };
+            };
+            double[] x = read(a, "x"), z = read(a, "z"), y = ConstraintMapper.Cross(z, x), p = read(a, "point");
+            var values = new double[5];
+            JArr given = joint.Get("values") as JArr;
+            for (int i = 0; given != null && i < given.Count; i++) values[i] = Convert.ToDouble(given[i]);
+            double turn = 0, sx = 0, sy = 0, sz = Convert.ToDouble(joint.Get("offset"));
+            if (type == "revolute") turn = values[0];
+            else if (type == "slider") sz += values[0];
+            else if (type == "cylindrical") { turn = values[0]; sz += values[1]; }
+            else if (type == "planar") { sx = values[0]; sy = values[1]; turn = values[2]; }
+            else if (type == "parallel") { sx = values[0]; sy = values[1]; sz += values[2]; turn = values[3]; }
+            double t = turn * Math.PI / 180, tilt = Convert.ToDouble(joint.Get("angle")) * Math.PI / 180;
+            if (type != "angle") { t += tilt; tilt = 0; }
+            double[] u = new double[3], w = new double[3];
+            for (int i = 0; i < 3; i++)
+            {
+                double tx = Math.Cos(t) * x[i] + Math.Sin(t) * y[i], ty = -Math.Sin(t) * x[i] + Math.Cos(t) * y[i], tz = z[i];
+                if (!(bool)joint.Get("flip")) { ty = -ty; tz = -tz; }
+                u[i] = tx;
+                w[i] = tz;
+                if (type == "angle") w[i] = -Math.Sin(tilt) * ty + Math.Cos(tilt) * tz;
+                if (type == "line_on_plane") { u[i] = -tz; w[i] = tx; }
+            }
+            double[] bx = read(b, "x"), bz = read(b, "z"), bp = read(b, "point");
+            double worst = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                worst = Math.Max(worst, Math.Abs(p[i] + sx * x[i] + sy * y[i] + sz * z[i] - bp[i]));
+                worst = Math.Max(worst, Math.Max(Math.Abs(u[i] - bx[i]), Math.Abs(w[i] - bz[i])));
+            }
+            return worst;
+        }
+
+        private static JObj MapOne(string what, string type, params ConstraintRecord[] records)
+        {
+            var joints = new JArr(); var refusals = new List<string>();
+            ConstraintMapper.Map(records, joints, refusals);
+            Check(joints.Count == 1 && refusals.Count == 0, what + " maps to one joint: " + W(joints) + string.Join("|", refusals.ToArray()));
+            if (joints.Count == 0) return new JObj();
+            JObj joint = (JObj)joints[0];
+            Check((string)joint.Get("type") == type, what + " is " + type + ": " + W(joint));
+            Check(JointGap(joint) < 1e-9, what + " moves nothing: " + JointGap(joint) + " " + W(joint));
+            return joint;
+        }
+
+        private static string RefuseOne(string what, ConstraintRecord record)
+        {
+            var joints = new JArr(); var refusals = new List<string>();
+            ConstraintMapper.Map(new[] { record }, joints, refusals);
+            Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith(record.Name + ":"), what + " refused by name");
+            return refusals.Count == 0 ? "" : refusals[0];
+        }
+
+        private static bool NearLimits(object limits, double low, double high)
+        {
+            JArr pair = limits as JArr;
+            return pair != null && Math.Abs((double)pair[0] - low) < 1e-6 && Math.Abs((double)pair[1] - high) < 1e-6;
+        }
+
         private static void ConstraintMapperTests()
         {
-            double[] o = { 0, 0, 0 }, z = { 0, 0, 1 }, x = { 1, 0, 0 };
-            // Mate plane/plane -> planar, as-built.
-            var joints = new JArr(); var refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("M1", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", new double[] { 0, 0, 5 }, z)) }, joints, refusals);
-            string j = W(joints);
-            Check(refusals.Count == 0 && j.Contains("\"type\":\"planar\"") && j.Contains("\"as_built\":true") && j.Contains("\"occurrence\":\"B:1\""), "mate planes: " + j + string.Join(";", refusals.ToArray()));
-            // Flush with tilted plane refused by name.
-            joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("F1", "Flush", CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
-            Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("F1:"), "non-parallel flush refused by name");
-            // Insert coaxial -> revolute; offset axes refused.
-            joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("I1", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 9 }, z)) }, joints, refusals);
-            Check(W(joints).Contains("\"type\":\"revolute\""), "insert -> revolute: " + W(joints));
-            joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("I2", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 1, 0, 0 }, z)) }, joints, refusals);
-            Check(joints.Count == 0 && refusals[0].StartsWith("I2:"), "non-coaxial insert refused");
-            // Mate axes -> cylindrical; mate points -> ball.
-            joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("C1", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", o, new double[] { 0, 0, -1 })),
-                                         CR("P1", "Mate", CE("point", "A:1", o, null), CE("point", "C:1", o, null)) }, joints, refusals);
-            j = W(joints);
-            Check(j.Contains("\"type\":\"cylindrical\"") && j.Contains("\"type\":\"ball\""), "axes and points: " + j);
-            // Cylinder + perpendicular plane mate on the same pair -> revolute.
-            joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("C2", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", o, z)),
-                                         CR("M2", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
-            Check(joints.Count == 1 && W(joints).Contains("\"type\":\"revolute\""), "cylinder + plane -> revolute: " + W(joints));
-            // Two plane mates on one pair do not combine: refused naming both.
+            double[] o = { 0, 0, 0 }, z = { 0, 0, 1 }, x = { 1, 0, 0 }, down = { 0, 0, -1 }, skew = { 1, 2, 3 };
+            double[] sixty = { Math.Sin(Math.PI / 3), 0, 0.5 };
+
+            // Faces: the gap and the facing are measured, whatever the name says.
+            ConstraintRecord faces = CR("M1", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", new double[] { 40, 7, 5 }, down));
+            faces.Value = 5;
+            JObj joint = MapOne("mate of two faces", "planar", faces);
+            Near((double)joint.Get("offset"), 5, "mate gap");
+            Check(!(bool)joint.Get("flip"), "mate faces against each other");
+            Check((string)((JObj)joint.Get("b")).Get("occurrence") == "B:1", "side B keeps its part");
+            joint = MapOne("flush of two faces", "planar", CR("F0", "Flush", CE("plane", "A:1", skew, skew), CE("plane", "B:1", new double[] { 4, -7, 9 }, skew)));
+            Check((bool)joint.Get("flip"), "flush faces the same way");
+            faces = CR("M9", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", new double[] { 0, 0, 5 }, down));
+            faces.Value = 8;
+            Check(RefuseOne("a mate its parts don't meet", faces).Contains("moves"), "refusal says why the mate is left out");
+            RefuseOne("non-parallel flush", CR("F1", "Flush", CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)));
+            joint = MapOne("mate to the assembly's own plane", "planar", CR("M8", "Mate", CE("plane", "", o, z), CE("plane", "B:1", o, z)));
+            Check((string)((JObj)joint.Get("a")).Get("occurrence") == "", "the design's own plane has no part");
+
+            // A limited gap: its third value, with limits in Inventor's direction.
+            faces = CR("L1", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", new double[] { 3, 4, -5 }, down));
+            faces.Value = 5;
+            faces.Limits = new RelationLimits { Min = 2, Max = 12 };
+            joint = MapOne("limited mate", "parallel", faces);
+            Near((double)((JArr)joint.Get("values"))[2], -5, "limited gap counts along side A's normal");
+            Check(NearLimits(((JArr)joint.Get("limits"))[2], -12, -2), "limits turned with the gap: " + W(joint));
+            faces.Limits = new RelationLimits { Min = 2 };
+            Check(RefuseOne("one-sided limit", faces).Contains("one side only"), "one-sided limit named");
+            // At zero the direction is unknown: no limits, and a note with both.
+            var notes = new List<string>(); var joints = new JArr(); var refusals = new List<string>();
+            faces = CR("L2", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", o, down));
+            faces.Value = 0;
+            faces.Limits = new RelationLimits { Min = 0, Max = 12, Rest = 3 };
+            ConstraintMapper.Map(new[] { faces }, joints, refusals, notes);
+            Check(joints.Count == 1 && ((JArr)((JObj)joints[0]).Get("limits"))[2] == null, "a direction that doesn't show gives no limits");
+            Check(notes.Count == 2 && notes[0].Contains("0 to 12 mm") && notes[1].Contains("rest position"), "limits and rest position named: " + string.Join("|", notes.ToArray()));
+
+            // Insert: the gap is the hinge's own offset.
+            joint = MapOne("insert", "revolute", CR("I1", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 9 }, down)));
+            Near((double)joint.Get("offset"), 9, "insert gap");
+            var locked = CR("I3", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", o, z));
+            locked.LockRotation = true;
+            MapOne("insert with its rotation locked", "rigid", locked);
+            var travel = CR("I4", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 4 }, down));
+            travel.Value = 4;
+            travel.Limits = new RelationLimits { Min = 0, Max = 10 };
+            joint = MapOne("limited insert", "cylindrical", travel);
+            Check(NearLimits(((JArr)joint.Get("limits"))[1], 0, 10), "insert limits on the travel: " + W(joint));
+            RefuseOne("non-coaxial insert", CR("I2", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", x, z)));
+
+            // Axes, points, and the relations between unlike operands, in both orders.
+            MapOne("axes", "cylindrical", CR("C1", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", o, down)));
+            MapOne("points", "ball", CR("P1", "Mate", CE("point", "A:1", skew, null), CE("point", "C:1", skew, null)));
+            MapOne("sphere centres", "ball", CR("P2", "Mate", CE("sphere", "A:1", skew, null), CE("point", "C:1", skew, null)));
+            foreach (bool swapped in new[] { false, true })
+            {
+                ConstraintEntity plane = CE("plane", "A:1", o, z), point = CE("point", "B:1", new double[] { 3, 4, 5 }, null),
+                    line = CE("axis", "B:1", new double[] { 3, 4, -6 }, x);
+                joint = MapOne("point on plane", "point_on_plane", swapped ? CR("PP", "Mate", point, plane) : CR("PP", "Mate", plane, point));
+                Near((double)joint.Get("offset"), 5, "point height");
+                Check((string)((JObj)joint.Get("a")).Get("occurrence") == "A:1", "the plane is side A");
+                joint = MapOne("line on plane", "line_on_plane", swapped ? CR("LP", "Mate", line, plane) : CR("LP", "Mate", plane, line));
+                Near((double)joint.Get("offset"), -6, "line height");
+                var axis = CE("axis", "A:1", new double[] { 3, 4, 0 }, z);
+                joint = MapOne("point on line", "point_on_line", swapped ? CR("PL", "Mate", point, axis) : CR("PL", "Mate", axis, point));
+                Check((string)((JObj)joint.Get("a")).Get("occurrence") == "A:1", "the line is side A");
+            }
+            RefuseOne("line that crosses the plane", CR("LX", "Mate", CE("plane", "A:1", o, z), CE("axis", "B:1", o, z)));
+            RefuseOne("points apart", CR("PX", "Mate", CE("point", "A:1", o, null), CE("point", "B:1", x, null)));
+
+            // Tangent: a cylinder or a sphere on a plane, on either side of it, touching.
+            foreach (string round in new[] { "axis", "sphere" })
+                foreach (double height in new[] { 5.0, -5.0, 6.0 })
+                {
+                    ConstraintEntity ball = CE(round, "B:1", new double[] { 9, 2, height }, round == "axis" ? x : null);
+                    ball.Radius = 5;
+                    var touch = CR("Tg", "Tangent", CE("plane", "A:1", o, z), ball);
+                    if (height == 6) Check(RefuseOne(round + " off the plane", touch).Contains("don't touch"), "tangent without contact named");
+                    else Near((double)MapOne(round + " on the plane", round == "axis" ? "line_on_plane" : "point_on_plane", touch).Get("offset"), height, "tangent height");
+                }
+            string tangent = RefuseOne("two cylinders", CR("Tc", "Tangent", CE("axis", "A:1", o, z), CE("axis", "B:1", x, z)));
+            Check(tangent.Contains("inside/outside") && tangent.Contains("no tangent joint relation"), "tangent refusal says what is missing");
+
+            // Angle: the measured one, from whichever side Inventor counts.
+            foreach (string solution in new[] { "kDirectedSolution", "kUndirectedSolution", "kReferenceVectorSolution", "future-solution", null, "" })
+                foreach (double stated in new[] { 60.0, -60, 300, 120, 420 })
+                {
+                    var angle = CR("An", "Angle", CE("plane", "A:1", o, z), CE("plane", "B:1", skew, sixty));
+                    angle.AngleSolutionType = solution;
+                    angle.Value = stated;
+                    joints = new JArr(); notes = new List<string>();
+                    joint = MapOne("angle " + stated, "angle", angle);
+                    Near((double)joint.Get("angle"), stated == 120 ? 120 : 60, "angle as Inventor shows it");
+                    ConstraintMapper.Map(new[] { angle }, joints, refusals, notes);
+                    bool plain = solution != null && solution.IndexOf("directed", StringComparison.OrdinalIgnoreCase) >= 0;
+                    Check(notes.Count == (plain ? 0 : 1), "a side that isn't kept is named for " + solution);
+                }
+            var tilt = CR("A0", "Angle", CE("plane", "A:1", o, z), CE("plane", "B:1", o, down));
+            tilt.AngleSolutionType = "kDirectedSolution";
+            tilt.Value = 180;
+            MapOne("a straight angle", "parallel", tilt);
+            tilt.Value = 90;
+            Check(RefuseOne("an angle its parts don't have", tilt).Contains("moves"), "wrong angle named");
+            tilt = CR("A1", "Angle", CE("plane", "A:1", o, z), CE("plane", "B:1", o, sixty));
+            tilt.Limits = new RelationLimits { Min = 0, Max = 90 };
+            Check(RefuseOne("a limited angle without a hinge", tilt).Contains("no hinge"), "limited angle named");
+
+            // A cylinder and a face square to it are one hinge; a limited angle about it limits its turn.
+            joint = MapOne("cylinder and face", "revolute",
+                CR("C2", "Mate", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 33 }, z)),
+                CR("M2", "Mate", CE("plane", "B:1", new double[] { 8, 0, 7 }, z), CE("plane", "A:1", new double[] { 0, 6, 4 }, down)));
+            Near(Math.Abs((double)joint.Get("offset")), 3, "hinge gap from the faces");
+            foreach (double sign in new[] { 1.0, -1.0 })
+            {
+                double[] opened = { Math.Cos(Math.PI / 6), sign * Math.Sin(Math.PI / 6), 0 };
+                var turn = CR("A2", "Angle", CE("plane", "A:1", o, x), CE("plane", "B:1", o, opened));
+                turn.Value = 30;
+                turn.Limits = new RelationLimits { Min = 10, Max = 100 };
+                joint = MapOne("limited hinge", "revolute", CR("I5", "Insert", CE("axis", "A:1", o, z), CE("axis", "B:1", new double[] { 0, 0, 2 }, down)), turn);
+                Near((double)((JArr)joint.Get("values"))[0], 30 * sign, "hinge stands at its angle");
+                Check(NearLimits(((JArr)joint.Get("limits"))[0], sign > 0 ? 10 : -100, sign > 0 ? 100 : -10), "hinge limits: " + W(joint));
+            }
+
+            // Several constraints between two parts add up, one by one.
             joints = new JArr(); refusals = new List<string>();
             ConstraintMapper.Map(new[] { CR("M3", "Mate", CE("plane", "A:1", o, z), CE("plane", "B:1", o, z)),
                                          CR("M4", "Mate", CE("plane", "A:1", o, x), CE("plane", "B:1", o, x)) }, joints, refusals);
-            Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].Contains("M3") && refusals[0].Contains("M4"), "uncombinable pair refused naming both");
-            // Angle, Tangent, others refused by name even with unread operands.
+            Check(joints.Count == 2 && refusals.Count == 0, "two face mates on one pair both come over");
+
+            // Kinds without a counterpart, and operands that couldn't be read.
             joints = new JArr(); refusals = new List<string>();
-            ConstraintMapper.Map(new[] { CR("An", "Angle", null, null), CR("Tg", "Tangent", null, null), CR("Tr", "Transitional", null, null),
-                                         CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
-            Check(joints.Count == 0 && refusals.Count == 4 && refusals[0].StartsWith("An:") && refusals[1].StartsWith("Tg:") && refusals[0].Contains("suppress") && refusals[1].Contains("suppress")
-                && refusals[2].Contains("Transitional") && refusals[3].Contains("top-level"), "unsupported refused by name: " + string.Join("|", refusals.ToArray()));
-            // Readable operands must not turn unsupported relations into rigid joints.
-            foreach (string relation in new[] { "Angle", "Tangent" })
-            {
-                joints = new JArr(); refusals = new List<string>();
-                ConstraintMapper.Map(new[] { CR("Relation", relation,
-                    CE("plane", "A:1", o, z), CE("plane", "B:1", o, x)) }, joints, refusals);
-                Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("Relation:"),
-                    relation + " with readable operands stays a named refusal");
-                if (relation == "Tangent")
-                    Check(refusals[0].Contains("surface contact") && refusals[0].Contains("inside/outside")
-                        && refusals[0].Contains("no tangent joint relation"), "tangent refusal identifies missing contact semantics");
-                if (relation == "Angle")
-                    Check(refusals[0].Contains("reference vector") && refusals[0].Contains("directed/undirected"),
-                        "angle refusal identifies missing orientation semantics");
-            }
+            var ratio = CR("Rr", "RotateRotate", null, null);
+            ratio.Detail = "2 ratio";
+            ConstraintMapper.Map(new[] { CR("Aq", "Angle", null, null), CR("Tr", "Transitional", null, null), ratio, CR("Rt", "RotateTranslate", null, null),
+                                         CR("Sy", "AssemblySymmetry", null, null), CR("Un", "Future", null, null),
+                                         CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)),
+                                         CR("Se", "Mate", CE("plane", "B:1", o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
+            string[] starts = { "Aq", "Tr", "Rr", "Rt", "Sy", "Un", "Ng", "Se" };
+            Check(joints.Count == 0 && refusals.Count == starts.Length, "nothing guessed: " + string.Join("|", refusals.ToArray()));
+            for (int i = 0; i < Math.Min(starts.Length, refusals.Count); i++) Check(refusals[i].StartsWith(starts[i] + ":"), starts[i] + " named");
+            Check(refusals.Count > 2 && refusals[2].Contains("2 ratio"), "rotation ratio named");
+
+            // Which way a number counts.
+            Check(Sense.Of(5, 0, 20, null, 0, 1e-4).Sign == 1 && Sense.Of(-5, 0, 20, null, 0, 1e-4).Sign == -1, "limits show the direction");
+            Check(Sense.Of(5, -10, 20, -5, 0, 1e-4).Sign == -1, "the stated value shows the direction");
+            Check(Sense.Of(5, -10, 20, null, 0, 1e-4).Sign == 0 && Sense.Of(50, 0, 20, null, 0, 1e-4).Sign == 0, "no evidence, no direction");
+            Near(Sense.Of(-90, 200, 300, null, 360, 1e-3).Value, 270, "a turn moved into its limits");
+
             // Two rigid levels: rotate about Z, then about Y, with translations in mm.
             double[] outer = { 0,-1,0,100, 1,0,0,20, 0,0,1,30 };
             double[] inner = { 0,0,1,10, 0,1,0,5, -1,0,0,2 };
@@ -2015,25 +2314,11 @@ namespace Dutchman.Export.Tests
             Near(a.Dir[0], 0, "nested normal X");
             Near(a.Dir[1], 1, "nested normal Y without translation");
             Near(a.Dir[2], 0, "nested normal Z");
-            joints = new JArr(); refusals.Clear();
+            joints = new JArr(); refusals = new List<string>();
             ConstraintMapper.Map(new[] { CR("outer/inner/Mate:1", "Mate", a, b) }, joints, refusals);
             Check(joints.Count == 1 && refusals.Count == 0, "nested rigid mate maps");
             Check(a.Occurrence == "outer/inner/block", "nested mate occurrence path");
 
-            foreach (string solution in new[] { "kDirectedSolution", "kUndirectedSolution", "kReferenceVectorSolution", "future-solution", null, "" })
-            {
-                foreach (bool readable in new[] { false, true })
-                {
-                    var angle = CR("SyntheticAngle", "Angle", readable ? CE("plane", "A:1", o, z) : null,
-                        readable ? CE("plane", "B:1", o, x) : null);
-                    angle.AngleSolutionType = solution;
-                    joints = new JArr(); refusals = new List<string>();
-                    ConstraintMapper.Map(new[] { angle }, joints, refusals);
-                    Check(joints.Count == 0 && refusals.Count == 1 && refusals[0].StartsWith("SyntheticAngle:")
-                        && refusals[0].Contains(String.IsNullOrEmpty(solution) ? "unreadable SolutionType" : solution),
-                        "angle refusal retains solution type without requiring operands");
-                }
-            }
             // The frame is orthonormal.
             double[] px = ConstraintMapper.Perpendicular(ConstraintMapper.Unit(new double[] { 1, 2, 3 }));
             Near(px[0] * 1 + px[1] * 2 + px[2] * 3, 0, "perpendicular frame x");
@@ -2620,6 +2905,8 @@ namespace Dutchman.Export.Tests
             FlexiblePlacementTests();
             ConstraintMapperTests();
             AssemblyJointTests();
+            AssemblyJointMapTests();
+            AssemblyMembersTests();
             StoredBodyTransferTests();
             StoredShapeTests();
             StoredFallbackTests();
