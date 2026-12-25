@@ -116,6 +116,12 @@
           "items": {
             "$ref": "#/$defs/assemblyJoint"
           }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assemblyLink"
+          }
         }
       },
       "additionalProperties": false
@@ -2087,6 +2093,49 @@
           },
           "minItems": 3,
           "maxItems": 3
+        }
+      },
+      "additionalProperties": false
+    },
+    "assemblyLink": {
+      "type": "object",
+      "description": "One value of joint b follows one of joint a: b = ratio * a + offset, in degrees and mm.",
+      "required": [
+        "name",
+        "a",
+        "ia",
+        "b",
+        "ib",
+        "ratio",
+        "offset"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "a": {
+          "type": "string",
+          "description": "The driving joint, by name."
+        },
+        "ia": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Which of its values drives, counted from zero."
+        },
+        "b": {
+          "type": "string",
+          "description": "The driven joint, by name."
+        },
+        "ib": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Which of its values follows, counted from zero."
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
         }
       },
       "additionalProperties": false

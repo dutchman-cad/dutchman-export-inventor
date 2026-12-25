@@ -13,6 +13,7 @@ namespace Dutchman.Export.Inv
         private readonly Dictionary<string, string> keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly JArr refusals = new JArr();
         private readonly JArr joints = new JArr();
+        private readonly JArr links = new JArr();
         private readonly JArr notes = new JArr();
         private readonly List<Relation> relations = new List<Relation>();
         private readonly List<PatternCopy> copies = new List<PatternCopy>();
@@ -63,7 +64,7 @@ namespace Dutchman.Export.Inv
                 catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
                 var bodies = new JArr(body);
                 return ModelBuilder.Root("", doc.DisplayName, new JArr(), new JArr(), bodies, new List<string>(), new JArr())
-                    .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("notes", notes).Add("joints", joints));
+                    .Add("assembly", new JObj().Add("documents", documents).Add("occurrences", occurrences).Add("refusals", refusals).Add("notes", notes).Add("joints", joints).Add("links", links));
             }
             catch (Exception ex) { throw new InvalidOperationException("Assembly extraction: " + operation + ": " + ex.Message, ex); }
         }
@@ -101,6 +102,7 @@ namespace Dutchman.Export.Inv
                 catch (InvalidOperationException ex) { refused.Add(name + ex.Message); }
             }
             ConstraintMapper.Map(constraints, joints, refused, said);
+            MotionLinks.Map(constraints, joints, members.Fixed, links, refused);
             foreach (PatternCopy copy in copies) members.Follow(copy.Pattern, copy.Seed, copy.Copy);
             members.AddTies(joints);
             if (limitsUnread.Count > 0)
@@ -149,8 +151,19 @@ namespace Dutchman.Export.Inv
         private ConstraintRecord ReadConstraint(AssemblyConstraint c, bool placed)
         {
             var r = new ConstraintRecord { Name = c.Name, Type = TypeName(c) };
-            if (r.Type == "RotateRotate") { r.Detail = ReadDetail(c, "ratio", 1, "Ratio"); return r; }
-            if (r.Type == "RotateTranslate") { r.Detail = ReadDetail(c, "mm for each turn", 10, "Distance", "Ratio"); return r; }
+            if (MotionLinks.Handles(r))
+            {
+                // Which way the second part moves (SameWay) has no confirmed reading yet, so it stays unknown.
+                r.Ratio = r.Type == "RotateRotate" ? ReadNumber(c, 1, "Ratio") : ReadNumber(c, 10, "Distance");
+                try
+                {
+                    dynamic pair = c;
+                    r.A = Entity((object)pair.EntityOne, placed);
+                    r.B = Entity((object)pair.EntityTwo, placed);
+                }
+                catch (Exception ex) { if (!Unreadable(ex)) throw; }
+                return r;
+            }
             bool angular = r.Type == "Angle";
             if (!angular && r.Type != "Mate" && r.Type != "Flush" && r.Type != "Insert" && r.Type != "Tangent") return r; // the mapper refuses these by name
             if (angular)
@@ -205,12 +218,6 @@ namespace Dutchman.Export.Inv
                 return Double.IsNaN(number) || Double.IsInfinity(number) ? (double?)null : number;
             }
             catch (Exception) { return null; }
-        }
-
-        private static string ReadDetail(object source, string unit, double scale, params string[] names)
-        {
-            double? value = ReadNumber(source, scale, names);
-            return value == null ? null : value.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + " " + unit;
         }
 
         private static double[] Pt(dynamic p) { return new[] { (double)p.X * 10, (double)p.Y * 10, (double)p.Z * 10 }; }
@@ -369,7 +376,7 @@ namespace Dutchman.Export.Inv
             {
                 dynamic owner = def;
                 foreach (dynamic feature in owner.Features)
-                    if (!feature.Suppressed) refusals.Add(AssemblyFeature.Refusal(path, (string)feature.Name));
+                    if (!feature.Suppressed) refusals.Add(AssemblyFeature.Refusal(path, (string)feature.Name, Participants((object)feature)));
             }
             catch (Exception ex)
             {
@@ -502,6 +509,19 @@ namespace Dutchman.Export.Inv
                 item.Add("document", key);
             }
             return result;
+        }
+
+        // The components an assembly feature cuts, by name. They only make the note clearer, so unread is empty.
+        private static List<string> Participants(object feature)
+        {
+            var names = new List<string>();
+            try
+            {
+                foreach (object part in (System.Collections.IEnumerable)EdgeCompatibility.Property(feature, "Participants"))
+                    names.Add((string)EdgeCompatibility.Property(part, "Name"));
+            }
+            catch (Exception) { }
+            return names;
         }
 
         // Names a component whose file is missing or can't be opened, with the file and the place it leaves empty.

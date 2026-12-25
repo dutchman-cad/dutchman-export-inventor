@@ -73,8 +73,16 @@ namespace Dutchman.Export
         public RelationLimits Limits;
         /// <summary>An Insert whose rotation is locked.</summary>
         public bool LockRotation;
-        /// <summary>What a refusal adds for a kind that is only named, such as a rotation ratio.</summary>
-        public string Detail;
+        /// <summary>
+        /// A rotation constraint's number: turns of the second part for each turn of the first, or mm of travel for
+        /// each turn. Null when it could not be read.
+        /// </summary>
+        public double? Ratio;
+        /// <summary>
+        /// Whether both parts of a rotation constraint move along the directions of their operands, or one of them
+        /// against. Null while that is not known; the constraint is then named, not guessed.
+        /// </summary>
+        public bool? SameWay;
     }
 
     /// <summary>Which way Inventor's number counts, told from where the parts stand.</summary>
@@ -145,6 +153,7 @@ namespace Dutchman.Export
             var groups = new Dictionary<string, List<ConstraintRecord>>();
             foreach (ConstraintRecord r in records)
             {
+                if (MotionLinks.Handles(r)) continue; // they tie joints, which have to be there first
                 string why = UnsupportedType(r) ?? Operands(r);
                 if (why != null) { refusals.Add(r.Name + ": " + r.Type + " constraint " + why); continue; }
                 string a = r.A.Occurrence, b = r.B.Occurrence;
@@ -159,18 +168,11 @@ namespace Dutchman.Export
         /// <summary>Why a kind has no counterpart, or null for one that is mapped from its operands.</summary>
         private static string UnsupportedType(ConstraintRecord r)
         {
-            string detail = String.IsNullOrEmpty(r.Detail) ? "" : " (" + r.Detail + ")";
             switch (r.Type)
             {
                 case "Mate": case "Flush": case "Insert": case "Angle": case "Tangent": return null;
                 case "Transitional":
-                    return "is not supported: SolidCraft has no relation that keeps a face in contact with a chain of faces" + detail;
-                case "RotateRotate":
-                    return "is not supported yet: which way the second part turns is not known here" + detail
-                        + "; tie the two hinges in SolidCraft with a motion link";
-                case "RotateTranslate":
-                    return "is not supported yet: which way the second part travels is not known here" + detail
-                        + "; tie the hinge and the slider in SolidCraft with a motion link";
+                    return "is not supported: SolidCraft has no relation that keeps a face in contact with a chain of faces";
             }
             if (r.Type != null && r.Type.IndexOf("Symmetr", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "is not supported: SolidCraft has no relation that mirrors one part's place across a plane";
@@ -559,6 +561,113 @@ namespace Dutchman.Export
             double s = 0;
             for (int i = 0; i < 3; i++) s += (p[i] - q[i]) * (p[i] - q[i]);
             return Math.Sqrt(s);
+        }
+    }
+
+    /// <summary>
+    /// Rotation and rotation-translation constraints. They hold no part in place: they tie the turn of one part to
+    /// the turn or travel of another. SolidCraft ties the values of two joints instead (joint.motion_link), so each
+    /// part needs one exported joint about the constraint's axis.
+    /// </summary>
+    public static class MotionLinks
+    {
+        private sealed class Channel
+        {
+            public string Joint;
+            public int Index;
+            public double Value;
+            public int Sign; // 1 when the part moves along its operand's direction as the value grows
+        }
+
+        public static bool Handles(ConstraintRecord r) { return r.Type == "RotateRotate" || r.Type == "RotateTranslate"; }
+
+        /// <summary><paramref name="isFixed"/> says whether a part stands still in the whole assembly.</summary>
+        public static void Map(IList<ConstraintRecord> records, JArr joints, Func<string, bool> isFixed, JArr links, IList<string> refusals)
+        {
+            foreach (ConstraintRecord r in records)
+            {
+                if (!Handles(r)) continue;
+                string why;
+                JObj link = One(r, joints, isFixed, out why);
+                if (link != null) links.Add(link);
+                else refusals.Add(r.Name + ": " + r.Type + " constraint " + why);
+            }
+        }
+
+        private static JObj One(ConstraintRecord r, JArr joints, Func<string, bool> isFixed, out string why)
+        {
+            bool travels = r.Type == "RotateTranslate";
+            string number = r.Ratio == null ? "its ratio could not be read"
+                : r.Ratio.Value.ToString("0.####", CultureInfo.InvariantCulture) + (travels ? " mm for each turn" : " turns for each turn");
+            if (r.A == null || r.B == null || r.A.Occurrence == null || r.B.Occurrence == null || r.A.Dir == null || r.B.Dir == null)
+            {
+                why = "has an operand without a readable axis (" + number + ")";
+                return null;
+            }
+            Channel a = Find(r.A, false, joints, isFixed, out why);
+            Channel b = a == null ? null : Find(r.B, travels, joints, isFixed, out why);
+            if (b == null) { why += " (" + number + ")"; return null; }
+            if (r.Ratio == null) { why = "is left out: " + number; return null; }
+            if (a.Joint == b.Joint) { why = "ties a joint to itself (" + number + ")"; return null; }
+            if (r.SameWay == null)
+            {
+                why = "is left out, because which way the second part moves is not known here (" + number
+                    + "); in SolidCraft, add a motion link from " + a.Joint + " to " + b.Joint;
+                return null;
+            }
+            why = null;
+            // SolidCraft takes b's units for each of a's, and a turn is counted in degrees.
+            double ratio = (travels ? r.Ratio.Value / 360 : r.Ratio.Value) * a.Sign * b.Sign * (r.SameWay.Value ? 1 : -1);
+            return new JObj().Add("name", r.Name).Add("a", a.Joint).Add("ia", a.Index).Add("b", b.Joint).Add("ib", b.Index)
+                .Add("ratio", ratio).Add("offset", b.Value - ratio * a.Value);
+        }
+
+        private static Channel Find(ConstraintEntity part, bool travels, JArr joints, Func<string, bool> isFixed, out string why)
+        {
+            Channel found = null;
+            var names = new HashSet<string>();
+            var twice = new HashSet<string>();
+            foreach (JObj joint in joints)
+            {
+                string name = (string)joint.Get("name"), type = (string)joint.Get("type");
+                if (!names.Add(name)) twice.Add(name);
+                bool one = type == (travels ? "slider" : "revolute");
+                if (!one && type != "cylindrical") continue;
+                JObj a = (JObj)joint.Get("a"), b = (JObj)joint.Get("b");
+                bool onA = (string)a.Get("occurrence") == part.Occurrence, onB = (string)b.Get("occurrence") == part.Occurrence;
+                if (!onA && !onB) continue;
+                string other = (string)(onA ? b : a).Get("occurrence");
+                if (other != ConstraintEntity.Design && !isFixed(other)) continue; // its value is not the part's own motion
+                double[] z = Three(a.Get("z")), p = Three(a.Get("point"));
+                if (!ConstraintMapper.Parallel(z, part.Dir)) continue;
+                if (!travels && !OnAxis(p, z, part.Point)) continue;
+                if (found != null) { why = "is on " + part.Occurrence + ", which has more than one joint about that axis"; return null; }
+                int index = !one && travels ? 1 : 0;
+                JArr values = joint.Get("values") as JArr;
+                found = new Channel { Joint = name, Index = index, Value = values == null ? 0 : Convert.ToDouble(values[index]),
+                    Sign = (ConstraintMapper.Dot(z, part.Dir) > 0 ? 1 : -1) * (onB ? 1 : -1) };
+            }
+            why = null;
+            if (found == null)
+                why = "needs " + part.Occurrence + " to have an exported joint to a fixed part, " + (travels ? "sliding along" : "turning about") + " that axis";
+            else if (twice.Contains(found.Joint)) { why = "is on the joint " + found.Joint + ", whose name another joint has as well"; found = null; }
+            return found;
+        }
+
+        private static bool OnAxis(double[] p, double[] z, double[] point)
+        {
+            if (point == null) return false;
+            double along = ConstraintMapper.Along(p, point, z), sum = 0;
+            for (int i = 0; i < 3; i++) { double d = point[i] - p[i] - along * z[i]; sum += d * d; }
+            return Math.Sqrt(sum) <= 1e-4;
+        }
+
+        private static double[] Three(object value)
+        {
+            var numbers = value as double[];
+            if (numbers != null) return numbers;
+            var list = (JArr)value;
+            return new[] { Convert.ToDouble(list[0]), Convert.ToDouble(list[1]), Convert.ToDouble(list[2]) };
         }
     }
 }

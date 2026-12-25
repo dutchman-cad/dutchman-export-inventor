@@ -2209,6 +2209,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     builder
         .commands
         .push(cmd("component.activate", json!({"component":"root"})));
+    let mut made = HashSet::new();
     for joint in arr_of(assembly, "joints") {
         let result = (|| -> Result<(), String> {
             let name = need_str(joint, "name", "joint")?;
@@ -2338,12 +2339,39 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 },
                 params,
             ));
+            made.insert(name.to_string());
             Ok(())
         })();
         if let Err(reason) = result {
             builder
                 .warnings
                 .push(format!("Info: joint {}: {reason}; skipped", joint["name"]));
+        }
+    }
+    // One joint's value follows another's. Both joints have to be in the design first.
+    for link in arr_of(assembly, "links") {
+        let result = (|| -> Result<Value, String> {
+            let name = need_str(link, "name", "motion link")?;
+            let mut params = json!({});
+            for key in ["a", "b"] {
+                let joint = need_str(link, key, name)?;
+                if !made.contains(joint) {
+                    return Err(format!("the joint {joint} is not in the design"));
+                }
+                params[key] = json!(joint);
+            }
+            for key in ["ia", "ib", "ratio", "offset"] {
+                params[key] = need_val(link, key, name)?.clone();
+                need_num(link, key, name)?;
+            }
+            Ok(params)
+        })();
+        match result {
+            Ok(params) => builder.commands.push(cmd("joint.motion_link", params)),
+            Err(reason) => builder.warnings.push(format!(
+                "Info: motion link {}: {reason}; skipped",
+                link["name"]
+            )),
         }
     }
     let mut script = json!({"commands":builder.commands});

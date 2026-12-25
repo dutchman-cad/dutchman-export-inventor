@@ -172,6 +172,9 @@ namespace Dutchman.Export
             return held;
         }
 
+        /// <summary>Whether a part is fixed in the whole assembly.</summary>
+        public bool Fixed(string part) { return still.Contains(part); }
+
         /// <summary>Where an occurrence stands in the whole assembly, or null.</summary>
         public double[] Stands(string path)
         {
@@ -249,10 +252,11 @@ namespace Dutchman.Export
     {
         /// <summary>A hole, cut, or other feature made in the assembly itself shapes placed parts, not their files,
         /// so the parts arrive without it. Name it, so the difference has a cause.</summary>
-        public static string Refusal(string path, string name)
+        public static string Refusal(string path, string name, IList<string> cut = null)
         {
             return (path.Length == 0 ? name : path + "/" + name)
-                + ": assembly feature is not translated; the parts arrive without it";
+                + ": assembly feature is not translated; the parts arrive without it"
+                + (cut == null || cut.Count == 0 ? "" : ": " + String.Join(", ", new List<string>(cut).ToArray()));
         }
     }
 

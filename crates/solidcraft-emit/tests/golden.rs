@@ -1428,6 +1428,34 @@ fn relations_and_the_designs_own_geometry_are_written() {
 }
 
 #[test]
+fn motion_link_needs_both_of_its_joints() {
+    let mut model = read(repo_root().join("tests/models/joint_revolute_as_built.json"));
+    let mut second = model["assembly"]["joints"][0].clone();
+    second["name"] = json!("Second");
+    model["assembly"]["joints"][0]["name"] = json!("First");
+    model["assembly"]["joints"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    model["assembly"]["links"] =
+        json!([{"name": "Gears", "a": "First", "ia": 0, "b": "Second", "ib": 0, "ratio": -2, "offset": 30}]);
+    let result = emit(&model).unwrap();
+    let command = result.script["commands"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(command["command"], json!("joint.motion_link"));
+    assert_eq!(
+        command["params"],
+        json!({"a": "First", "ia": 0, "b": "Second", "ib": 0, "ratio": -2, "offset": 30})
+    );
+    model["assembly"]["links"][0]["b"] = json!("Absent");
+    let refused = emit(&model).unwrap().warnings.join("\n");
+    assert!(refused.contains("Gears") && refused.contains("Absent"));
+}
+
+#[test]
 fn joint_missing_occurrence_refuses_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["occurrence"] = json!("Absent");

@@ -566,6 +566,7 @@ namespace Dutchman.Export.Tests
                 new JObj().Add("suppressed", true));
             Check(AssemblyFeature.Refusal("", "Hole1") == "Hole1: assembly feature is not translated; the parts arrive without it", "assembly feature named");
             Check(AssemblyFeature.Refusal("sub:1", "Cut1").StartsWith("sub:1/Cut1: "), "subassembly feature named with its path");
+            Check(AssemblyFeature.Refusal("", "Cut1", new[] { "A:1", "B:1" }).EndsWith("without it: A:1, B:1"), "cut components named");
             AssemblyVolume.Validate(docs, items, 2000.0);
             AssemblyVolume.Validate(docs, items, 2000.1);
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
@@ -2283,16 +2284,42 @@ namespace Dutchman.Export.Tests
 
             // Kinds without a counterpart, and operands that couldn't be read.
             joints = new JArr(); refusals = new List<string>();
-            var ratio = CR("Rr", "RotateRotate", null, null);
-            ratio.Detail = "2 ratio";
-            ConstraintMapper.Map(new[] { CR("Aq", "Angle", null, null), CR("Tr", "Transitional", null, null), ratio, CR("Rt", "RotateTranslate", null, null),
+            ConstraintMapper.Map(new[] { CR("Aq", "Angle", null, null), CR("Tr", "Transitional", null, null),
                                          CR("Sy", "AssemblySymmetry", null, null), CR("Un", "Future", null, null),
                                          CR("Ng", "Mate", CE("plane", null, o, z), CE("plane", "B:1", o, z)),
                                          CR("Se", "Mate", CE("plane", "B:1", o, z), CE("plane", "B:1", o, z)) }, joints, refusals);
-            string[] starts = { "Aq", "Tr", "Rr", "Rt", "Sy", "Un", "Ng", "Se" };
+            string[] starts = { "Aq", "Tr", "Sy", "Un", "Ng", "Se" };
             Check(joints.Count == 0 && refusals.Count == starts.Length, "nothing guessed: " + string.Join("|", refusals.ToArray()));
             for (int i = 0; i < Math.Min(starts.Length, refusals.Count); i++) Check(refusals[i].StartsWith(starts[i] + ":"), starts[i] + " named");
-            Check(refusals.Count > 2 && refusals[2].Contains("2 ratio"), "rotation ratio named");
+
+            // Rotation constraints tie two joints to fixed parts.
+            joints = new JArr(); refusals = new List<string>();
+            ConstraintMapper.Map(new[] { CR("H1", "Insert", CE("axis", "Base:1", o, z), CE("axis", "G1:1", o, z)),
+                                         CR("H2", "Insert", CE("axis", "G2:1", x, z), CE("axis", "Base:1", x, down)),
+                                         CR("H3", "Mate", CE("axis", "Base:1", skew, x), CE("axis", "R:1", skew, x)) }, joints, refusals);
+            foreach (string kind in new[] { "RotateRotate", "RotateTranslate" })
+                foreach (bool? same in new bool?[] { true, false, null })
+                {
+                    bool slides = kind == "RotateTranslate";
+                    var gears = CR("Rr", kind, CE("axis", "G1:1", o, z), slides ? CE("axis", "R:1", skew, x) : CE("axis", "G2:1", x, z));
+                    gears.Ratio = slides ? 36 : 2;
+                    gears.SameWay = same;
+                    var links = new JArr(); refusals = new List<string>();
+                    MotionLinks.Map(new[] { gears }, joints, part => part == "Base:1", links, refusals);
+                    if (same == null) { Check(links.Count == 0 && refusals.Count == 1 && refusals[0].Contains("H1"), "an unknown direction is named, not guessed"); continue; }
+                    Check(links.Count == 1 && refusals.Count == 0, kind + " ties two joints: " + string.Join("|", refusals.ToArray()));
+                    if (links.Count == 0) continue;
+                    JObj link = (JObj)links[0];
+                    // The second gear is side A of its hinge, so its value counts the other way.
+                    double wanted = slides ? 0.1 : -2;
+                    Near((double)link.Get("ratio"), same == true ? wanted : -wanted, kind + " ratio");
+                    Check((int)link.Get("ib") == (slides ? 1 : 0), kind + " drives the right value");
+                }
+            var loose = CR("Rl", "RotateRotate", CE("axis", "G1:1", o, z), CE("axis", "G2:1", x, z));
+            loose.Ratio = 1; loose.SameWay = true;
+            var none = new JArr(); refusals = new List<string>();
+            MotionLinks.Map(new[] { loose }, joints, part => false, none, refusals);
+            Check(none.Count == 0 && refusals.Count == 1, "joints between moving parts are not tied");
 
             // Which way a number counts.
             Check(Sense.Of(5, 0, 20, null, 0, 1e-4).Sign == 1 && Sense.Of(-5, 0, 20, null, 0, 1e-4).Sign == -1, "limits show the direction");
