@@ -88,9 +88,20 @@ Read from the part, in feature order, with each sketch placed just before the fi
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name, and the export keeps the plane, compute type, and mirrored features it read.
 - **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.
+- **Sweep**: along sketch curves or model edges, perpendicular or parallel; twist, taper, and one guide rail along a straight path; a flat guide surface.
+- **Coil**: by pitch, turns, and height, with any one closed section; no spiral, taper, or flat ends.
+- **Rib and web**: parallel or normal to the sketch, thickened to both sides, with draft; no bosses.
+- **Shell**: inside, outside, or both, with or without open faces, and with thicker single flat walls.
+- **Face draft**: of flat walls about one plane.
+- **Thicken and offset**: of solid faces, one face as a surface, and a whole surface to both sides.
+- **Split, combine, and move bodies**: splits and trims by a plane or a surface, splits of faces, combine, and moved or turned solids.
+- **Moved, replaced, and deleted faces, and direct edits**: flat faces, single holes and pins, healed gaps, and evenly scaled solids.
+- **Surfaces**: extruded, revolved, flat patches, stitches, straight trims and extensions, and solids sculpted from surfaces that end at each other.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.
 
-Shells, Thicken/Offset, rectangular patterns, sweeps, coils, splits, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example chamfer and loft, and variants that are not listed)
+[Inventor's solid and surface steps](docs/inventor-solid-steps.md) lists every option of these steps, and which are refused.
+
+Rectangular patterns, sheet-metal flanges, full-edge single hems, and assemblies also export; see CHANGELOG.md for their exact limits. Anything else (for example variants that are not listed)
 becomes `{"kind":"unsupported","fusion_type":"<Inventor type>"}` plus a warning and is left out of the script.
 `fusion_type` is the schema's own field name; for this exporter it holds Inventor's type name. One feature that
 cannot be read never fails the part. Suppressed features are left out too.
