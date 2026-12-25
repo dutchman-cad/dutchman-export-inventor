@@ -1,0 +1,186 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            1,
+            0
+          ]
+        },
+        "name": "Sketch1"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            60,
+            0
+          ]
+        ],
+        "ids": [
+          "l1"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            0
+          ],
+          [
+            60,
+            40
+          ]
+        ],
+        "ids": [
+          "l2"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            60,
+            40
+          ],
+          [
+            0,
+            40
+          ]
+        ],
+        "ids": [
+          "l3"
+        ]
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "ids": [
+          "l4"
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "surface.extrude",
+      "params": {
+        "sketch": "Sketch1",
+        "curves": [
+          "l1",
+          "l2",
+          "l3",
+          "l4"
+        ],
+        "name": "Extrusion1",
+        "body_name": "Srf1",
+        "distance": 30,
+        "direction": "positive"
+      }
+    },
+    {
+      "command": "surface.patch",
+      "params": {
+        "name": "Patch1",
+        "sketch": "Sketch1",
+        "profiles": [
+          {
+            "curves": [
+              "l1",
+              "l2",
+              "l3",
+              "l4"
+            ]
+          }
+        ],
+        "body_name": "Srf2"
+      }
+    },
+    {
+      "command": "surface.patch",
+      "params": {
+        "name": "Patch2",
+        "body": "Srf1",
+        "edges": [
+          [
+            30,
+            0,
+            30
+          ],
+          [
+            60,
+            20,
+            30
+          ],
+          [
+            30,
+            40,
+            30
+          ],
+          [
+            0,
+            20,
+            30
+          ]
+        ],
+        "body_name": "Srf3"
+      }
+    },
+    {
+      "command": "surface.stitch",
+      "params": {
+        "name": "Stitch1",
+        "bodies": [
+          "Srf1",
+          "Srf2",
+          "Srf3"
+        ],
+        "tolerance": 0.001
+      }
+    },
+    {
+      "command": "body.rename",
+      "params": {
+        "body": "Srf1",
+        "name": "Solid1"
+      }
+    }
+  ]
+}

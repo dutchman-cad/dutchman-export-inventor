@@ -151,3 +151,25 @@ move by distance, by a point pair, or freely comes out the same.
 | Several different edits in one direct edit | - | Refused, unless they are moves of flat faces |
 
 Open: the type name `DirectEditFeature`.
+
+## Surfaces
+
+Patch, stitch, trim, extend, and sculpt are worked out from the bodies before and after the step, not from the
+features' own inputs. Each needs the names of the surfaces it works on, which exported steps give.
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Extrude as a surface, by one or two distances | `surface.extrude` | Yes, for one chain of whole lines, arcs, or circles; taper and other extents are refused |
+| Revolve as a surface, full or by angles | `surface.revolve` | Yes, as above; the axis is a line of the same sketch |
+| Boundary patch, flat | `surface.patch` | Measured: its outline is found on a named body's edges or in one flat sketch |
+| Boundary patch, curved, or with tangency | - | Refused: the shape between the edges differs |
+| Stitch | `surface.stitch` | Measured. Every edge that is closed has to lie exactly on another; a gap closed by the tolerance is refused |
+| Trim, by any tool that makes a straight cut | `surface.trim` with `plane` | Measured from the new edges |
+| Trim, along a curve or around a corner | - | No, refused |
+| Extend by a distance or to something, straight out | `surface.extend`, natural | Measured: edges go out square to themselves, and the ones beside them only get longer |
+| Extend at a slant or around corners | - | Refused: how the neighbors are turned differs |
+| Sculpt: new solid from surfaces that end at each other | `surface.stitch` | Measured |
+| Sculpt: surfaces that cross, or a change to a solid | - | Refused: SolidCraft's boundary fill takes only closed solids |
+
+Open: the type names `TrimFeature` and `ExtendFeature`; `PartFeature.SurfaceBodies` on patches and revolutions;
+which side a revolved surface turns to, which is taken to be the same as for a solid.

@@ -1,0 +1,123 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            1,
+            0
+          ]
+        },
+        "name": "Sketch1"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            20,
+            0
+          ]
+        ],
+        "ids": [
+          "l1"
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "surface.extrude",
+      "params": {
+        "sketch": "Sketch1",
+        "curves": [
+          "l1"
+        ],
+        "name": "Extrusion1",
+        "body_name": "Srf1",
+        "distance": 30,
+        "direction": "positive"
+      }
+    },
+    {
+      "command": "surface.extend",
+      "params": {
+        "name": "Extend1",
+        "body": "Srf1",
+        "edges": [
+          [
+            20,
+            0,
+            15
+          ]
+        ],
+        "distance": 10,
+        "mode": "natural",
+        "neighbours": true
+      }
+    },
+    {
+      "command": "surface.trim",
+      "params": {
+        "name": "Trim1",
+        "body": "Srf1",
+        "keep": [
+          [
+            15,
+            0,
+            10
+          ],
+          [
+            15,
+            0,
+            10
+          ]
+        ],
+        "plane": {
+          "origin": [
+            0,
+            0,
+            20
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "command": "surface.thicken",
+      "params": {
+        "name": "Thicken1",
+        "bodies": [
+          "Srf1"
+        ],
+        "thickness": 2,
+        "symmetric": true,
+        "operation": "new",
+        "body_name": "Solid1"
+      }
+    }
+  ]
+}

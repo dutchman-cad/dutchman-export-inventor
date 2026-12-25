@@ -198,7 +198,10 @@ namespace Dutchman.Export.Inv
             if (typeName == "BoundaryPatchFeature" || typeName == "StitchFeature" || typeName == "KnitFeature"
                 || typeName == "SculptFeature" || typeName == "TrimFeature" || typeName == "ExtendFeature"
                 || typeName == "TrimSurfaceFeature" || typeName == "ExtendSurfaceFeature")
-                throw new UnsupportedException(SurfaceCompatibility.Refusal(typeName));
+            {
+                try { return ReadSheetChange(f, name, suppressed, typeName); }
+                catch (Exception ex) { throw new UnsupportedException(ex.Message + "; " + SurfaceCompatibility.Refusal(typeName)); }
+            }
             if (typeName == "SplitFeature") return ReadSplit(f, name, suppressed);
             if (typeName == "CornerRoundFeature") return ReadCornerRound(f, name, suppressed);
             if (typeName == "FaceFeature") return ReadSheetFace(f, name, suppressed);
@@ -2505,8 +2508,156 @@ namespace Dutchman.Export.Inv
             return Geo.Dot(normal, new[] { plane.RootPoint.X - origin.X, plane.RootPoint.Y - origin.Y, plane.RootPoint.Z - origin.Z });
         }
 
+        // The bodies of the part, solids and surfaces, before or after a feature.
+        private List<SheetRecord> Sheets(PartFeature f, bool before)
+        {
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(before); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                var bodies = new List<SheetRecord>();
+                foreach (SurfaceBody body in _partDefinition.SurfaceBodies) bodies.Add(Sheet(body));
+                return bodies;
+            });
+        }
+
+        private static SheetRecord Sheet(SurfaceBody body)
+        {
+            var sheet = new SheetRecord { Name = body.Name, Solid = body.IsSolid, Faces = FaceRecords(body.Faces) };
+            foreach (Edge edge in body.Edges)
+            {
+                PathCurve curve = null;
+                try { curve = SpaceCurve(edge.Geometry, "edge"); }
+                catch (UnsupportedException) { } // a step that needs this curve is refused by it
+                sheet.Edges.Add(new SheetEdge { Curve = curve, On = PointOn(edge), Open = edge.Faces.Count == 1 });
+            }
+            return sheet;
+        }
+
+        // None of these need their own inputs: the bodies before and after show what they did.
+        private JObj ReadSheetChange(PartFeature f, string name, bool suppressed, string typeName)
+        {
+            List<SheetRecord> before = Sheets(f, true), after = Sheets(f, false);
+            if (typeName == "BoundaryPatchFeature") return ReadPatch(f, name, suppressed, before, after);
+            if (typeName == "TrimFeature" || typeName == "TrimSurfaceFeature")
+                return SheetChanges.Trim(_ctx.NextId(), name, suppressed, before, after, _namedBodies);
+            if (typeName == "ExtendFeature" || typeName == "ExtendSurfaceFeature")
+                return SheetChanges.Extend(_ctx.NextId(), name, suppressed, before, after, _namedBodies);
+            var used = new List<string>();
+            JObj item;
+            if (typeName == "SculptFeature") item = SheetChanges.Sculpt(_ctx.NextId(), name, suppressed, before, after, _namedBodies, out used);
+            else
+            {
+                item = SheetChanges.Stitch(_ctx.NextId(), name, suppressed, before, after, _namedBodies);
+                foreach (object body in (JArr)item.Get("bodies")) used.Add((string)body);
+            }
+            if (suppressed) return item;
+            foreach (string body in used) _namedBodies.Remove(body);
+            string made = (string)item.Get("body_name");
+            _namedBodies.Add(made);
+            foreach (SheetRecord body in after)
+                if (body.Name == made && body.Solid) { _hasBody = true; _newBodyOperations++; }
+            return item;
+        }
+
+        // A flat patch depends on nothing but its outline: on edges of a named body, or on curves of one flat sketch.
+        private JObj ReadPatch(PartFeature f, string name, bool suppressed, List<SheetRecord> before, List<SheetRecord> after)
+        {
+            SheetRecord made = null;
+            foreach (SheetRecord body in after)
+            {
+                if (before.Exists(delegate(SheetRecord old) { return old.Name == body.Name; })) continue;
+                if (made != null) throw new InvalidOperationException("BoundaryPatchFeature: more than one new body");
+                made = body;
+            }
+            if (made == null) throw new InvalidOperationException("BoundaryPatchFeature: no new body");
+            List<PathCurve> loop = SheetChanges.PatchLoop(made);
+            JObj item = SheetChanges.PatchOnEdges(_ctx.NextId(), name, suppressed, loop, before, _namedBodies);
+            if (item == null) item = ReadSketchPatch(name, suppressed, loop);
+            if (item == null) throw new InvalidOperationException("BoundaryPatchFeature: the outline is neither edges of one named body nor curves of one flat sketch");
+            if (!suppressed) NameNewBody(f, item);
+            return item;
+        }
+
+        private JObj ReadSketchPatch(string name, bool suppressed, List<PathCurve> loop)
+        {
+            foreach (PlanarSketch sketch in _partDefinition.Sketches)
+            {
+                var entities = new List<SketchEntity>();
+                var curves = new List<PathCurve>();
+                foreach (SketchEntity entity in sketch.SketchEntities)
+                {
+                    if (!(entity is SketchLine) && !(entity is SketchArc) && !(entity is SketchCircle)) continue;
+                    try { curves.Add(FlatCurve(entity, sketch)); }
+                    catch (Exception) { continue; }
+                    entities.Add(entity);
+                }
+                int[] match = SheetChanges.Match(loop, curves);
+                if (match == null) continue;
+                SketchBuilder built = SketchFor(sketch);
+                var ids = new List<string>();
+                foreach (int index in match) ids.Add(built.Find(KeyOf(entities[index])));
+                if (ids.Contains(null)) continue;
+                return SheetChanges.PatchOnSketch(_ctx.NextId(), name, suppressed, built.Id, ids);
+            }
+            return null;
+        }
+
+        // The whole sketch curves of a surface's profile: one chain, open or closed.
+        private List<string> SurfaceCurves(Profile profile, out SketchBuilder sketch, out PlanarSketch planar)
+        {
+            if (profile == null) throw new UnsupportedException("feature-selected profile is null (consumed or unavailable)");
+            planar = profile.Parent as PlanarSketch;
+            if (planar == null) throw new UnsupportedException("the profile is not on a planar sketch");
+            if (profile.Count != 1) throw new UnsupportedException("a surface of " + profile.Count + " separate chains of curves: whether it is one body differs");
+            sketch = SketchFor(planar);
+            var ids = new List<string>();
+            for (int j = 1; j <= profile[1].Count; j++)
+            {
+                ProfileEntity piece = profile[1][j];
+                string key = piece.SketchEntity == null ? null : KeyOf(piece.SketchEntity);
+                string id = key == null ? null : sketch.Find(key);
+                if (id == null) throw new UnsupportedException("a curve of the surface's profile is not a line, arc, or circle of its sketch");
+                LineSegment2d line = piece.Curve as LineSegment2d;
+                Arc2d arc = piece.Curve as Arc2d;
+                string whole = line != null ? SketchBuilder.LineKey(line.StartPoint.X, line.StartPoint.Y, line.EndPoint.X, line.EndPoint.Y)
+                    : arc != null ? SketchBuilder.ArcKey(arc.Center.X, arc.Center.Y, arc.Radius, arc.StartPoint.X, arc.StartPoint.Y, arc.EndPoint.X, arc.EndPoint.Y)
+                    : piece.Curve is Circle2d ? key : null;
+                if (whole != key) throw new UnsupportedException("the surface's profile uses only a part of a sketch curve");
+                ids.Add(id);
+            }
+            return ids;
+        }
+
+        private JObj ReadSurfaceExtrude(ExtrudeFeature f, string name, bool suppressed)
+        {
+            SketchBuilder sb; PlanarSketch sk;
+            List<string> curves = SurfaceCurves(f.Profile, out sb, out sk);
+            if (f.ExtentType != PartFeatureExtentEnum.kDistanceExtent)
+                throw new UnsupportedException("a surface extrusion with extent type " + f.ExtentType + " is not mapped");
+            bool flip = InventorNormalFlipped(sk);
+            DistanceExtent first = (DistanceExtent)f.Extent;
+            double distance = (double)first.Distance.Value, taper = (double)f.TaperAngle.Value;
+            string direction = Direction(first.Direction);
+            try
+            {
+                JObj extent;
+                if (f.IsTwoDirectional)
+                {
+                    if (f.ExtentTwoType != PartFeatureExtentEnum.kDistanceExtent) throw new UnsupportedException("the second extent is not a distance");
+                    extent = ModelBuilder.InventorTwoSidesExtent(distance, (double)((DistanceExtent)f.ExtentTwo).Distance.Value, direction, flip);
+                    taper = Math.Max(Math.Abs(taper), Math.Abs((double)f.TaperAngleTwo.Value));
+                }
+                else extent = ModelBuilder.DistanceExtent(distance, flip ? ModelBuilder.FlipDirection(direction) : direction);
+                JObj item = SurfaceCompatibility.Extrude(_ctx.NextId(), name, suppressed, sb.Id, curves, extent, Units.RadToDeg(taper));
+                if (!suppressed) NameNewBody(f, item);
+                return item;
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
         private JObj ReadExtrude(ExtrudeFeature f, string name, bool suppressed)
         {
+            if (Convert.ToInt32(Property(Property(f, "Definition"), "Operation"), System.Globalization.CultureInfo.InvariantCulture) == 20484)
+                return ReadSurfaceExtrude(f, name, suppressed);
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
             IList<Region> sourceRegions;
@@ -3369,14 +3520,21 @@ namespace Dutchman.Export.Inv
         {
             Profile profile = f.Profile;
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions;
-            _profileOnly = true;
-            // f.Profile enumerates only the feature-selected ProfilePaths.
-            try { regions = ReadProfile(profile, out sb, out sk); }
-            finally { _profileOnly = false; }
-            foreach (Region region in regions)
-                if (region.Point == null) region.Point = ModelBuilder.InteriorPoint(region);
-            string op = Operation(f.Operation);
+            bool surface = (int)f.Operation == 20484;
+            IList<Region> regions = null;
+            List<string> curves = null;
+            string op = null;
+            if (surface) curves = SurfaceCurves(profile, out sb, out sk);
+            else
+            {
+                _profileOnly = true;
+                // f.Profile enumerates only the feature-selected ProfilePaths.
+                try { regions = ReadProfile(profile, out sb, out sk); }
+                finally { _profileOnly = false; }
+                foreach (Region region in regions)
+                    if (region.Point == null) region.Point = ModelBuilder.InteriorPoint(region);
+                op = Operation(f.Operation);
+            }
             SketchLine axis = f.AxisEntity as SketchLine;
             if (axis == null) throw new UnsupportedException("the revolve axis is not a sketch line");
             PlanarSketch axisSketch = axis.Parent as PlanarSketch;
@@ -3415,6 +3573,17 @@ namespace Dutchman.Export.Inv
             }
             else throw new UnsupportedException("RevolveFeature: ExtentType " + f.ExtentType + ": to/from face extents lack an exact angular boundary mapping");
             if (InventorNormalFlipped(sk)) throw new UnsupportedException("a revolve on a sketch whose normal is flipped");
+            if (surface)
+            {
+                try
+                {
+                    JObj sheet = PathCompatibility.RevolveAngles(
+                        SurfaceCompatibility.Revolve(_ctx.NextId(), name, suppressed, sb.Id, curves, axisId, angle), angle, second, symmetric);
+                    if (!suppressed) NameNewBody(f, sheet);
+                    return sheet;
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            }
             JObj item = PathCompatibility.RevolveAngles(
                 ModelBuilder.Revolve(_ctx.NextId(), name, suppressed, sb.Id, regions, axisId, angle, op),
                 angle, second, symmetric);

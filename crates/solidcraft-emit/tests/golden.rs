@@ -885,6 +885,16 @@ fn moved_faces_and_a_scaled_body_match_golden() {
 }
 
 #[test]
+fn a_box_of_stitched_surfaces_matches_golden() {
+    check("inventor_surface_box");
+}
+
+#[test]
+fn an_extended_and_trimmed_surface_matches_golden() {
+    check("inventor_surface_extend_trim");
+}
+
+#[test]
 fn draft_about_a_neutral_plane_matches_golden() {
     check("inventor_draft_neutral_plane");
 }

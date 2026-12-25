@@ -2670,6 +2670,7 @@ namespace Dutchman.Export.Tests
             FaceDraftTests();
             BodyChangeTests();
             FaceEditTests();
+            SheetChangeTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3648,6 +3649,76 @@ namespace Dutchman.Export.Tests
             Check(W(scale.Get("parameters")) == "{\"bodies\":[\"Solid1\"],\"factor\":2,\"origin\":[0,0,0]}", "scaled to twice the size: " + W(scale));
             Check(Refusal(delegate { BodyChanges.Scale("t", "S", false, block(6, 4, 3), block(12, 4, 3), names); }).Contains("not all scaled"), "stretched solid refused");
             Check(Refusal(delegate { BodyChanges.Scale("t", "S", false, block(6, 4, 3), block(12, 8, 6), NoNames); }).Contains("Solid1"), "unnamed scaled solid refused");
+        }
+
+        // A flat rectangle from a corner along two sides, as a surface body of its own.
+        private static SheetRecord Sheet(string name, double[] p, double[] u, double[] v)
+        {
+            Func<double, double, double[]> at = delegate(double a, double b) {
+                return new[] { p[0] + a * u[0] + b * v[0], p[1] + a * u[1] + b * v[1], p[2] + a * u[2] + b * v[2] }; };
+            double[] normal = Geo.Cross(u, v);
+            FaceRecord face = Flat(at(0.5, 0.5), normal);
+            face.Body = name;
+            face.Area = Math.Sqrt(Geo.Dot(normal, normal));
+            var sheet = new SheetRecord { Name = name };
+            sheet.Faces.Add(face);
+            double[][] corners = { at(0, 0), at(1, 0), at(1, 1), at(0, 1) }, middles = { at(0.5, 0), at(1, 0.5), at(0.5, 1), at(0, 0.5) };
+            for (int i = 0; i < 4; i++)
+                sheet.Edges.Add(new SheetEdge { Curve = new PathCurve { Start = corners[i], End = corners[(i + 1) % 4] }, On = middles[i], Open = true });
+            return sheet;
+        }
+
+        private static void SheetChangeTests()
+        {
+            var names = new HashSet<string> { "Srf1", "Srf2" };
+            var ids = new List<string> { "l1", "l2" };
+            Check(W(SurfaceCompatibility.Extrude("t2", "Extrusion1", false, "t1", ids, ModelBuilder.DistanceExtent(1, "symmetric"), 0))
+                == "{\"id\":\"t2\",\"name\":\"Extrusion1\",\"kind\":\"surface_extrude\",\"suppressed\":false,\"sketch\":\"t1\",\"curves\":[\"l1\",\"l2\"],\"extent\":{\"type\":\"distance\",\"distance_mm\":10,\"direction\":\"symmetric\"}}", "surface extrusion");
+            Check(Refusal(delegate { SurfaceCompatibility.Extrude("t", "E", false, "t1", ids, ModelBuilder.DistanceExtent(1, "positive"), 2); }).Contains("taper"), "surface with taper refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Extrude("t", "E", false, "t1", ids, ModelBuilder.ThroughAllExtent("positive"), 0); }).Contains("only distances"), "surface through all refused");
+            JObj turned = SurfaceCompatibility.Revolve("t2", "Revolution1", false, "t1", ids, "l9", Math.PI);
+            Check(W(turned).Contains("\"kind\":\"surface_revolve\"") && W(turned).Contains("\"entity\":\"l9\"") && W(turned).Contains("\"angle_deg\":180"), "surface revolution");
+            Check(Refusal(delegate { SurfaceCompatibility.Revolve("t", "R", false, "t1", ids, "l1", Math.PI); }).Contains("axis"), "a turned axis refused");
+
+            double[] zero = { 0, 0, 0 }, x3 = { 3, 0, 0 }, y3 = { 0, 3, 0 }, z2 = { 0, 0, 2 };
+            SheetRecord floor = Sheet("Srf1", zero, new[] { 2.0, 0, 0 }, y3), wall = Sheet("Srf2", new[] { 2.0, 0, 0 }, y3, z2);
+            List<PathCurve> loop = SheetChanges.PatchLoop(floor);
+            JObj patch = SheetChanges.PatchOnEdges("t3", "Patch1", false, loop, new[] { floor }, names);
+            Check(W(patch).Contains("\"body\":\"Srf1\"") && W(patch.Get("edges")) == "[[10,0,0],[20,15,0],[10,30,0],[0,15,0]]", "patch on the edges of a body: " + W(patch));
+            Check(SheetChanges.PatchOnEdges("t3", "P", false, loop, new[] { floor }, NoNames) == null && SheetChanges.PatchOnEdges("t3", "P", false, loop, new[] { wall }, names) == null, "no named body has the edges");
+            floor.Edges.RemoveAt(2);
+            Check(Refusal(delegate { SheetChanges.PatchLoop(floor); }).Contains("closed loop"), "open outline refused");
+            floor = Sheet("Srf1", zero, new[] { 2.0, 0, 0 }, y3);
+            var ring = new PathCurve { Start = zero, End = zero, Center = zero, Normal = new[] { 0.0, 0, 1 }, Radius = 1, Sweep = 2 * Math.PI };
+            Check(SheetChanges.Match(new[] { ring }, new[] { loop[0], ring })[0] == 1, "a circle finds itself");
+            Func<double, PathCurve> half = delegate(double sweep) { return new PathCurve { Start = new[] { 1.0, 0, 0 }, End = new[] { -1.0, 0, 0 }, Center = zero, Normal = new[] { 0.0, 0, 1 }, Radius = 1, Sweep = sweep }; };
+            Check(!SheetChanges.SameCurve(half(Math.PI), half(-Math.PI)) && SheetChanges.SameCurve(half(Math.PI), half(Math.PI)), "the two halves of a circle differ");
+
+            SheetRecord both = Sheet("Srf1", zero, new[] { 2.0, 0, 0 }, y3), more = Sheet("Srf1", new[] { 2.0, 0, 0 }, y3, z2);
+            both.Edges[1].Open = false;
+            both.Faces.AddRange(more.Faces);
+            more.Edges.RemoveAt(0);
+            both.Edges.AddRange(more.Edges);
+            JObj stitch = SheetChanges.Stitch("t4", "Stitch1", false, new[] { floor, wall }, new[] { both }, names);
+            Check(W(stitch) == "{\"id\":\"t4\",\"name\":\"Stitch1\",\"kind\":\"surface_stitch\",\"suppressed\":false,\"bodies\":[\"Srf1\",\"Srf2\"],\"tolerance_mm\":0.001,\"body_name\":\"Srf1\"}", "two surfaces stitched: " + W(stitch));
+            SheetRecord off = Sheet("Srf2", new[] { 2.0, 0.01, 0 }, y3, z2);
+            Check(Refusal(delegate { SheetChanges.Stitch("t", "S", false, new[] { floor, off }, new[] { both }, names); }).Contains("exactly"), "edges that a tolerance closes refused");
+            Check(Refusal(delegate { SheetChanges.Stitch("t", "S", false, new[] { floor, wall }, new[] { both }, NoNames); }).Contains("Srf1"), "unnamed surface refused by name");
+            List<string> used;
+            Check(Refusal(delegate { SheetChanges.Sculpt("t", "S", false, new[] { floor, wall }, new[] { floor, wall }, names, out used); }).Contains("no new solid"), "sculpt without a new solid refused");
+
+            SheetRecord wide = Sheet("Srf1", zero, x3, y3), cut = Sheet("Srf1", zero, new[] { 2.0, 0, 0 }, y3);
+            JObj trim = SheetChanges.Trim("t5", "Trim1", false, new[] { wide, wall }, new[] { cut, wall }, names);
+            Check(W(trim.Get("keep")) == "[[10,15,0],[10,15,0]]" && W(trim.Get("plane")) == "{\"origin\":[20,0,0],\"normal\":[1,0,0]}", "trimmed along a line: " + W(trim));
+            Check(Refusal(delegate { SheetChanges.Trim("t", "T", false, new[] { wide }, new[] { cut }, NoNames); }).Contains("Srf1"), "unnamed trimmed surface refused");
+            SheetRecord corner = Sheet("Srf1", new[] { 1.0, 1, 0 }, x3, y3);
+            corner.Faces[0].Area = 4;
+            Check(Refusal(delegate { SheetChanges.Trim("t", "T", false, new[] { wide }, new[] { corner }, names); }).Contains("not straight"), "a cut round a corner refused");
+
+            JObj extend = SheetChanges.Extend("t6", "Extend1", false, new[] { cut, wall }, new[] { wide, wall }, names);
+            Check(W(extend.Get("edges")) == "[[20,15,0]]" && W(extend).Contains("\"distance_mm\":10,\"neighbours\":true"), "one edge pushed out: " + W(extend));
+            SheetRecord slanted = Sheet("Srf1", zero, x3, new[] { 1.0, 3, 0 }), longer = Sheet("Srf1", zero, x3, new[] { 2.0, 6, 0 });
+            Check(Refusal(delegate { SheetChanges.Extend("t", "E", false, new[] { slanted }, new[] { longer }, names); }).Contains("straight out"), "an edge that slides sideways refused");
         }
 
         private static void ShellWallTests()
