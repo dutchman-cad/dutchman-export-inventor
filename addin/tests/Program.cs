@@ -1443,7 +1443,7 @@ namespace Dutchman.Export.Tests
             Check(OnceSplines(state) == turned && W(first) == OnceAlong && W(second) == OnceAgainst && W(third) == OnceAlong,
                 "a third use turns nothing: " + W(state.Timeline));
 
-            object[] geometries = { new SplineGeometry(), new EllipseGeometry(), new FullEllipseGeometry(), new RationalSplineGeometry() };
+            object[] geometries = { new SplineGeometry(), new EllipseGeometry(), new FullEllipseGeometry(), new RationalSplineGeometry { Degree = 2 } };
             int[] codes = { 5256, 5255, 5254, 5256 };
             for (int i = 0; i < geometries.Length; i++)
             {
@@ -2646,6 +2646,10 @@ namespace Dutchman.Export.Tests
             JsonTests();
             GeometryTests();
             ExactSketchCurveTests();
+            ClampedSplineTests();
+            SketchFactTests();
+            Sketch3DTests();
+            WorkGeometryItemTests();
             SketchRelationTests();
             SketchTests();
             FeatureTests();
@@ -3671,7 +3675,11 @@ namespace Dutchman.Export.Tests
             foreach (int code in new[] { 5249, 5257 })
                 Check(Refusal(delegate { SketchCurveCompatibility.ReadProfile(null, code, false); }).Contains(
                     code == 5249 ? "kUnknownCurve2d" : "kPolylineCurve2d"), "named profile refusal");
-            foreach (int degree in new[] { 2, 3, 9 })
+            foreach (int degree in new[] { 3, 9 })
+                Check(Refusal(delegate { SketchCurveCompatibility.Read(new CurveEntity { Geometry =
+                    new RationalSplineGeometry { Degree = degree } }, "SketchSpline"); }).Contains("degree 2 only"),
+                    "unequal weights above degree 2 are refused");
+            foreach (int degree in new[] { 2 })
             {
                 var geometry = new RationalSplineGeometry { Degree = degree };
                 double[] poles, knots, weights;
@@ -3705,6 +3713,126 @@ namespace Dutchman.Export.Tests
                 Check(refusal.Contains("not supported yet") && refusal.Contains("degree " + geometry.Degree) &&
                     refusal.Contains("weights"), "rational refusal names degree and weight state");
             }
+        }
+
+        // A point of a spline, by de Boor's method.
+        private static double[] SplineAt(NurbsData curve, double u)
+        {
+            int p = curve.Degree, k = p, n = curve.Poles.Length / 2;
+            while (k < n - 1 && curve.Knots[k+1] <= u) k++;
+            double[][] d = new double[p+1][];
+            for (int j = 0; j <= p; j++)
+            {
+                double w = curve.Weights.Length > 0 ? curve.Weights[j+k-p] : 1;
+                d[j] = new double[] { curve.Poles[2*(j+k-p)]*w, curve.Poles[2*(j+k-p)+1]*w, w };
+            }
+            for (int r = 1; r <= p; r++)
+                for (int j = p; j >= r; j--)
+                {
+                    double a = (u - curve.Knots[j+k-p]) / (curve.Knots[j+1+k-r] - curve.Knots[j+k-p]);
+                    for (int c = 0; c < 3; c++) d[j][c] = (1-a)*d[j-1][c] + a*d[j][c];
+                }
+            return new double[] { d[p][0]/d[p][2], d[p][1]/d[p][2] };
+        }
+
+        private static void ClampedSplineTests()
+        {
+            // A closed cubic with evenly spaced knots. Its first three control points come again at the end.
+            double[] poles = { 0,0, 4,0, 4,4, 0,4, 0,0, 4,0, 4,4 }, knots = { 0,1,2,3,4,5,6,7,8,9,10 };
+            NurbsData raw = new NurbsData { Degree = 3, Poles = poles, Knots = knots, Weights = new double[0] };
+            foreach (bool periodic in new[] { true, false })
+            {
+                NurbsData curve = SketchCurveCompatibility.Data(3, poles, knots, new double[0], periodic);
+                Check(curve.Poles.Length == 14 && W(new JArr(curve.Knots[0], curve.Knots[3], curve.Knots[4], curve.Knots[7], curve.Knots[10]))
+                    == "[3,3,4,7,7]", "clamped knots");
+                foreach (double u in new[] { 3.0, 3.3, 4.0, 5.5, 6.9 })
+                {
+                    double[] a = SplineAt(raw, u), b = SplineAt(curve, u);
+                    Near(a[0], b[0], "clamped curve x at " + u);
+                    Near(a[1], b[1], "clamped curve y at " + u);
+                }
+                Near(curve.Poles[0], curve.Poles[12], "closed curve ends where it starts");
+            }
+            // The same with a half circle's weights, which are allowed at degree 2.
+            double[] arcs = { 1,0, 1,1, 0,1, -1,1, -1,0 }, weights = { 1, Math.Sqrt(0.5), 1, Math.Sqrt(0.5), 1 };
+            double[] half = { -1,0,0, 1,1, 2,2,3 };
+            NurbsData round = SketchCurveCompatibility.Data(2, arcs, half, weights, false);
+            Check(round.Knots[0] == 0 && round.Knots[7] == 2 && round.Poles.Length == 10, "partly clamped conic");
+            foreach (double u in new[] { 0.0, 0.4, 1.0, 1.7 })
+            {
+                double[] at = SplineAt(round, u);
+                Near(Math.Sqrt(at[0]*at[0] + at[1]*at[1]), 1, "conic stays on its circle at " + u);
+            }
+            NurbsData plain = SketchCurveCompatibility.Data(3, new double[] { 0,0, 1,1, 2,1, 3,0 },
+                new double[] { 0,0,0,0, 1,1,1,1 }, new double[] { 2,2,2,2 }, false);
+            Check(plain.Weights.Length == 0, "equal weights change nothing");
+            Check(Refusal(delegate { SketchCurveCompatibility.Data(1, new double[] { 0,0, 1,0, 1,1, 2,1 },
+                new double[] { 0,0, 1,1, 2,2 }, new double[0], false); }).Contains("inner knot"), "a break in the curve is refused");
+            JObj construction = SketchCurveCompatibility.Read(new CurveEntity { Construction = true, Geometry = new SplineGeometry() }, "SketchSpline");
+            Check(Equals(construction.Get("construction"), true), "a construction spline stays construction");
+        }
+
+        private static void SketchFactTests()
+        {
+            SketchBuilder sketch = new SketchBuilder("t9", "Facts", false);
+            sketch.Mark(sketch.AddLine(0, 0, 0, 3, false), "centerline");
+            sketch.Mark(sketch.AddLine(1, 0, 1, 3, true), "centerline");
+            sketch.Mark(sketch.AddCircle(2, 0, 0.5, false), "projected");
+            sketch.Texts.Add(new JObj().Add("text", "TOP"));
+            List<string> notes = new List<string>(SketchFacts.Notes(sketch, 2, true));
+            Check(notes.Count == 5 && notes.TrueForAll(delegate(string n) { return n.StartsWith("Info: Facts: "); }), "one note for each fact");
+            Check(notes[0].Contains("c1 are projected") && notes[1].Contains(": l1 are center lines") && notes[2].Contains("\"TOP\""), "facts are named");
+            Check(new List<string>(SketchFacts.Notes(new SketchBuilder("t0", "Plain", false), 0, false)).Count == 0, "nothing to note");
+            string problem;
+            JObj item = SketchFacts.Standalone(sketch, false, out problem);
+            Check(problem == null && Equals(item.Get("standalone"), true) && Equals(item.Get("visible"), false) && item.Has("texts"), "unused sketch");
+            Check(SketchFacts.Has(new JArr(new object[] { item }), "Facts") && !SketchFacts.Has(new JArr(new object[] { item }), "Other"), "sketch found by name");
+            sketch.AddLine(5, 5, 5, 5, false);
+            Check(SketchFacts.Standalone(sketch, true, out problem) == null && problem == "l3 has no length", "a sketch that can't be drawn");
+            Check(SketchFacts.Standalone(new SketchBuilder("t0", "Empty", false), true, out problem) == null && problem == null, "an empty sketch");
+        }
+
+        private static void Sketch3DTests()
+        {
+            double[] zero = { 0, 0, 0 }, z = { 0, 0, 1 }, x = { 1, 0, 0 };
+            Check(W(Sketch3DCompatibility.Line(zero, new double[] { 0, 0, 2 })) == "{\"type\":\"line\",\"points_mm\":[[0,0,0],[0,0,20]]}", "line in space");
+            Check(Refusal(delegate { Sketch3DCompatibility.Line(zero, zero); }).Contains("without length"), "no length");
+            double[][] ends = { new double[] { 0, 1, 0 }, new double[] { 1, 0, 0 } };
+            IList<JObj> arc = Sketch3DCompatibility.Arc(zero, z, x, 1, 0, Math.PI / 2, ends);
+            JArr at = (JArr)arc[0].Get("points_mm");
+            Check(arc.Count == 1 && W(at[0]) == "[10,0,0]" && W(at[2]) == "[0,10,0]", "arc in space");
+            Check(Refusal(delegate { Sketch3DCompatibility.Arc(zero, z, x, 1, 0, Math.PI, ends); }).Contains("lead to its ends"), "arc read wrong");
+            Check(Sketch3DCompatibility.Arc(zero, z, Sketch3DCompatibility.Across(z), 1, 0, 2 * Math.PI, null).Count == 2, "circle in two arcs");
+            // y = x squared from 0 to 2, with a knot at 1: control heights 0, 0, 2, 4.
+            IList<JObj> parabola = Sketch3DCompatibility.Spline(2, new double[] { 0,0,0, 0.5,0,0, 1.5,2,0, 2,4,0 },
+                new double[] { 0, 0, 0, 1, 2, 2, 2 }, new double[0]);
+            Check(parabola.Count == 2 && W(((JArr)parabola[0].Get("points_mm"))[3]) == "[10,10,0]"
+                && W(((JArr)parabola[1].Get("points_mm"))[0]) == "[10,10,0]", "spline pieces meet on the curve");
+            JArr cubic = (JArr)Sketch3DCompatibility.Spline(3, new double[] { 0,0,0, 1,0,0, 1,1,0, 1,1,1 },
+                new double[] { 0, 0, 0, 0, 1, 1, 1, 1 }, new double[0])[0].Get("points_mm");
+            Check(W(cubic) == "[[0,0,0],[10,0,0],[10,10,0],[10,10,10]]", "a cubic piece keeps its control points");
+            Check(Refusal(delegate { Sketch3DCompatibility.Spline(5, new double[18], new double[12], new double[0]); }).Contains("degree 5"), "higher degrees are refused");
+            Check(Sketch3DCompatibility.LeftOut("Path", new[] { "a", "b", "a" }) == "Info: Path: left out of this 3D sketch: 2 times a; b"
+                && Sketch3DCompatibility.LeftOut("Path", new string[0]) == null, "curves left out are counted");
+        }
+
+        private static void WorkGeometryItemTests()
+        {
+            WorkGeometryItems items = new WorkGeometryItems(new JArr(new object[] { new JObj().Add("name", "Tip") }));
+            double[] zero = { 0, 0, 0 }, up = { 0, 0, 1 }, down = { 0, 0, -1 }, x = { 1, 0, 0 };
+            Check(items.Plane("w1", "Floor", null, zero, up, null) == null && items.Axis("w2", "X Axis", null, zero, x, null) == null
+                && items.Spot("w3", "Center", null, zero, null) == null, "origin geometry is there already");
+            JObj top = items.Plane("w4", "Top", "kPlaneAndOffset", new double[] { 7, 7, 3 }, down, "Floor");
+            Check(W(top.Get("offset")) == "{\"base\":\"XY\",\"distance_mm\":30}" && (string)top.Get("definition") == "kPlaneAndOffset", "offset of an origin plane");
+            Check(W(items.Plane("w5", "Higher", null, new double[] { 0, 0, 5 }, up, "Top").Get("offset")) == "{\"base\":\"Top\",\"distance_mm\":20}", "offset of a work plane");
+            Check(W(items.Plane("w6", "Side", null, new double[] { 2, 0, 0 }, x, "Top").Get("offset")) == "{\"base\":\"YZ\",\"distance_mm\":20}", "a plane that isn't parallel isn't followed");
+            JObj tilted = items.Plane("w7", "Tilted", null, zero, new double[] { 0, 1, 1 }, null);
+            Check(((JArr)tilted.Get("points_mm")).Count == 3 && !tilted.Has("offset"), "a tilted plane stands on three points");
+            Check(W(items.Axis("w8", "Edge", null, new double[] { 2, 9, 3 }, new double[] { 0, 1, 0 }, new[] { "Top", "Side" }).Get("planes")) == "[\"Top\",\"Side\"]", "axis of two planes");
+            Check(W(items.Axis("w9", "Off", null, new double[] { 4, 0, 3 }, new double[] { 0, 1, 0 }, new[] { "Top", "Side" }).Get("points_mm")) == "[[40,0,30],[40,10,30]]", "an axis off its planes keeps its place");
+            JObj tip = items.Spot("w10", "Tip", null, new double[] { 1, 2, 3 }, null);
+            Check((string)tip.Get("name") == "Tip 2" && W(tip.Get("points_mm")) == "[[10,20,30]]", "a name that is taken gets a number");
+            Check(((JArr)items.Spot("w11", "Meet", null, new double[] { 2, -3, 3 }, new[] { "Top", "Side", "Tilted" }).Get("planes")).Count == 3, "point of three planes");
         }
 
         private static SketchRelation Relation(string type, params SketchOperand[] operands)

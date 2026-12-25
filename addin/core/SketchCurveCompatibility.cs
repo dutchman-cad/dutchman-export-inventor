@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace Dutchman.Export
@@ -25,12 +26,14 @@ namespace Dutchman.Export
             return ToJson(Data(degree, poles, knots, weights, periodic));
         }
 
-        // Validates and returns the data unchanged.
+        /// <summary>
+        /// Checks the data and returns it as SolidCraft takes it: the same curve, clamped at both ends, without
+        /// weights that are all equal. Data that is like this already comes back unchanged.
+        /// </summary>
         public static NurbsData Data(int degree, double[] poles, double[] knots, double[] weights, bool periodic)
         {
             try
             {
-                if (periodic) throw new InvalidOperationException("periodic NURBS");
                 if (degree < 1 || degree > 9)
                     throw new InvalidOperationException("NURBS degree outside schema range 1-9");
                 int n = poles.Length / 2;
@@ -43,9 +46,6 @@ namespace Dutchman.Export
                     if (i > 0 && knots[i] < knots[i-1]) throw new InvalidOperationException("unordered NURBS knots");
                 }
                 if (!(knots[degree] < knots[n])) throw new InvalidOperationException("empty NURBS domain");
-                for (int i = 0; i <= degree; i++)
-                    if (knots[i] != knots[0] || knots[knots.Length-1-i] != knots[knots.Length-1])
-                        throw new InvalidOperationException("unclamped NURBS");
                 for (int i = 0; i < n; i++)
                 {
                     Finite(poles[2*i]); Finite(poles[2*i+1]);
@@ -55,7 +55,23 @@ namespace Dutchman.Export
                         if (!(weights[i] > 0)) throw new InvalidOperationException("nonpositive NURBS weight");
                     }
                 }
-                return new NurbsData { Degree = degree, Poles = poles, Knots = knots, Weights = weights };
+                bool weighted = false;
+                foreach (double w in weights) if (w != weights[0]) weighted = true;
+                if (weighted && degree != 2)
+                    throw new InvalidOperationException("SolidCraft draws unequal weights exactly at degree 2 only");
+                NurbsData curve = Clamped(new NurbsData { Degree = degree, Poles = poles, Knots = knots,
+                    Weights = weighted ? weights : new double[0] });
+                n = curve.Poles.Length / 2;
+                if (periodic && !Closed(curve.Poles))
+                    throw new InvalidOperationException("periodic NURBS whose ends don't meet");
+                if (n > 500) throw new InvalidOperationException("more than 500 control points");
+                for (int i = degree + 1, run = 0; i < n; i++)
+                {
+                    run = curve.Knots[i] == curve.Knots[i-1] ? run + 1 : 1;
+                    if (run > degree || curve.Knots[i] == curve.Knots[0] || curve.Knots[i] == curve.Knots[n])
+                        throw new InvalidOperationException("an inner knot repeated more than the degree");
+                }
+                return curve;
             }
             catch (InvalidOperationException ex)
             {
@@ -63,6 +79,89 @@ namespace Dutchman.Export
                     ", weights " + (weights.Length == 0 ? "absent" : "present (" + weights.Length + ")") +
                     ": " + ex.Message);
             }
+        }
+
+        // A curve that is closed in Inventor may miss by its own rounding only (cm).
+        private static bool Closed(double[] poles)
+        {
+            double dx = poles[poles.Length-2] - poles[0], dy = poles[poles.Length-1] - poles[1];
+            return Math.Sqrt(dx*dx + dy*dy) <= 1e-7;
+        }
+
+        /// <summary>
+        /// The same curve with its end knots repeated degree + 1 times. A closed curve can come with knots before its
+        /// start and past its end instead. Inserting the end knots changes the control points but not the curve.
+        /// </summary>
+        private static NurbsData Clamped(NurbsData curve)
+        {
+            bool start = true, end = true;
+            for (int i = 0; i <= curve.Degree; i++)
+            {
+                if (curve.Knots[i] != curve.Knots[0]) start = false;
+                if (curve.Knots[curve.Knots.Length-1-i] != curve.Knots[curve.Knots.Length-1]) end = false;
+            }
+            if (!start) curve = ClampedStart(curve);
+            return end ? curve : Turned(ClampedStart(Turned(curve)));
+        }
+
+        // The curve run from its end to its start, with its knots negated so that they rise again.
+        private static NurbsData Turned(NurbsData curve)
+        {
+            int n = curve.Poles.Length / 2;
+            double[] poles = new double[2*n], knots = new double[curve.Knots.Length], weights = new double[curve.Weights.Length];
+            for (int i = 0; i < n; i++) { poles[2*i] = curve.Poles[2*(n-1-i)]; poles[2*i+1] = curve.Poles[2*(n-1-i)+1]; }
+            for (int i = 0; i < knots.Length; i++) knots[i] = 0 - curve.Knots[knots.Length-1-i];
+            for (int i = 0; i < weights.Length; i++) weights[i] = curve.Weights[weights.Length-1-i];
+            return new NurbsData { Degree = curve.Degree, Poles = poles, Knots = knots, Weights = weights };
+        }
+
+        private static NurbsData ClampedStart(NurbsData curve)
+        {
+            int p = curve.Degree;
+            bool weighted = curve.Weights.Length > 0;
+            // Poles as (x w, y w, w), in which a knot can be inserted exactly.
+            List<double[]> points = new List<double[]>();
+            for (int i = 0; i < curve.Poles.Length / 2; i++)
+            {
+                double w = weighted ? curve.Weights[i] : 1;
+                points.Add(new double[] { curve.Poles[2*i]*w, curve.Poles[2*i+1]*w, w });
+            }
+            List<double> knots = new List<double>(curve.Knots);
+            double u = knots[p];
+            int last = p, times = 0;
+            while (knots[last+1] == u) last++;
+            foreach (double knot in knots) if (knot == u) times++;
+            for (; times < p; times++, last++)
+            {
+                List<double[]> next = new List<double[]>();
+                for (int i = 0; i <= points.Count; i++)
+                {
+                    if (i <= last - p) next.Add(points[i]);
+                    else if (i > last) next.Add(points[i-1]);
+                    else
+                    {
+                        double share = (u - knots[i]) / (knots[i+p] - knots[i]);
+                        double[] a = points[i-1], b = points[i], mixed = new double[3];
+                        for (int c = 0; c < 3; c++) mixed[c] = share == 0 ? a[c] : (1-share)*a[c] + share*b[c];
+                        next.Add(mixed);
+                    }
+                }
+                points = next;
+                knots.Insert(last+1, u);
+            }
+            // The control point last - p is on the curve at u. What comes before it only shaped the part cut off.
+            points.RemoveRange(0, last - p);
+            knots.RemoveRange(0, last + 1);
+            for (int i = 0; i <= p; i++) knots.Insert(0, u);
+            double[] poles = new double[2*points.Count], weights = new double[weighted ? points.Count : 0];
+            for (int i = 0; i < points.Count; i++)
+            {
+                double w = points[i][2];
+                poles[2*i] = weighted ? points[i][0]/w : points[i][0];
+                poles[2*i+1] = weighted ? points[i][1]/w : points[i][1];
+                if (weighted) weights[i] = w;
+            }
+            return new NurbsData { Degree = p, Poles = poles, Knots = knots.ToArray(), Weights = weights };
         }
 
         public static JObj ToJson(NurbsData d)
@@ -85,10 +184,10 @@ namespace Dutchman.Export
         {
             try
             {
-                if (Convert.ToBoolean(P(entity, "Construction")))
-                    throw new InvalidOperationException("construction NURBS has no shared schema representation");
-                object geometry = P(entity, "Geometry");
-                return ReadGeometry(geometry, kind);
+                bool construction = Convert.ToBoolean(P(entity, "Construction"));
+                JObj curve = ReadGeometry(P(entity, "Geometry"), kind);
+                if (construction) curve.Add("construction", true);
+                return curve;
             }
             catch (Exception ex) { throw new InvalidOperationException(kind + ": exact geometry unavailable: " + ex.Message); }
         }

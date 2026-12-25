@@ -77,15 +77,19 @@ Refused edge flanges, contour flanges, faces that join a sheet, lofts, mirrors, 
 
 Read from the part, in feature order, with each sketch placed just before the first feature that uses it:
 
-- **Sketch**: plane, lines, arcs, circles, and free points. Constraint and dimension types and dimension
-  values are recorded; they are not used when emitting.
+- **Sketch**: plane, lines, arcs, circles, ellipses, splines, equation curves, points, construction curves, and
+  center lines. Geometric constraints and dimensions come over where SolidCraft has the same kind; the notes name
+  the rest, and the curves stay in place. Projected geometry is fixed. Text is recorded, not drawn. See
+  [what a sketch brings over](docs/inventor-sketch-relations.md).
+- **Unused sketches and 3D sketches**: 3D ones with lines, arcs, bends, circles, and splines up to degree 3. Not in assemblies.
 - **Extrude**: profiles by sketch loop; join, cut, new body, intersect; one side, symmetric (as a direction),
   two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
 - **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
 - **Parameters**: user and model parameters with expression, value, and unit.
-- **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
+- **Work planes, axes, and points**: as offsets, or following the planes they are made from, else fixed in place. Also
+  recorded under `work_geometry`. Assemblies leave them out.
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name, and the export keeps the plane, compute type, and mirrored features it read.
 - **Loft**: regular and rail lofts of sketch-profile sections with free end conditions, map-point connectors, and any operation. `MergeTangentFaces=false` only keeps tangent faces split and does not change the solid, so it is recorded as a warning, not a refusal. Closed lofts, centerline, and area lofts, point, face, and edge sections, section, or rail conditions (tangent, smooth, direction, weights), and non-endpoint map points are refused by name.
 - **Body**: volume, area, and center of mass from Inventor's mass properties, used to check the rebuild.

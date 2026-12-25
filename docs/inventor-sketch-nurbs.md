@@ -7,22 +7,26 @@ rational quadratic clamped NURBS.
 
 BSplineCurve2d.GetBSplineInfo returns order, pole count, knot count, rational,
 periodic, and closed flags. GetBSplineData returns three out arrays: flat x,y
-pole pairs, knots, and weights. Export preserves these without fitting.
-Clamped rational and non-rational curves of degrees 1 through 9 retain the
-API's poles, degree (order minus one), knots, and positive weights exactly.
-The shared schema permits weights for every supported degree; the emitter
-copies these fields to `sketch.spline.control_knots` without conversion.
-The former degree-two-only rational guard incorrectly refused rational cubics.
-No weights are dropped and no curve is fitted.
+pole pairs, knots, and weights. Export keeps the curve exactly and fits nothing.
+The same holds for splines through points, splines by control points, and equation
+curves: each gives its own B-spline, and that is what is written. The points a spline
+was drawn through and its handles aren't written, since SolidCraft would put another
+curve through the same points.
 
-Periodic curves, unclamped curves, degrees outside 1 through 9, invalid arrays,
-and nonpositive weights receive named “not supported yet” refusals including
-the degree and whether weights are present. A rational flag inconsistent with
-the weight array also refuses. Construction NURBS remain unsupported.
-Fake-object tests cover rational degrees 2, 3, and 9, including a full circle
-as four rational quadratic spans with alternating unit and sqrt(1/2) weights.
-Inventor 2016 X09a export and downstream geometry replay still need runtime
-verification.
+A clamped curve of degree 1 through 9 keeps its poles, degree (order minus one), and
+knots. A curve that isn't clamped, such as a closed one with evenly spaced knots, gets
+its end knots inserted up to the degree. This changes the poles and not the curve.
+Equal weights say nothing and are dropped. Unequal weights are kept at degree 2, where
+SolidCraft draws them exactly. Construction splines stay construction.
+
+These get named "not supported yet" refusals with the degree and whether weights are
+present: unequal weights above degree 2 (SolidCraft refuses the whole script over one),
+periodic curves whose ends don't meet, degrees outside 1 through 9, more than 500
+control points, inner knots repeated more than the degree, invalid arrays, and
+nonpositive weights. A rational flag that doesn't match the weight array also refuses.
+Fake-object tests cover a full circle as four rational quadratic spans, a closed cubic,
+and a conic clamped at one end. Inventor 2016 X09a export and downstream geometry
+replay still need runtime verification.
 
 Profile curve types 5254 through 5256 retain exact NURBS with direction from
 OpposedToSketchEntity. Reversal reflects knots and reverses poles and weights.

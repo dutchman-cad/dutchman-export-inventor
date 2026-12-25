@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Bring Inventor sketches over as they were drawn: geometric constraints, dimensions, construction and closed splines, center lines, unused and 3D sketches, and work planes, axes, and points. The notes name what is left out. A spline with unequal weights above degree 2 is now refused by name; SolidCraft stopped the whole design at one. Not tried in Inventor or SolidCraft yet. See docs/inventor-sketch-relations.md.
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Keep every solid of a stored shape, including each lump of a body that has several. A part with more than one solid had no shape to fall back on.
 - Keep the finished shape of a part when a step that shapes its body is refused. The part arrived without that shape; the refused step is still named in the notes.
