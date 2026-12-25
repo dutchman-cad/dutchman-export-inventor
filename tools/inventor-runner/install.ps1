@@ -41,7 +41,7 @@ try {
     if (-not $interop) { throw "Autodesk.Inventor.Interop.dll for Inventor $year was not found. Repair the Inventor installation." }
     $settings.exporter = Join-Path (Get-ExporterFolder $year) $batchName
     $settings.inventor = Join-Path $InventorPath 'Bin\Inventor.exe'
-    $settings.interop = $interop
+    $settings.interop = [string]$interop
     $settings.start = -not $NoStart
 
     # Build in a folder beside, and put it in place only when everything succeeded

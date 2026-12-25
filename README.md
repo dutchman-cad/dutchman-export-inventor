@@ -23,6 +23,7 @@ typed interop that ships with Inventor.
 | `crates/solidcraft-emit` | Model JSON to SolidCraft script. Shared with the Fusion exporter, unchanged. |
 | `crates/dutchman-export-inventor` | The module program (`info`, `install-addin`, `open-docs`, `emit`, `validate`). |
 | `tools/` | Scripts that build and smoke-test the add-in on a machine with Inventor. |
+| `tools/inventor-runner/` | A runner that exports a folder of designs and builds made-up parts without a click, and `check.py`, which compares the exports with Inventor. |
 
 ## Install
 
@@ -65,13 +66,17 @@ The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), b
 Without the UI (tests and batch jobs), with Inventor already running:
 
 ```
-dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
+dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit] [--save] [--max-steps N] [--result FILE]
 ```
 
-writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
+writes `OUT-BASE.model.json` (with `--emit` also the script, and with `--save` the `.sc` design). `--max-steps` leaves larger designs alone, and `--result` writes what happened as JSON. It never starts or quits Inventor and never
 closes a document it did not open.
 
 Refused edge flanges, contour flanges, faces that join a sheet, lofts, mirrors, sheet-metal cuts, unfolds, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay. Every loft has them, even an exported one, with its sections, rails, conditions, and point mapping.
+
+## Improve it with your own AI agent
+
+An agent on your computer can export your designs, compare them with Inventor, and report or fix what is missing. Your designs stay on your computer. Start with [docs/agents/inventor.md](docs/agents/inventor.md).
 
 ## What is covered today
 

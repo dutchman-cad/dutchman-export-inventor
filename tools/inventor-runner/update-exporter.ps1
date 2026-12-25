@@ -9,6 +9,8 @@ try {
     $folder = Split-Path $settings.exporter -Parent
     $inventor = Split-Path (Split-Path $settings.inventor -Parent) -Parent
     $year = Get-InventorYear $inventor
+    # After the job "quit", Inventor needs a moment to end.
+    for ($i = 0; $i -lt 60 -and (Get-Process -Name Inventor -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 2 }
     $programName = 'dutchman-export-inventor.exe'
     if (-not $Program) { $Program = Join-Path $folder $programName }
     if (-not (Test-Path -LiteralPath $Program -PathType Leaf)) { throw "There is no file $Program" }

@@ -52,6 +52,8 @@ jobs:
       - run: python scripts/check-oxford-comma.py
       - run: python -m pytest -q scripts/test_oxford_comma.py
       - run: python -m pytest -q scripts/tests/test_check_rebuild.py
+      # Without Inventor: stand-ins take its place. Compiles the runner with the .NET SDK of the machine.
+      - run: python -m pytest -q tools/inventor-runner/tests
 
   tools:
     name: Python tools
