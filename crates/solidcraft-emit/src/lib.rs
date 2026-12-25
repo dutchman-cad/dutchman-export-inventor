@@ -2171,6 +2171,12 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         used: HashSet::new(),
         occurrences: HashMap::new(),
     };
+    builder.infos.extend(
+        arr_of(assembly, "notes")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string),
+    );
     builder.warnings.extend(placement_warnings);
     builder.infos.extend(rename_notes);
     for leaf in &leaves {
@@ -2215,6 +2221,11 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 "pin_slot",
                 "planar",
                 "ball",
+                "parallel",
+                "angle",
+                "point_on_plane",
+                "point_on_line",
+                "line_on_plane",
             ]
             .contains(&kind)
             {
@@ -2224,10 +2235,18 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
             for side in ["a", "b"] {
                 let mut origin = joint[side].clone();
                 let source = need_str(&origin, "occurrence", name)?;
-                let target = builder
-                    .occurrences
-                    .get(source)
-                    .ok_or_else(|| format!("{name}: missing or suppressed occurrence {source}"))?;
+                // No name is the assembly's own geometry, such as its origin planes.
+                let target = if source.is_empty() {
+                    "root"
+                } else {
+                    builder
+                        .occurrences
+                        .get(source)
+                        .ok_or_else(|| {
+                            format!("{name}: missing or suppressed occurrence {source}")
+                        })?
+                        .as_str()
+                };
                 for key in ["point", "x", "z"] {
                     let v = origin[key]
                         .as_array()
@@ -2268,6 +2287,8 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                     "rigid" => 0,
                     "revolute" | "slider" => 1,
                     "cylindrical" | "pin_slot" => 2,
+                    "parallel" | "point_on_line" | "line_on_plane" => 4,
+                    "angle" | "point_on_plane" => 5,
                     _ => 3,
                 };
                 let limits = limits

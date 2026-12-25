@@ -1392,6 +1392,42 @@ fn inventor_slider_and_cylindrical_as_built_preserve_axis_and_limits() {
 }
 
 #[test]
+fn relations_and_the_designs_own_geometry_are_written() {
+    for (kind, channels) in [
+        ("parallel", 4),
+        ("angle", 5),
+        ("point_on_plane", 5),
+        ("point_on_line", 4),
+        ("line_on_plane", 4),
+    ] {
+        let mut model = read(repo_root().join("tests/models/joint_planar.json"));
+        model["assembly"]["notes"] = json!(["Exported with the active positional representation"]);
+        let joint = &mut model["assembly"]["joints"][0];
+        joint["type"] = json!(kind);
+        joint["a"]["occurrence"] = json!("");
+        joint["offset"] = json!(5);
+        joint.as_object_mut().unwrap().remove("values");
+        joint["limits"] = json!(vec![Value::Null; channels]);
+        let result = emit(&model).unwrap();
+        assert!(result.warnings.is_empty(), "{kind}: {:?}", result.warnings);
+        assert!(result.infos.iter().any(|note| note.contains("positional")));
+        let command = result.script["commands"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(command["command"], json!("joint.create"));
+        assert_eq!(command["params"]["type"], json!(kind));
+        assert_eq!(command["params"]["a"]["occurrence"], json!("root"));
+        assert_eq!(command["params"]["offset"], json!(5));
+
+        model["assembly"]["joints"][0]["limits"] = json!([Value::Null]);
+        let refused = emit(&model).unwrap().warnings.join("\n");
+        assert!(refused.contains("wrong number of limit channels"), "{kind}: {refused}");
+    }
+}
+
+#[test]
 fn joint_missing_occurrence_refuses_by_name() {
     let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
     model["assembly"]["joints"][0]["a"]["occurrence"] = json!("Absent");

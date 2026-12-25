@@ -104,6 +104,13 @@
             "type": "string"
           }
         },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the user should know about the assembly, where nothing was left out."
+        },
         "joints": {
           "type": "array",
           "items": {
@@ -2054,7 +2061,8 @@
       ],
       "properties": {
         "occurrence": {
-          "type": "string"
+          "type": "string",
+          "description": "The placed part, by its path. Empty for the assembly's own geometry, such as its origin planes."
         },
         "point": {
           "type": "array",
@@ -2104,7 +2112,12 @@
             "cylindrical",
             "pin_slot",
             "planar",
-            "ball"
+            "ball",
+            "parallel",
+            "angle",
+            "point_on_plane",
+            "point_on_line",
+            "line_on_plane"
           ]
         },
         "as_built": {
