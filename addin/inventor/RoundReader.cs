@@ -47,6 +47,7 @@ namespace Dutchman.Export.Inv
                     read.End = At(line.EndPoint);
                     read.Straight = true;
                 }
+                else if (edge.Geometry is Circle) read.Circle = true;
                 else
                 {
                     read.Start = At(edge.StartVertex.Point);

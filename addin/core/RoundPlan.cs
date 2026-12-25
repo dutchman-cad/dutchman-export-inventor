@@ -11,6 +11,8 @@ namespace Dutchman.Export
         /// <summary>Its two ends. Null when they weren't read.</summary>
         public double[] Start, End;
         public bool Straight;
+        /// <summary>A full circle: it has no ends, so nothing on it can stop short.</summary>
+        public bool Circle;
         /// <summary>The outward normals of the two flat faces beside it. Null when a face isn't flat or wasn't read.</summary>
         public double[][] Normals;
         /// <summary>What tells those two faces apart from others, in the order of the normals. Null when unread.</summary>
@@ -561,12 +563,14 @@ namespace Dutchman.Export
             double least = 0;
             foreach (RoundEdge edge in edges)
             {
+                if (edge.Circle) continue;
                 if (!edge.Straight || edge.Start == null || edge.End == null || edge.Normals == null) return partial.HasValue;
                 double[] ends = distances(edge);
                 double[][] into = Into(edge);
                 double width = Length(Sub(Along(new double[3], into[0], ends[0]), Along(new double[3], into[1], ends[1])));
                 least += width * Math.Max(0, Length(Sub(edge.End, edge.Start)) - 2 * Math.Max(ends[0], ends[1]));
             }
+            if (least == 0) return true;
             if (!area.HasValue) return partial.HasValue;
             if (area.Value < least * (1 - 1e-6)) throw Refuse(Why + ", or something else cut it away");
             return true;

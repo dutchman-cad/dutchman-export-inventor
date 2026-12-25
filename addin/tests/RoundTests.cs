@@ -281,6 +281,8 @@ namespace Dutchman.Export.Tests
             check(Refused(delegate { RoundPlan.CheckWhole(new[] { edge }, both, null, 0.56568542); }).Contains("Chamfer_partial"), "half a chamfer is refused");
             check(Refused(delegate { RoundPlan.CheckWhole(new[] { edge }, both, true, null); }).Contains("Chamfer_partial"), "a partial chamfer named by Inventor is refused");
             check(!RoundPlan.CheckWhole(new[] { edge }, both, null, null), "nothing read: it can't be told");
+            check(RoundPlan.CheckWhole(new[] { new RoundEdge { Circle = true, Point = new[] { 1.0, 1, 2 } } }, both, null, null),
+                "a full circle has no end to stop short of");
 
             var corner = new[] { TopFront(0), TopLeft(1), FrontLeft(2) };
             check(!RoundPlan.FlatCorner(corner, true, 3) && RoundPlan.FlatCorner(corner, false, 4), "the finished faces show the corner");
