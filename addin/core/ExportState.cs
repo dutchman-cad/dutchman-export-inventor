@@ -80,12 +80,12 @@ namespace Dutchman.Export
             });
             partialSketch = partial;
             exported = InSamePlace(sketch);
-            foreach (Region region in regions) ReferTo(region, sketch, exported);
+            foreach (Region region in regions) ReferTo(region, sketch, exported, partial);
             return regions;
         }
 
         // Give a region read aside the curve ids of the exported sketch.
-        private static void ReferTo(Region region, SketchBuilder sketch, SketchBuilder exported)
+        private static void ReferTo(Region region, SketchBuilder sketch, SketchBuilder exported, bool partialSketch)
         {
             foreach (Loop loop in region.Loops)
             {
@@ -95,8 +95,11 @@ namespace Dutchman.Export
                 {
                     bool against;
                     bool spline = loop.Opposed.TryGetValue(id, out against);
-                    // A region written as a point can have pieces of lines and arcs, which are in neither sketch.
-                    string there = spline || region.Point == null ? sketch.Counterpart(id, exported) : id;
+                    // A region written as a point names no curves. It can have pieces of lines and arcs, which are in
+                    // neither sketch, and a piece of a spline that the export hasn't got. RequireSameRegions compares
+                    // the spline under such a piece, unless that is a curve that couldn't be read.
+                    bool named = region.Point == null || (spline && (partialSketch || !sketch.IsPiece(id)));
+                    string there = named ? sketch.Counterpart(id, exported) : id;
                     curves.Add(there);
                     if (spline) opposed[there] = against;
                 }
