@@ -870,6 +870,37 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn sweep_guide_rail_and_end_scale_match_golden() {
+    check("inventor_sweep_rail");
+    check("inventor_sweep_end_scale");
+}
+
+#[test]
+fn sweep_guide_rails_refuse_what_solidcraft_does_not_take_beside_them() {
+    for (key, value, reason) in [
+        ("twist_deg", json!(30), "allow no twist"),
+        ("end_scale", json!(2), "allow no twist"),
+        ("orientation", json!("parallel"), "allow no twist"),
+        ("rail_fit", json!("none"), "rail_fit of scale or stretch"),
+        (
+            "rails",
+            json!([{"sketch": "missing", "curves": ["l1"]}]),
+            "unknown guide rail sketch",
+        ),
+    ] {
+        let mut model = read(repo_root().join("tests/models/inventor_sweep_rail.json"));
+        model["timeline"][3][key] = value;
+        let emitted = emit(&model).unwrap();
+        assert!(
+            emitted.warnings.iter().any(|w| w.contains(reason)),
+            "{key}: {:?}",
+            emitted.warnings
+        );
+        assert!(!emitted.script.to_string().contains("solid.sweep"));
+    }
+}
+
+#[test]
 fn both_sweep_forms_keep_translation_refusals() {
     for fixture in ["sweep", "sweep_inventor"] {
         for (key, value) in [

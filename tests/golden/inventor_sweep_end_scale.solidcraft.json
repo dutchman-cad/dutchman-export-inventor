@@ -1,0 +1,112 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            1,
+            0,
+            0
+          ],
+          "y_dir": [
+            0,
+            1,
+            0
+          ]
+        },
+        "name": "Profile"
+      }
+    },
+    {
+      "command": "sketch.circle.center",
+      "params": {
+        "center": [
+          0,
+          0
+        ],
+        "radius": 10,
+        "id": "c1"
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x_dir": [
+            0,
+            0,
+            1
+          ],
+          "y_dir": [
+            1,
+            0,
+            0
+          ]
+        },
+        "name": "Path"
+      }
+    },
+    {
+      "command": "sketch.line",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            50,
+            0
+          ]
+        ],
+        "ids": [
+          "l1"
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.sweep",
+      "params": {
+        "name": "Sweep1",
+        "sketch": "Profile",
+        "profiles": [
+          {
+            "curves": [
+              "c1"
+            ]
+          }
+        ],
+        "path_sketch": "Path",
+        "path": [
+          {
+            "sketch": "Path",
+            "curve": "l1"
+          }
+        ],
+        "orientation": "perpendicular",
+        "operation": "new",
+        "body_name": "Solid1",
+        "scale": 1.5
+      }
+    }
+  ]
+}

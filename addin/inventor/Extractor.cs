@@ -186,8 +186,6 @@ namespace Dutchman.Export.Inv
             if (typeName == "MoveFaceFeature" || typeName == "DeleteFaceFeature" || typeName == "ReplaceFaceFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
                     delegate(string path) { return FeatureProperty(f, path); }));
-            if (typeName == "ThreadFeature" || typeName == "FaceDraftFeature")
-
             if (typeName == "ThreadFeature") return ReadThread(f, name, suppressed);
             if (typeName == "FaceDraftFeature")
                 throw new UnsupportedException(ModelBuilder.FeatureReadRefusal(typeName,
@@ -2416,11 +2414,12 @@ namespace Dutchman.Export.Inv
         // Give a new body its Inventor name so later body-scoped steps (subset
         // booleans, a fillet, a split) can name it. An unreadable or ambiguous body
         // stays unnamed and those steps keep refusing.
-        private void NameNewBody(ExtrudeFeature f, JObj item)
+        private void NameNewBody(PartFeature f, JObj item)
         {
             try
             {
-                SurfaceBodies made = f.SurfaceBodies;
+                ExtrudeFeature extrusion = f as ExtrudeFeature;
+                SurfaceBodies made = extrusion != null ? extrusion.SurfaceBodies : (SurfaceBodies)Property(f, "SurfaceBodies");
                 if (made == null || made.Count != 1) return;
                 string bodyName = made[1].Name;
                 if (SolidFeatureCompatibility.ReplayBodyNameAllowed(bodyName, _namedBodies))
@@ -2429,7 +2428,12 @@ namespace Dutchman.Export.Inv
                     _namedBodies.Add(bodyName);
                 }
             }
-            catch (Exception ex) { _ctx.Warn(f.Name + ": new body name not read: " + ex.Message); }
+            catch (Exception ex)
+            {
+                // Only an extrusion's list of bodies is known to be readable. Elsewhere the body just stays unnamed,
+                // and a later step that needs its name is refused by it.
+                if (f is ExtrudeFeature) _ctx.Warn(f.Name + ": new body name not read: " + ex.Message);
+            }
         }
 
         private JObj ReadCoil(PartFeature f, string name, bool suppressed)
@@ -2474,19 +2478,78 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadSweep(PartFeature f, string name, bool suppressed)
         {
-            string type = EnumName(PathCompatibility.Read(f, "SweepFeature", "SweepType"), "SweepTypeEnum");
-            // Refuse guide modes before trying path-only settings.
-            if (type != "kPathSweepType") PathCompatibility.SweepOptions(type, 0, 0);
-            string orientation = EnumName(PathCompatibility.Read(f, "SweepFeature", "Orientation", "ProfileOrientation"), "SweepProfileOrientationEnum");
-            string mapped = orientation == "kNormalToPath" ? "perpendicular" :
-                orientation == "kParallelToOriginalProfile" ? "parallel" : null;
-            if (mapped == null) throw new UnsupportedException("SweepFeature: Orientation/ProfileOrientation " + orientation);
-            PathCompatibility.SweepOptions(type,
-                ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TwistAngle")),
-                ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TaperAngle")));
+            string mode = PathCompatibility.SweepMode(
+                EnumName(PathCompatibility.Read(f, "SweepFeature", "SweepType"), "SweepTypeEnum"));
+            string mapped = "perpendicular";
+            double twist = 0, taper = 0;
+            if (mode == "path")
+            {
+                string orientation = EnumName(PathCompatibility.Read(f, "SweepFeature", "Orientation", "ProfileOrientation"), "SweepProfileOrientationEnum");
+                mapped = orientation == "kNormalToPath" ? "perpendicular" :
+                    orientation == "kParallelToOriginalProfile" ? "parallel" : null;
+                if (mapped == null) throw new UnsupportedException("SweepFeature: Orientation/ProfileOrientation " + orientation);
+            }
+            // With a guide rail the finished end is measured, which rules out both angles.
+            if (mode != "rail")
+            {
+                twist = ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TwistAngle"));
+                taper = ParameterValue(PathCompatibility.Read(f, "SweepFeature", "TaperAngle"));
+            }
+            bool twisted = PathCompatibility.HasAngle("TwistAngle", twist), tapered = PathCompatibility.HasAngle("TaperAngle", taper);
+            if ((twisted || tapered) && (mode != "path" || mapped != "perpendicular" || (twisted && tapered)))
+                throw new UnsupportedException("SweepFeature: TwistAngle/TaperAngle together, with a guide, or with a fixed orientation has no verified exact mapping");
             SketchBuilder sb; PlanarSketch sk;
-            IList<Region> regions = ReadProfile((Profile)PathCompatibility.Read(f, "SweepFeature", "Profile"), out sb, out sk);
-            Path path = (Path)PathCompatibility.Read(f, "SweepFeature", "Path");
+            Profile profile = (Profile)PathCompatibility.Read(f, "SweepFeature", "Profile");
+            IList<Region> regions = ReadProfile(profile, out sb, out sk);
+            List<PathCurve> path = new List<PathCurve>();
+            JArr entries = ReadSweepPath(f, "Path", name + " path ", path);
+            JObj item = PathCompatibility.Sweep(null, name, suppressed, sb.Id, regions, entries, mapped,
+                Operation((PartFeatureOperationEnum)PathCompatibility.Read(f, "SweepFeature", "Operation")));
+            if (mode == "surface")
+            {
+                Plane guide = GuideFace(PathCompatibility.Read(f, "SweepFeature", "GuideSurface")).Geometry as Plane;
+                if (guide == null) throw new UnsupportedException("SweepFeature: GuideSurface: only a flat guide face has an exact mapping");
+                PathCompatibility.FlatGuide(Coordinates(guide.RootPoint), Coordinates(guide.Normal), path);
+            }
+            else if (mode == "rail" || twisted || tapered)
+            {
+                StraightSweep straight = StraightSweepOf(f, profile, sk, path);
+                if (twisted) item.Add("twist_deg", PathCompatibility.TwistDegrees(straight, twist));
+                if (tapered) item.Add("end_scale", PathCompatibility.TaperEndScale(straight, taper));
+                if (mode == "rail")
+                {
+                    List<PathCurve> rail = new List<PathCurve>();
+                    JArr rails = ReadSweepPath(f, "GuideRail", name + " rail ", rail);
+                    if (rail.Count != 1 || !rail[0].Straight)
+                        throw new UnsupportedException("SweepFeature: GuideRail: only one straight rail beside a straight path has an exact mapping");
+                    JObj curve = (JObj)rails[0];
+                    PathCompatibility.Railed(item, (string)curve.Get("sketch"), (string)curve.Get("curve"),
+                        PathCompatibility.RailFit(straight, rail[0].Start, rail[0].End));
+                }
+            }
+            item.Add("id", _ctx.NextId()); // after the sketches of its path
+            if (!suppressed && Object.Equals(item.Get("operation"), "new")) NameNewBody(f, item);
+            if (!suppressed) _hasBody = true;
+            return item;
+        }
+
+        private static Face GuideFace(object guide)
+        {
+            Face face = guide as Face;
+            if (face != null) return face;
+            SurfaceBody body = guide as SurfaceBody;
+            object faces = body != null ? (object)body.Faces : guide;
+            if (CountOf(faces) != 1) throw new UnsupportedException("SweepFeature: GuideSurface has " + CountOf(faces) + " faces; one flat face is mapped");
+            face = Indexed(faces, 1) as Face;
+            if (face == null) throw new UnsupportedException("SweepFeature: GuideSurface is not a face");
+            return face;
+        }
+
+        // The curves of a sweep's path or rail, as entries for the export and as curves in space. A curve of a flat
+        // sketch refers to that sketch; a 3D curve or a model edge gets a sketch of its own, in its own plane.
+        private JArr ReadSweepPath(PartFeature f, string member, string label, List<PathCurve> curves)
+        {
+            Path path = (Path)PathCompatibility.Read(f, "SweepFeature", member);
             JArr entries = new JArr();
             for (int i = 1; i <= path.Count; i++)
             {
@@ -2500,36 +2563,132 @@ namespace Dutchman.Export.Inv
                     current = SketchFor(plane);
                     string key = KeyOf(entity);
                     curve = key == null ? null : current.Find(key);
-                    if (curve == null) throw new UnsupportedException("SweepFeature: path curve is not an exact line, arc, or circle");
+                    if (curve == null) throw new UnsupportedException("SweepFeature: " + member + " curve is not an exact line, arc, or circle");
+                    curves.Add(FlatCurve(entity, plane));
                 }
                 else
                 {
-                    current = new SketchBuilder(_ctx.NextId(), name + " path " + i, false);
-                    SketchLine3D line = source as SketchLine3D;
-                    SketchArc3D arc = source as SketchArc3D;
-                    if (line != null)
-                    {
-                        LineSegment g = line.Geometry;
-                        curve = PathCompatibility.SpatialCurve(current,
-                            Coordinates(g.StartPoint), Coordinates(g.EndPoint), null, null, 0);
-                    }
-                    else if (arc != null)
-                    {
-                        Arc3d g = arc.Geometry;
-                        curve = PathCompatibility.SpatialCurve(current,
-                            Coordinates(g.StartPoint), Coordinates(g.EndPoint), Coordinates(g.Center),
-                            new[] { g.Normal.X, g.Normal.Y, g.Normal.Z }, g.SweepAngle);
-                    }
-                    else throw new UnsupportedException("SweepFeature: 3D path entity is not an exact SketchLine3D or SketchArc3D; fitted splines have no identical control-point/knot mapping");
+                    PathCurve space = SpaceCurve(f, path, i, source, member);
+                    current = new SketchBuilder(_ctx.NextId(), label + i, false);
+                    curve = PathCompatibility.AddCurve(current, space);
+                    curves.Add(space);
                     _timeline.Add(current.Build());
                 }
                 entries.Add(new JObj().Add("sketch", current.Id).Add("curve", curve));
             }
-            if (entries.Count == 0) throw new UnsupportedException("SweepFeature: empty path");
-            JObj item = PathCompatibility.Sweep(_ctx.NextId(), name, suppressed, sb.Id, regions,
-                entries, mapped, Operation((PartFeatureOperationEnum)PathCompatibility.Read(f, "SweepFeature", "Operation")));
-            if (!suppressed) _hasBody = true;
-            return item;
+            if (entries.Count == 0) throw new UnsupportedException("SweepFeature: empty " + member);
+            return entries;
+        }
+
+        // A line, arc, or circle of a flat sketch, in model space.
+        private PathCurve FlatCurve(SketchEntity entity, PlanarSketch plane)
+        {
+            SketchLine line = entity as SketchLine;
+            if (line != null)
+                return new PathCurve { Start = Coordinates(plane.SketchToModelSpace(line.Geometry.StartPoint)),
+                    End = Coordinates(plane.SketchToModelSpace(line.Geometry.EndPoint)) };
+            SketchArc arc = entity as SketchArc;
+            if (arc != null)
+                return new PathCurve { Start = Coordinates(plane.SketchToModelSpace(arc.StartSketchPoint.Geometry)),
+                    End = Coordinates(plane.SketchToModelSpace(arc.EndSketchPoint.Geometry)),
+                    Center = Coordinates(plane.SketchToModelSpace(arc.CenterSketchPoint.Geometry)),
+                    Normal = SketchNormal(plane), Sweep = arc.SweepAngle, Radius = arc.Radius };
+            SketchCircle circle = (SketchCircle)entity;
+            double[] center = Coordinates(plane.SketchToModelSpace(circle.CenterSketchPoint.Geometry));
+            return new PathCurve { Start = center, End = center, Center = center,
+                Normal = SketchNormal(plane), Sweep = 2 * Math.PI, Radius = circle.Radius };
+        }
+
+        // A 3D sketch curve, or an edge of the model as it was before the sweep changed it.
+        private PathCurve SpaceCurve(PartFeature f, Path path, int index, object source, string member)
+        {
+            SketchLine3D line3 = source as SketchLine3D;
+            if (line3 != null) return SpaceCurve(line3.Geometry, member);
+            SketchArc3D arc3 = source as SketchArc3D;
+            if (arc3 != null) return SpaceCurve(arc3.Geometry, member);
+            if (source != null && !(source is Edge))
+                throw new UnsupportedException("SweepFeature: " + member + ": 3D path entity " + EntityTypeName(source) +
+                    " is not an exact SketchLine3D, SketchArc3D, or edge; fitted splines have no identical control-point/knot mapping");
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                Edge edge = source as Edge;
+                return SpaceCurve(edge != null ? edge.Geometry : Property(path[index], "Curve"), member);
+            });
+        }
+
+        private static PathCurve SpaceCurve(object geometry, string member)
+        {
+            LineSegment line = geometry as LineSegment;
+            if (line != null) return new PathCurve { Start = Coordinates(line.StartPoint), End = Coordinates(line.EndPoint) };
+            Arc3d arc = geometry as Arc3d;
+            if (arc != null)
+                return new PathCurve { Start = Coordinates(arc.StartPoint), End = Coordinates(arc.EndPoint),
+                    Center = Coordinates(arc.Center), Normal = Coordinates(arc.Normal), Sweep = arc.SweepAngle, Radius = arc.Radius };
+            Circle circle = geometry as Circle;
+            if (circle != null)
+                return new PathCurve { Start = Coordinates(circle.Center), End = Coordinates(circle.Center),
+                    Center = Coordinates(circle.Center), Normal = Coordinates(circle.Normal), Sweep = 2 * Math.PI, Radius = circle.Radius };
+            throw new UnsupportedException("SweepFeature: " + member + ": an edge that is no line, arc, or circle has no exact mapping");
+        }
+
+        // What the finished end of a sweep along one line is compared with.
+        private StraightSweep StraightSweepOf(PartFeature f, Profile profile, PlanarSketch sk, IList<PathCurve> path)
+        {
+            if (path.Count != 1 || !path[0].Straight)
+                throw new UnsupportedException("SweepFeature: twist, taper, and a guide rail are only measured along one straight line");
+            StraightSweep sweep = new StraightSweep { Profile = ProfileMarks(profile, sk), Result = ResultMarks(f),
+                Normal = SketchNormal(sk), From = path[0].Start, To = path[0].End };
+            // The path runs from its end on the profile, whichever way it was drawn.
+            double[] origin = Coordinates(sk.SketchToModelSpace(_tg.CreatePoint2d(0, 0)));
+            Func<double[], double> away = delegate(double[] p) {
+                return Math.Abs(Geo.Dot(sweep.Normal, new[] { p[0] - origin[0], p[1] - origin[1], p[2] - origin[2] })); };
+            if (away(sweep.To) < away(sweep.From)) { sweep.From = path[0].End; sweep.To = path[0].Start; }
+            return sweep;
+        }
+
+        private static SectionMarks ProfileMarks(Profile profile, PlanarSketch sk)
+        {
+            SectionMarks marks = new SectionMarks();
+            for (int i = 1; i <= profile.Count; i++)
+                for (int j = 1; j <= profile[i].Count; j++)
+                {
+                    object curve = profile[i][j].Curve;
+                    LineSegment2d line = curve as LineSegment2d;
+                    Arc2d arc = curve as Arc2d;
+                    Circle2d circle = curve as Circle2d;
+                    if (circle != null)
+                    {
+                        double[] c = Coordinates(sk.SketchToModelSpace(circle.Center));
+                        marks.Circles.Add(new[] { c[0], c[1], c[2], circle.Radius });
+                    }
+                    else if (line != null || arc != null)
+                    {
+                        marks.Points.Add(Coordinates(sk.SketchToModelSpace(line != null ? line.StartPoint : arc.StartPoint)));
+                        marks.Points.Add(Coordinates(sk.SketchToModelSpace(line != null ? line.EndPoint : arc.EndPoint)));
+                    }
+                    else throw new UnsupportedException("SweepFeature: a profile curve that is no line, arc, or circle can't be measured at the sweep's end");
+                }
+            return marks;
+        }
+
+        // The corners and full circles on the faces a feature made, with every later step rolled back.
+        private SectionMarks ResultMarks(PartFeature f)
+        {
+            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                SectionMarks marks = new SectionMarks();
+                foreach (Face face in f.Faces)
+                {
+                    foreach (Vertex vertex in face.Vertices) marks.Points.Add(Coordinates(vertex.Point));
+                    foreach (Edge edge in face.Edges)
+                    {
+                        Circle circle = edge.Geometry as Circle;
+                        if (circle != null)
+                            marks.Circles.Add(new[] { circle.Center.X, circle.Center.Y, circle.Center.Z, circle.Radius });
+                    }
+                }
+                return marks;
+            });
         }
 
         // ---- loft, rib/web, emboss (shared loft / rib / web / emboss kinds) ----

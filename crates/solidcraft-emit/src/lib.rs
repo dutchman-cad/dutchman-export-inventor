@@ -1126,11 +1126,6 @@ fn emit_sweep(
             ));
         }
     }
-    if item.get("rails").is_some() {
-        return Err(format!(
-            "{name}: sweep guide rails have no verified exact translation"
-        ));
-    }
     let twist = match item.get("twist_deg") {
         None => 0.0,
         Some(value) => value
@@ -1190,7 +1185,59 @@ fn emit_sweep(
     if twist != 0.0 {
         params["twist"] = json!(twist);
     }
+    if item.get("end_scale").is_some() {
+        let scale = need_num(item, "end_scale", name)?;
+        if !(0.01..=100.0).contains(&scale) {
+            return Err(format!("{name}: sweep end_scale must be 0.01 to 100"));
+        }
+        params["scale"] = json!(scale);
+    }
+    if item.get("rails").is_some() {
+        sweep_rails(item, name, sketches, &mut params)?;
+    }
     out.push(cmd("solid.sweep", params));
+    Ok(())
+}
+
+/// Guide rails set the turn and the size of a sweep's profile, so SolidCraft takes no orientation,
+/// twist, or scale beside them.
+fn sweep_rails(
+    item: &Value,
+    name: &str,
+    sketches: &HashMap<String, String>,
+    params: &mut Value,
+) -> Result<(), String> {
+    let rails = arr_of(item, "rails");
+    let fit = str_of(item, "rail_fit").unwrap_or("");
+    if !(1..=2).contains(&rails.len()) || !matches!(fit, "scale" | "stretch") {
+        return Err(format!(
+            "{name}: sweep guide rails need one or two rails and a rail_fit of scale or stretch"
+        ));
+    }
+    if ["twist", "scale"].iter().any(|key| params.get(*key).is_some())
+        || params["orientation"] != "perpendicular"
+    {
+        return Err(format!(
+            "{name}: sweep guide rails allow no twist, end scale, or fixed orientation"
+        ));
+    }
+    let mut out = Vec::new();
+    for rail in rails {
+        let id = need_str(rail, "sketch", name)?;
+        let sketch = sketches
+            .get(id)
+            .ok_or_else(|| format!("{name}: unknown guide rail sketch {id}"))?;
+        let curves = arr_of(rail, "curves");
+        if curves.is_empty() || curves.iter().any(|c| c.as_str().map_or(true, str::is_empty)) {
+            return Err(format!("{name}: empty guide rail"));
+        }
+        out.push(json!({"sketch": sketch, "curves": curves}));
+    }
+    params["rails"] = json!(out);
+    params["rail_fit"] = json!(fit);
+    if let Some(p) = params.as_object_mut() {
+        p.remove("orientation");
+    }
     Ok(())
 }
 

@@ -2649,6 +2649,7 @@ namespace Dutchman.Export.Tests
             SketchTests();
             FeatureTests();
             PathFeatureTests();
+            SweepOptionTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3319,16 +3320,6 @@ namespace Dutchman.Export.Tests
             catch (InvalidOperationException ex) {
                 Check(ex.Message.Contains("Definition.Orientation") && ex.Message.Contains("Definition.ProfileOrientation"), "all path spellings named");
             }
-            foreach (double bad in new[] { Double.NaN, Double.PositiveInfinity, 0.1 })
-            {
-                try { PathCompatibility.SweepOptions("kPathSweepType", bad, 0); Check(false, "twist refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains("TwistAngle"), "twist refusal named"); }
-                try { PathCompatibility.SweepOptions("kPathSweepType", 0, bad); Check(false, "taper refused"); }
-                catch (InvalidOperationException ex) { Check(ex.Message.Contains("TaperAngle"), "taper refusal named"); }
-            }
-            try { PathCompatibility.SweepOptions("kPathAndGuideRailSweepType", 0, 0); Check(false, "rail refused"); }
-            catch (InvalidOperationException ex) { Check(ex.Message.Contains("kPathAndGuideRailSweepType"), "rail mode named"); }
-            PathCompatibility.SweepOptions("kPathSweepType", 0, 0);
             Check((string)PathCompatibility.Read(new LegacyRectInput(), "RectangularPatternFeature",
                 "XDirectionSpacingType", "XSpacingType") == "kFitted", "2016 rectangular spacing type member read");
             try { PathCompatibility.Read(new LegacyRectInput(), "RectangularPatternFeature", "YDirectionSpacingType", "YSpacingType"); Check(false, "missing Y spacing refused"); }
@@ -3350,6 +3341,86 @@ namespace Dutchman.Export.Tests
                 catch (InvalidOperationException ex) { Check(ex.Message.Contains("AngleTwo"), "second angle refusal named"); }
             }
 
+        }
+
+        // A 2 x 1 cm rectangle on XY with a corner at (1, 0), swept 5 cm up from the origin.
+        private static StraightSweep Upright(Func<double[], double[]> end)
+        {
+            var sweep = new StraightSweep { Profile = new SectionMarks(), Result = new SectionMarks(),
+                Normal = new[] { 0.0, 0, 1 }, From = new[] { 0.0, 0, 0 }, To = new[] { 0.0, 0, 5 } };
+            foreach (double[] p in new[] { new[] { 1.0, 0, 0 }, new[] { 3.0, 0, 0 }, new[] { 3.0, 1, 0 }, new[] { 1.0, 1, 0 } })
+            {
+                sweep.Profile.Points.Add(p);
+                sweep.Result.Points.Add(p);
+                sweep.Result.Points.Add(end(p));
+            }
+            return sweep;
+        }
+
+        private static StraightSweep UprightCircle(double endRadius)
+        {
+            var sweep = new StraightSweep { Profile = new SectionMarks(), Result = new SectionMarks(),
+                Normal = new[] { 0.0, 0, 1 }, From = new[] { 0.0, 0, 0 }, To = new[] { 0.0, 0, 5 } };
+            sweep.Profile.Circles.Add(new[] { 0.0, 0, 0, 1 });
+            sweep.Result.Circles.Add(new[] { 0.0, 0, 0, 1 });
+            sweep.Result.Circles.Add(new[] { 0.0, 0, 5, endRadius });
+            return sweep;
+        }
+
+        private static void SweepOptionTests()
+        {
+            Check(PathCompatibility.SweepMode("kPathSweepType") == "path", "path sweep");
+            Check(PathCompatibility.SweepMode("kPathAndGuideRailSweepType") == "rail", "guide rail sweep");
+            Check(PathCompatibility.SweepMode("kPathAndGuideSurfaceSweepType") == "surface", "guide surface sweep");
+            Check(Refusal(delegate { PathCompatibility.SweepMode("kOtherSweepType"); }).Contains("kOtherSweepType"), "unknown sweep type named");
+            Check(!PathCompatibility.HasAngle("TwistAngle", 0) && PathCompatibility.HasAngle("TwistAngle", -0.1), "a zero angle is none");
+            Check(Refusal(delegate { PathCompatibility.HasAngle("TaperAngle", Double.NaN); }).Contains("TaperAngle"), "unreadable angle named");
+
+            // Up is +Z, so right-handed takes +X to +Y.
+            StraightSweep right = Upright(delegate(double[] p) { return new[] { -p[1], p[0], 5.0 }; });
+            Near(PathCompatibility.TwistDegrees(right, Math.PI / 2), 90, "right-handed twist measured");
+            StraightSweep left = Upright(delegate(double[] p) { return new[] { p[1], -p[0], 5.0 }; });
+            Near(PathCompatibility.TwistDegrees(left, Math.PI / 2), -90, "left-handed twist measured");
+            Check(Refusal(delegate { PathCompatibility.TwistDegrees(right, 1); }).Contains("TwistAngle"), "twist that the end doesn't show refused");
+            StraightSweep half = Upright(delegate(double[] p) { return new[] { -p[0], -p[1], 5.0 }; });
+            Check(Refusal(delegate { PathCompatibility.TwistDegrees(half, Math.PI); }).Contains("either way"), "half a turn has no readable sense");
+            Check(Refusal(delegate { PathCompatibility.TwistDegrees(right, 9 * Math.PI); }).Contains("four turns"), "twist past four turns refused");
+            right.Normal = new[] { 0.0, 1, 1 };
+            Check(Refusal(delegate { PathCompatibility.TwistDegrees(right, Math.PI / 2); }).Contains("square"), "leaning profile refused");
+            Near(PathCompatibility.TwistDegrees(UprightCircle(1), 1), 0, "a twist of a circle around the path changes nothing");
+
+            Near(PathCompatibility.TaperEndScale(UprightCircle(1.5), Math.Atan(0.1)), 1.5, "outward taper as an end scale");
+            Near(PathCompatibility.TaperEndScale(UprightCircle(0.5), Math.Atan(0.1)), 0.5, "inward taper as an end scale");
+            Check(Refusal(delegate { PathCompatibility.TaperEndScale(UprightCircle(1.4), Math.Atan(0.1)); }).Contains("size"), "taper that the end doesn't show refused");
+            Check(Refusal(delegate { PathCompatibility.TaperEndScale(left, 0.1); }).Contains("TaperAngle"), "taper of a rectangle refused");
+
+            double[] railFrom = { 2, 0, 0 }, railTo = { 4, 0, 5 };
+            StraightSweep even = Upright(delegate(double[] p) { return new[] { 2 * p[0], 2 * p[1], 5.0 }; });
+            Check(PathCompatibility.RailFit(even, railFrom, railTo) == "scale", "rail that scales evenly");
+            Check(PathCompatibility.RailFit(even, railTo, railFrom) == "scale", "a rail drawn from the far end is the same rail");
+            StraightSweep oneWay = Upright(delegate(double[] p) { return new[] { 2 * p[0], p[1], 5.0 }; });
+            Check(PathCompatibility.RailFit(oneWay, railFrom, railTo) == "stretch", "rail that scales one way");
+            StraightSweep plain = Upright(delegate(double[] p) { return new[] { p[0], p[1], 5.0 }; });
+            Check(Refusal(delegate { PathCompatibility.RailFit(plain, railFrom, railTo); }).Contains("ProfileScaling"), "rail without scaling refused");
+            Check(PathCompatibility.RailFit(plain, railFrom, new[] { 2.0, 0, 5 }) == "scale", "a rail beside the path");
+            Check(Refusal(delegate { PathCompatibility.RailFit(even, railFrom, new[] { 0.0, 4, 5 }); }).Contains("turns"), "turning rail refused");
+            Check(Refusal(delegate { PathCompatibility.RailFit(even, railFrom, new[] { 4.0, 0, 4 }); }).Contains("path's end"), "short rail refused");
+            string railed = W(PathCompatibility.Railed(new JObj(), "t4", "l1", "stretch"));
+            Check(railed == "{\"rails\":[{\"sketch\":\"t4\",\"curves\":[\"l1\"]}],\"rail_fit\":\"stretch\"}", "rail fields");
+
+            var level = new List<PathCurve> {
+                new PathCurve { Start = new[] { 0.0, 0, 2 }, End = new[] { 3.0, 0, 2 } },
+                new PathCurve { Start = new[] { 3.0, 0, 2 }, End = new[] { 4.0, 1, 2 }, Center = new[] { 3.0, 1, 2 },
+                    Normal = new[] { 0.0, 0, -1 }, Radius = 1, Sweep = Math.PI / 2 } };
+            PathCompatibility.FlatGuide(new[] { 9.0, 9, 0 }, new[] { 0.0, 0, 1 }, level);
+            level.Add(new PathCurve { Start = new[] { 4.0, 1, 2 }, End = new[] { 4.0, 3, 2.5 } });
+            Check(Refusal(delegate { PathCompatibility.FlatGuide(new[] { 9.0, 9, 0 }, new[] { 0.0, 0, 1 }, level); }).Contains("height"), "climbing path beside a flat guide refused");
+
+            var ring = new SketchBuilder("t5", "Ring", false);
+            double[] middle = { 1, 2, 3 };
+            Check(PathCompatibility.AddCurve(ring, new PathCurve { Start = middle, End = middle, Center = middle,
+                Normal = new[] { 0.0, 1, 0 }, Radius = 2, Sweep = 2 * Math.PI }) == "c1", "round edge as a path");
+            Check(W(ring.Build()).Contains("\"radius_mm\":20"), "round edge radius in mm");
         }
 
         private static Region Rectangle(double x, double y, double width, double height, string prefix)

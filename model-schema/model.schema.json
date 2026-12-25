@@ -183,7 +183,50 @@
         },
         "path_sketch": {
           "type": "string"
+        },
+        "end_scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "The profile's size at the end, about the path, growing evenly along it."
+        },
+        "rails": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Guide rails. They set the profile's turn and size, so the sweep has no twist or end scale.",
+          "items": {
+            "type": "object",
+            "required": [
+              "sketch",
+              "curves"
+            ],
+            "properties": {
+              "sketch": {
+                "type": "string"
+              },
+              "curves": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "rail_fit": {
+          "enum": [
+            "scale",
+            "stretch"
+          ],
+          "description": "Whether a rail sizes the profile evenly or only toward the rail."
         }
+      },
+      "dependencies": {
+        "rails": [
+          "rail_fit"
+        ]
       },
       "allOf": [
         {

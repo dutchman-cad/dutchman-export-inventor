@@ -1,0 +1,28 @@
+# Inventor's solid and surface steps in SolidCraft
+
+For each option: whether SolidCraft's command means the same. "Measured" means that the exporter compares the
+finished faces before and after the step, and exports it only when they show the expected change. A step that is
+refused doesn't cost the part its shape: the finished shape is kept instead of the steps.
+
+None of this has been tried in Inventor yet. The facts that are still open are listed at the end of each part.
+
+## Sweep (`solid.sweep`)
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Path of sketch lines, arcs, and circles | `path` | Yes |
+| Path of 3D sketch lines and arcs, or of straight and round model edges | `path`, each curve in a flat sketch of its own | Yes; the edge isn't followed when it changes |
+| Path of splines or other edges | - | No, refused |
+| Follow path | `orientation: perpendicular` | Yes |
+| Fixed (parallel to the original profile) | `orientation: parallel` | Yes |
+| Twist angle | `twist`, right-handed along the path | Measured, along one straight line and square to the profile. Refused when the finished end looks the same turned either way |
+| Taper angle | none; `scale` sets the size at the end | Only for one circle around a straight line, where both give the same cone; measured |
+| Guide rail, scaling in X and Y | `rails` with `rail_fit: scale` | Measured, for one straight rail in a plane with a straight path |
+| Guide rail, scaling in X | `rails` with `rail_fit: stretch` | Measured, as above |
+| Guide rail without scaling | - | No, refused |
+| Guide surface | none | Only a flat face with the whole path at one height over it: that is a plain sweep |
+| New body, join, cut, intersect | `operation` | Yes; join, cut, and intersect only in a part with one solid |
+| Surface | - | Refused |
+
+Open: whether `PathEntity.SketchEntity` gives the model edge, or is empty with the curve in `PathEntity.Curve`; the
+names of the guide sweep types; whether `TwistAngle` and `TaperAngle` can be read on a sweep with a guide surface.
