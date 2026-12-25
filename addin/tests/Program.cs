@@ -2488,6 +2488,7 @@ namespace Dutchman.Export.Tests
             FoldBendTests();
             CutSourceTests();
             JoinedFaceTests();
+            SheetMetalTests.Run(Check);
             object firstBend = new object(), secondBend = new object();
             bool unfolded = false, restored = false, failRead = false, refuseRoll = false;
             Func<List<int>> readUnfold = delegate {
