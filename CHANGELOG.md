@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Export most of the sheet-metal features that Inventor parts lost their history over: joined faces, flanges with any position, height, or width, contour flanges on edges, more hems, folds, cuts around bends, punched holes, rips, and corner chamfers. They are measured from their finished faces, and a contour flange now lies on the right side of its profile. Not tried in Inventor yet. See docs/inventor-sheet-measuring.md.
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Keep every solid of a stored shape, including each lump of a body that has several. A part with more than one solid had no shape to fall back on.
 - Keep the finished shape of a part when a step that shapes its body is refused. The part arrived without that shape; the refused step is still named in the notes.

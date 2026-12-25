@@ -1,5 +1,8 @@
 # Inventor corner relief verification
 
+The names in the table stay refused. One corner is exported without them: the trimmed one between two 90 degree flanges inside their edges, when its faces show the miter gap. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 No meeting-edge Inventor corner mapping has recorded geometry verification.
 The previous round and tear mappings are disabled. A successful synthetic
 SolidCraft replay establishes command syntax only. The Inventor 2016 pass found

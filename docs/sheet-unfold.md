@@ -1,5 +1,8 @@
 # Inventor unfold and refold
 
+A first face now carries its body's name, so that unfold and refold find the sheet. Before, every one of them was skipped in SolidCraft. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 UnfoldFeature and RefoldFeature export to SolidCraft 0.61 `sheet.unfold` and
 `sheet.refold` only when their selected bends exactly cover every bend of the
 stationary face’s sheet body. The exporter reads the body’s bends before the

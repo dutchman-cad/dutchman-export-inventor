@@ -1,5 +1,8 @@
 # Inventor single hems
 
+A hem outside the single mapping below is now exported from its measured faces, as long as no bend turns past 180 degrees. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Inventor 2016 single hems are currently refused because their placement is
 unverified. The candidate mapping below targets SolidCraft `sheet.hem`; it is
 not enabled. See [inventor-hems.md](inventor-hems.md) for placement evidence. Double, teardrop, and rolled hems are refused by name because

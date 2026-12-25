@@ -1,5 +1,8 @@
 # Inventor flange corners
 
+The trimmed corner between two 90 degree flanges inside their edges is now exported when its faces show the miter gap. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Meeting full-width flange edges now refuse with the source corner relief shape,
 auto-miter mode and "not verified yet". The former round and tear mappings had
 synthetic replay coverage but no Inventor volume verification. See

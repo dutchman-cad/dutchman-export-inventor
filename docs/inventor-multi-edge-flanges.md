@@ -1,5 +1,8 @@
 # Inventor flanges on several edges
 
+Several edges that the proof below refuses are now read from their measured faces. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 SolidCraft 0.61.0's released `solidcraft-cli commands --id sheet.flange` accepts
 `edges: [[x,y,z], ...]` with shared height, angle, radius, direction, position,
 height datum, and bend relief. The existing shared emitter preserves this list

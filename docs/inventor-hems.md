@@ -1,5 +1,8 @@
 # Inventor hem types and SolidCraft 0.62
 
+A hem outside the mappings below is now exported from its measured faces, as long as no bend turns past 180 degrees. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 The local `solidcraft-cli --version` reports 0.62.0. This review used
 `solidcraft-cli commands --id sheet.hem` and
 `solidcraft-cli commands --id sheet.flange`. It checks the released command

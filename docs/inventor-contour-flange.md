@@ -1,16 +1,21 @@
 # Inventor contour flanges
 
+Contour flanges attached to a sheet are now exported as one edge flange per bend and edge, measured from their faces. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Standalone contours export as `sheet.flange` with `type: contour`.
 Positive and negative widths follow the sketch normal; negative reverses the
 extrusion. A symmetric neutral width is the total width. Replay uses half on
 each side. Thickness, radius, K-factor, and resolved bend reliefs go on the sheet
-rule. Material placement uses the default side1 setting.
+rule. The measured thickness side places the material.
 
 ## Thickness side
 
-`source_values.thickness_side` says on which side of the profile the sheet
-thickness is: `left`, `right`, or `centered`. It is there on replayed and on
-refused contour flanges, and the export to SolidCraft doesn't use it.
+`thickness_side` says on which side of the profile the sheet
+thickness is: `left`, `right`, or `centered`. A replayed contour flange has it on the step
+itself, and SolidCraft's `orientation` follows it: `side2`, `side1`, or `center`. When the side
+can't be measured, the contour flange is refused; before, the sheet was put on the right without a
+warning. A refused one has it in `source_values`.
 
 - **Travel direction:** the order of the curves in `curves` (`path.curves` on a
   refused flange). A path with one curve runs from that curve's exported `start`

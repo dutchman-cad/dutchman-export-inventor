@@ -1,5 +1,8 @@
 # Inventor flange bend positions
 
+Positions and angles that this page calls "not verified yet" are now exported from the flange's measured faces instead of their names. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 A distance edge flange exports when its bend position is `kBendPositionOutsideBaseFace`
 and its angle is 90 degrees or less. It is written as SolidCraft `position: inside`. Other positions
 and larger angles are not supported yet. The refusal reports the feature, the position,

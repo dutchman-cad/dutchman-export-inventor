@@ -233,9 +233,9 @@ it is kept as read. `asymmetric` exists since Inventor 2023; before that it is
 listed in `unread`. An attachment edge that can't be read keeps its place in the
 list and carries its own `unread`.
 
-A contour flange that replays carries `source_values` too. It holds only
-`thickness_side` and `unread`. It has no `replayable` key there, and the script for
-SolidCraft is the same with and without it.
+A contour flange that replays has `thickness_side` on the step itself, and the script for
+SolidCraft uses it. A first face that replays carries `source_values` with the style's corner
+relief (`style.corner_relief_shape`, `style.corner_relief_mm`), which the script doesn't use.
 
 ## A face that joins an existing sheet
 

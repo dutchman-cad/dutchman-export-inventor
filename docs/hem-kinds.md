@@ -1,5 +1,8 @@
 # Inventor hem kinds
 
+Double hems are now exported from their measured faces, one step per bend. Teardrop and rolled hems that turn past 180 degrees stay refused. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Double, teardrop, and rolled hems are refused with the feature name and the source
 `HemDefinition.HemType` value. SolidCraft 0.62 `sheet.hem` accepts edges, length,
 gap, and flip; these inputs do not establish an exact representation of additional

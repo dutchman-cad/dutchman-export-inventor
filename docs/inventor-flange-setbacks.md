@@ -1,5 +1,8 @@
 # Inventor partial flange widths
 
+Centered widths, unequal setbacks, and reliefs with a size are now exported from measured faces, so the refusals below hold only for the first of the two ways a flange is read. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Offset, width with offset, and from-to width extents now use measured bend
 cylinders instead of Inventor definition offsets. Attachment endpoints are copied
 before the feature; cylinders are read with the history marker immediately after

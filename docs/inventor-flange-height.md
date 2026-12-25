@@ -1,5 +1,8 @@
 # Inventor flange height datums
 
+The tangent datum and every other height extent are now exported from the wall's measured length. See
+[inventor-sheet-measuring.md](inventor-sheet-measuring.md). Not tried in Inventor yet.
+
 Each Inventor 2016 height datum is the SolidCraft `height_from` of the same name, and the
 height is written unchanged:
 
