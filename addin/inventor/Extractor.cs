@@ -3022,41 +3022,100 @@ namespace Dutchman.Export.Inv
         {
             Profile profile = Need("RibFeature", f, "Profile") as Profile;
             if (profile == null) throw new UnsupportedException("RibFeature: Profile is not a sketch profile");
-            if (profile.Count != 1) throw new UnsupportedException("RibFeature: Profile has " + profile.Count + " paths; one open path is supported");
             PlanarSketch planar = profile.Parent as PlanarSketch;
             if (planar == null) throw new UnsupportedException("RibFeature: Profile is not on a planar sketch");
+            CheckBooleanBodyScope("join");
             _profileOnly = true;
             SketchBuilder sb;
             try { sb = SketchFor(planar); }
             finally { _profileOnly = false; }
-            ProfilePath path = profile[1];
             List<string> curves = new List<string>();
-            for (int i = 1; i <= path.Count; i++)
+            List<PathCurve> drawn = new List<PathCurve>();
+            for (int p = 1; p <= profile.Count; p++)
             {
-                SketchEntity e = path[i].SketchEntity;
-                string key = e == null ? null : KeyOf(e);
-                string id = key == null ? null : sb.Find(key);
-                if (id == null) throw new UnsupportedException("RibFeature: a profile curve is not an exact line, arc, or circle");
-                curves.Add(id);
+                ProfilePath path = profile[p];
+                if (profile.Count > 1 && path.Count != 1)
+                    throw new UnsupportedException("RibFeature: Profile has several paths and path " + p + " has " + path.Count + " curves; SolidCraft gives each curve of a web a wall of its own");
+                for (int i = 1; i <= path.Count; i++)
+                {
+                    SketchEntity e = path[i].SketchEntity;
+                    if (!(e is SketchLine || e is SketchArc)) throw new UnsupportedException("RibFeature: a profile curve is not an exact line or arc");
+                    curves.Add(SourceCurve(sb, path[i]));
+                    drawn.Add(FlatCurve(e, planar));
+                }
             }
-            bool web = IsTrue(Need("RibFeature", f, "IsWeb", "Web", "IsWebFeature"));
+            object operation = Maybe(f, "Operation");
+            if (operation != null && Label(operation, "PartFeatureOperationEnum") != "kJoinOperation")
+                throw new UnsupportedException("RibFeature: Operation " + Label(operation, "PartFeatureOperationEnum") + " has no exact mapping");
+            bool separate = profile.Count > 1 || (curves.Count == 1 && IsTrue(Need("RibFeature", f, "IsWeb", "Web", "IsWebFeature")));
             double thickness = ParameterValue(Need("RibFeature", f, "Thickness", "RibThickness"));
             string side = Label(Need("RibFeature", f, "ThicknessDirection"), "PartFeatureExtentDirectionEnum");
-            bool symmetric = side == "kSymmetricExtentDirection", flip = side == "kNegativeExtentDirection";
-            if (!symmetric && !flip && side != "kPositiveExtentDirection")
-                throw new UnsupportedException("RibFeature: ThicknessDirection " + side + " has no exact mapping");
+            if (side != "kSymmetricExtentDirection")
+                throw new UnsupportedException("RibFeature: ThicknessDirection " + side + " puts the thickness on one side of the sketch; SolidCraft always centers it");
             string extentType = Label(Need("RibFeature", f, "ExtentType"), "PartFeatureExtentEnum");
             double? depth = null;
             if (extentType == "kDistanceExtent")
                 depth = ParameterValue(Need("RibFeature", Need("RibFeature", f, "Extent"), "Distance"));
             else if (extentType != "kToNextExtent")
                 throw new UnsupportedException("RibFeature: ExtentType " + extentType + " has no exact mapping");
-            bool parallel = IsTrue(Need("RibFeature", f, "ParallelToSketchPlane", "IsParallelToSketchPlane", "ParallelToSketch"));
+            bool normal = !IsTrue(Need("RibFeature", f, "ParallelToSketchPlane", "IsParallelToSketchPlane", "ParallelToSketch"));
             bool extend = IsTrue(Need("RibFeature", f, "ExtendProfile", "ExtendProfileToBody", "Extend"));
-            JObj item = LoftWallCompatibility.Wall(_ctx.NextId(), name, suppressed, web, sb.Id, curves, thickness, depth,
-                !parallel, extend, symmetric, flip);
+            // Draft, its hold, and bosses show in the finished faces, whatever names this release reads them by.
+            List<FaceRecord> faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate { return FaceRecords(f.Faces); });
+            RibShape shape = SolidFeatureCompatibility.RibWalls(normal, thickness,
+                Coordinates(planar.SketchToModelSpace(_tg.CreatePoint2d(0, 0))), SketchNormal(planar), drawn, faces);
+            JObj item = SolidFeatureCompatibility.Rib(_ctx.NextId(), name, suppressed, sb.Id, curves, separate, shape, depth, normal, extend);
             if (!suppressed) _hasBody = true;
             return item;
+        }
+
+        // These surfaces' members have not been read here before. A face whose size can't be read stays "other".
+        private static void Surface(FaceRecord record, string kind, object surface, string point, string radius, string second)
+        {
+            try
+            {
+                double[] at = Coordinates((Point)Property(surface, point));
+                double[] axis = kind == "sphere" ? null : Coordinates((UnitVector)Property(surface, "AxisVector"));
+                double size = Convert.ToDouble(Property(surface, radius));
+                double other = second == null ? 0 : Convert.ToDouble(Property(surface, second));
+                record.Point = at; record.Direction = axis; record.Radius = size; record.Second = other;
+                record.Kind = kind;
+            }
+            catch (Exception) { record.Kind = "other"; }
+        }
+
+        // Faces with their exact surfaces. One with any other surface is still listed, as "other".
+        private static List<FaceRecord> FaceRecords(System.Collections.IEnumerable faces)
+        {
+            var records = new List<FaceRecord>();
+            foreach (Face face in faces)
+            {
+                var record = new FaceRecord { Kind = "other", Body = face.SurfaceBody.Name, On = Coordinates(face.PointOnFace) };
+                foreach (Vertex vertex in face.Vertices) record.Corners.Add(Coordinates(vertex.Point));
+                object surface = face.Geometry;
+                Plane plane = surface as Plane;
+                Cylinder cylinder = surface as Cylinder;
+                if (plane != null)
+                {
+                    record.Kind = "plane";
+                    record.Point = Coordinates(plane.RootPoint);
+                    double[] n = Coordinates(plane.Normal);
+                    record.Direction = face.IsParamReversed ? Geo.Negate(n) : n;
+                }
+                else if (cylinder != null)
+                {
+                    record.Kind = "cylinder";
+                    record.Point = Coordinates(cylinder.BasePoint);
+                    record.Direction = Coordinates(cylinder.AxisVector);
+                    record.Radius = cylinder.Radius;
+                }
+                else if (surface is Cone) Surface(record, "cone", surface, "BasePoint", "Radius", "HalfAngle");
+                else if (surface is Sphere) Surface(record, "sphere", surface, "CenterPoint", "Radius", null);
+                else if (surface is Torus) Surface(record, "torus", surface, "CenterPoint", "MajorRadius", "MinorRadius");
+                records.Add(record);
+            }
+            return records;
         }
 
         private JObj ReadEmboss(PartFeature f, string name, bool suppressed)

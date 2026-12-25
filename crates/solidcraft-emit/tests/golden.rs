@@ -870,6 +870,11 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn rib_with_draft_matches_golden() {
+    check("inventor_rib_draft");
+}
+
+#[test]
 fn coil_of_a_rectangle_matches_golden() {
     check("inventor_coil_rectangle");
 }

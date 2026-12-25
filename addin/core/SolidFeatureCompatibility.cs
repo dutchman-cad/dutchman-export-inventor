@@ -1,7 +1,28 @@
 using System;
+using System.Collections.Generic;
 
 namespace Dutchman.Export
 {
+    /// <summary>One face as Inventor gives it, in cm. What Point, Direction, Radius, and Second are depends on the kind.</summary>
+    public sealed class FaceRecord
+    {
+        public string Kind;       // plane, cylinder, cone, sphere, torus, or other
+        public double[] Point;    // on the plane, on the axis, or the center
+        public double[] Direction; // a plane's outward normal, or the axis; null for a sphere
+        public double Radius;     // of a cylinder, sphere, or torus; of a cone where Point is
+        public double Second;     // a cone's half angle, or a torus's small radius
+        public double[] On;       // a point on the face itself
+        public List<double[]> Corners = new List<double[]>();
+        public string Body;
+    }
+
+    /// <summary>The walls of a rib as they came out: how thick at the sketch, and which way they narrow (null for no draft).</summary>
+    public sealed class RibShape
+    {
+        public double Thickness, DraftDegrees;
+        public double[] Pull;
+    }
+
     // Inventor 2016 ShellDefinition uses a count and an indexed FaceSetItem,
     // rather than a ThicknessFaceSets collection. Keep dispatch testable without COM.
     public static class SolidFeatureCompatibility
@@ -146,6 +167,131 @@ namespace Dutchman.Export
                 " is not a plain face offset (join+positive and cut+negative are mapped)");
             return new JObj().Add("id", id).Add("name", name).Add("kind", "offset_faces")
                 .Add("suppressed", suppressed).Add("distance_mm", signed).Add("faces", facePoints);
+        }
+
+        private const double WallTolerance = 1e-5; // cm
+        private const double AngleTolerance = 1e-8;
+
+        /// <summary>
+        /// Check the finished walls of a rib against what SolidCraft builds: always centered on the curves, or on
+        /// the sketch's plane when the rib grows in it. Draft is read from the walls, at the sketch's plane, so it
+        /// makes no difference whether Inventor held the thickness at the sketch or at the root.
+        /// </summary>
+        public static RibShape RibWalls(bool normalToSketch, double thickness, double[] sketchPoint, double[] sketchNormal,
+            IList<PathCurve> curves, IList<FaceRecord> faces)
+        {
+            double[] k = Geo.Normalize(sketchNormal);
+            var shape = new RibShape { Thickness = thickness };
+            var walls = new HashSet<FaceRecord>();
+            if (!normalToSketch)
+                foreach (int side in new[] { 1, -1 })
+                {
+                    FaceRecord wall = null;
+                    foreach (FaceRecord face in faces)
+                        if (face.Kind == "plane" && Math.Abs(Geo.Dot(face.Direction, k) - side) <= AngleTolerance
+                            && Math.Abs(side * Height(face.Point, sketchPoint, k) - thickness / 2) <= WallTolerance) wall = face;
+                    if (wall == null) throw new InvalidOperationException("RibFeature: the finished walls aren't half the Thickness on each side of the sketch (ThicknessDirection); SolidCraft always centers a rib");
+                    walls.Add(wall);
+                }
+            else
+            {
+                double half = Double.NaN, lean = Double.NaN;
+                foreach (PathCurve curve in curves)
+                    foreach (int side in new[] { 1, -1 })
+                    {
+                        double[] found = RibWall(curve, side, thickness, k, faces, walls);
+                        if (Double.IsNaN(half)) { half = found[0]; lean = found[1]; }
+                        if (Math.Abs(found[0] - half) > WallTolerance || Math.Abs(found[1] - lean) > AngleTolerance)
+                            throw new InvalidOperationException("RibFeature: the finished walls aren't the same distance from the curves on both sides (ThicknessDirection); SolidCraft always centers a rib");
+                    }
+                if (Math.Abs(lean) > AngleTolerance)
+                {
+                    shape.Thickness = 2 * half;
+                    shape.DraftDegrees = Units.RadToDeg(Math.Asin(Math.Abs(lean)));
+                    shape.Pull = lean > 0 ? k : Geo.Negate(k);
+                }
+            }
+            foreach (FaceRecord face in faces)
+            {
+                if (walls.Contains(face)) continue;
+                double across = face.Direction == null ? 0.5 : Math.Abs(Geo.Dot(Geo.Normalize(face.Direction), k));
+                bool plain = face.Kind == "plane" && (across <= AngleTolerance || Math.Abs(across - 1) <= AngleTolerance);
+                // In the sketch's plane, the edge of the rib along an arc is a cylinder.
+                if (face.Kind == "cylinder" && !normalToSketch) plain = OnArc(face, curves, k);
+                if (!plain) throw new InvalidOperationException("RibFeature: the rib has a " + face.Kind +
+                    " face beside its walls, such as a boss or an end with draft; that has no exact mapping");
+            }
+            return shape;
+        }
+
+        private static double Height(double[] point, double[] origin, double[] direction)
+        {
+            return Geo.Dot(new[] { point[0] - origin[0], point[1] - origin[1], point[2] - origin[2] }, direction);
+        }
+
+        // How far the wall on one side of a curve is from it at the sketch, and its outward normal's share along
+        // the sketch's normal: the sine of the draft.
+        private static double[] RibWall(PathCurve curve, int side, double thickness, double[] k, IList<FaceRecord> faces,
+            HashSet<FaceRecord> walls)
+        {
+            if (curve.Straight)
+            {
+                double[] u = Geo.Normalize(new[] { curve.End[0] - curve.Start[0], curve.End[1] - curve.Start[1], curve.End[2] - curve.Start[2] });
+                double[] v = Geo.Cross(k, u);
+                if (side < 0) v = Geo.Negate(v);
+                foreach (FaceRecord face in faces)
+                {
+                    if (face.Kind != "plane" || Math.Abs(Geo.Dot(face.Direction, u)) > AngleTolerance) continue;
+                    double facing = Geo.Dot(face.Direction, v);
+                    if (!(facing > 0.5)) continue;
+                    double away = Height(face.Point, curve.Start, face.Direction) / facing;
+                    double lean = Geo.Dot(face.Direction, k);
+                    // Without draft only the stated thickness will do; another rib's wall may run beside it.
+                    if (!(away > 0) || (Math.Abs(lean) <= AngleTolerance && Math.Abs(away - thickness / 2) > WallTolerance)) continue;
+                    walls.Add(face);
+                    return new[] { away, lean };
+                }
+            }
+            else
+                foreach (FaceRecord face in faces)
+                    if (face.Kind == "cylinder" && OnArc(face, new[] { curve }, k)
+                        && Math.Abs(face.Radius - curve.Radius - side * thickness / 2) <= WallTolerance)
+                    {
+                        walls.Add(face);
+                        return new[] { thickness / 2, 0 };
+                    }
+            throw new InvalidOperationException("RibFeature: no finished wall lies half the Thickness beside each curve (ThicknessDirection, or draft along an arc); SolidCraft always centers a rib");
+        }
+
+        // A cylinder around the middle of one of the arcs, square to the sketch.
+        private static bool OnArc(FaceRecord cylinder, IList<PathCurve> curves, double[] k)
+        {
+            double[] axis = Geo.Normalize(cylinder.Direction);
+            if (Math.Abs(Math.Abs(Geo.Dot(axis, k)) - 1) > AngleTolerance) return false;
+            foreach (PathCurve curve in curves)
+            {
+                if (curve.Straight) continue;
+                double[] off = Geo.Cross(new[] { cylinder.Point[0] - curve.Center[0], cylinder.Point[1] - curve.Center[1],
+                    cylinder.Point[2] - curve.Center[2] }, k);
+                if (Math.Sqrt(Geo.Dot(off, off)) <= WallTolerance) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A rib of one connected path, or a web of single curves with a wall for each. SolidCraft's thickness is
+        /// centered, so neither of its growth options (symmetric, flip) has anything to do with ThicknessDirection.
+        /// </summary>
+        public static JObj Rib(string id, string name, bool suppressed, string sketch, IList<string> curves, bool separateWalls,
+            RibShape shape, double? depthCm, bool normalToSketch, bool extend)
+        {
+            if (extend && normalToSketch)
+                throw new InvalidOperationException("RibFeature: ExtendProfile with a rib square to the sketch has no equal: SolidCraft extends only a rib in the sketch's plane");
+            JObj item = LoftWallCompatibility.Wall(id, name, suppressed, separateWalls, sketch, curves, shape.Thickness, depthCm,
+                normalToSketch, extend, false, false);
+            if (shape.Pull != null)
+                item.Add("draft_deg", shape.DraftDegrees).Add("pull", Units.Vector3(shape.Pull[0], shape.Pull[1], shape.Pull[2]));
+            return item;
         }
 
         // First readable member among candidates, Definition first then the feature itself. The

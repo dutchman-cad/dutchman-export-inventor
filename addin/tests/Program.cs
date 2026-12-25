@@ -2651,6 +2651,7 @@ namespace Dutchman.Export.Tests
             PathFeatureTests();
             SweepOptionTests();
             CoilOptionTests();
+            RibTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3366,6 +3367,56 @@ namespace Dutchman.Export.Tests
             sweep.Result.Circles.Add(new[] { 0.0, 0, 0, 1 });
             sweep.Result.Circles.Add(new[] { 0.0, 0, 5, endRadius });
             return sweep;
+        }
+
+        private static FaceRecord Flat(double[] point, double[] normal)
+        {
+            return new FaceRecord { Kind = "plane", Point = point, On = point, Direction = Geo.Normalize(normal), Body = "Solid1" };
+        }
+
+        private static FaceRecord Round(double[] point, double[] axis, double radius)
+        {
+            return new FaceRecord { Kind = "cylinder", Point = point, On = point, Direction = Geo.Normalize(axis), Radius = radius, Body = "Solid1" };
+        }
+
+        private static void RibTests()
+        {
+            // A line along X on the plane Z = 2, its wall 0.2 cm thick, square to the sketch.
+            double[] at = { 0, 0, 2 }, up = { 0, 0, 1 };
+            var line = new List<PathCurve> { new PathCurve { Start = new[] { 1.0, 0, 2 }, End = new[] { 5.0, 0, 2 } } };
+            var faces = new List<FaceRecord> { Flat(new[] { 0.0, 0.1, 0 }, new[] { 0.0, 1, 0 }), Flat(new[] { 0.0, -0.1, 0 }, new[] { 0.0, -1, 0 }),
+                Flat(new[] { 1.0, 0, 0 }, new[] { -1.0, 0, 0 }), Flat(at, up) };
+            RibShape plain = SolidFeatureCompatibility.RibWalls(true, 0.2, at, up, line, faces);
+            Check(plain.Pull == null && plain.Thickness == 0.2, "centered rib without draft");
+            string rib = W(SolidFeatureCompatibility.Rib("t3", "Rib1", false, "t2", new[] { "l1" }, false, plain, null, true, false));
+            Check(rib.Contains("\"symmetric\":false,\"flip\":false") && !rib.Contains("draft"), "a centered thickness is no growth to both sides");
+            Check(Refusal(delegate { SolidFeatureCompatibility.Rib("t3", "Rib1", false, "t2", new[] { "l1" }, false, plain, null, true, true); }).Contains("ExtendProfile"), "extension square to the sketch refused");
+            Check(W(SolidFeatureCompatibility.Rib("t3", "Web1", false, "t2", new[] { "l1", "l2" }, true, plain, 1, true, false)).Contains("\"kind\":\"web\""), "separate curves are a web");
+
+            var oneSided = new List<FaceRecord> { Flat(new[] { 0.0, 0.2, 0 }, new[] { 0.0, 1, 0 }), Flat(at, new[] { 0.0, -1, 0 }) };
+            Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(true, 0.2, at, up, line, oneSided); }).Contains("ThicknessDirection"), "one-sided wall refused");
+
+            // Two degrees, widening downward: 0.15 cm from the line at the sketch, whatever Thickness held.
+            double sin = Math.Sin(Math.PI / 90), cos = Math.Cos(Math.PI / 90);
+            var leaning = new List<FaceRecord> { Flat(new[] { 0.0, 0.15, 2 }, new[] { 0, cos, sin }), Flat(new[] { 0.0, -0.15, 2 }, new[] { 0, -cos, sin }) };
+            RibShape draft = SolidFeatureCompatibility.RibWalls(true, 0.4, at, up, line, leaning);
+            Near(draft.Thickness, 0.3, "thickness measured at the sketch");
+            Near(draft.DraftDegrees, 2, "draft measured from the walls");
+            string drafted = W(SolidFeatureCompatibility.Rib("t3", "Rib1", false, "t2", new[] { "l1" }, false, draft, null, true, false));
+            Check(drafted.Contains("\"draft_deg\":2,\"pull\":[0,0,1]"), "draft narrows along the pull");
+            leaning.Add(Flat(new[] { 1.0, 0, 2 }, new[] { -cos, 0, sin }));
+            Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(true, 0.4, at, up, line, leaning); }).Contains("draft"), "leaning end refused");
+            faces.Add(Round(new[] { 3.0, 0, 2 }, up, 0.3));
+            Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(true, 0.2, at, up, line, faces); }).Contains("boss"), "boss refused");
+
+            var arc = new List<PathCurve> { new PathCurve { Start = new[] { 1.0, 0, 2 }, End = new[] { 0.0, 1, 2 }, Center = at, Normal = up, Radius = 1, Sweep = Math.PI / 2 } };
+            SolidFeatureCompatibility.RibWalls(true, 0.2, at, up, arc, new List<FaceRecord> { Round(at, up, 0.9), Round(new[] { 0.0, 0, 0 }, up, 1.1) });
+            Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(true, 0.2, at, up, arc, new List<FaceRecord> { Round(at, up, 1), Round(at, up, 1.2) }); }) != null, "one-sided wall along an arc refused");
+
+            // In the sketch's plane the thickness goes across it.
+            var inPlane = new List<FaceRecord> { Flat(new[] { 0.0, 0, 2.1 }, up), Flat(new[] { 0.0, 0, 1.9 }, new[] { 0.0, 0, -1 }), Round(at, up, 1) };
+            Check(SolidFeatureCompatibility.RibWalls(false, 0.2, at, up, arc, inPlane).Pull == null, "rib in the sketch's plane");
+            Check(Refusal(delegate { SolidFeatureCompatibility.RibWalls(false, 0.4, at, up, arc, inPlane); }).Contains("ThicknessDirection"), "off-center rib in the plane refused");
         }
 
         private static void CoilOptionTests()

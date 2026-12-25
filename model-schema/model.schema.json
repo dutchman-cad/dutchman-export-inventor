@@ -1979,6 +1979,13 @@
         },
         "symmetric": {
           "type": "boolean"
+        },
+        "draft_deg": {
+          "type": "number",
+          "description": "How far each side of the wall leans in along pull. The thickness is measured at the sketch's plane."
+        },
+        "pull": {
+          "$ref": "#/$defs/point3"
         }
       }
     },
@@ -2029,6 +2036,13 @@
         },
         "symmetric": {
           "type": "boolean"
+        },
+        "draft_deg": {
+          "type": "number",
+          "description": "How far each side of the wall leans in along pull. The thickness is measured at the sketch's plane."
+        },
+        "pull": {
+          "$ref": "#/$defs/point3"
         }
       }
     },

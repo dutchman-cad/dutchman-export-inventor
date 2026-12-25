@@ -44,3 +44,24 @@ The winding is measured on the finished faces, because a left-handed coil has th
 right-handed one. Only where they don't tell it is `ClockwiseRotation` passed on as it reads.
 
 Open: the sense of `ClockwiseRotation` for a coil whose faces don't tell its winding.
+
+## Rib and web (`solid.rib`, `solid.web`)
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Parallel to the sketch plane | `direction: in_plane` | Yes |
+| Normal to the sketch plane | `direction: normal` | Yes |
+| One path of connected lines and arcs | `solid.rib` | Yes |
+| Several separate curves | `solid.web`, a wall for each | Yes; several paths of more than one curve are refused |
+| Thickness, both sides | `thickness` | Yes, always centered; measured |
+| Thickness, one side | - | No, refused. `symmetric` and `flip` mean the growth, not the thickness |
+| To next, finite | no `depth`, `depth` | Yes |
+| Extend profile, parallel to the sketch | `extend` | Yes |
+| Extend profile, normal to the sketch | - | No, refused: SolidCraft ignores `extend` there |
+| Draft, held at the top or at the root | `draft`, `pull`, and the thickness at the sketch's plane | Measured on walls along lines. Refused along arcs, and when the rib's ends lean too |
+| Bosses | - | No, refused; seen by their round faces |
+
+Before this, a thickness on both sides was exported as growth to both sides, which is another rib.
+
+Open: which way SolidCraft grows a rib is found from the bodies around it, not stated; the volume check after the
+export shows a rib on the wrong side.

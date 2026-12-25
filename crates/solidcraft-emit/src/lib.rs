@@ -1331,10 +1331,20 @@ fn emit_loft_wall(
         if let Some(v) = item.get("depth_mm") {
             p["depth"] = v.clone();
         }
-        for key in ["curves", "direction", "extend", "symmetric", "flip"] {
+        for key in [
+            "curves",
+            "direction",
+            "extend",
+            "symmetric",
+            "flip",
+            "pull",
+        ] {
             if let Some(v) = item.get(key) {
                 p[key] = v.clone();
             }
+        }
+        if item.get("draft_deg").is_some() {
+            p["draft"] = json!(need_num(item, "draft_deg", name)?);
         }
     }
     out.push(cmd(&format!("solid.{kind}"), p));
