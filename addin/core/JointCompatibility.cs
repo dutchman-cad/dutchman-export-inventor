@@ -2,6 +2,26 @@ using System;
 
 namespace Dutchman.Export
 {
+    /// <summary>One active assembly joint as it was read. Lengths are in mm and angles in degrees.</summary>
+    public sealed class JointRecord
+    {
+        public string Name;
+        /// <summary>The model's joint type; see JointCompatibility.Kind.</summary>
+        public string Kind;
+        public ConstraintEntity A;
+        public ConstraintEntity B;
+        /// <summary>The directions the two sides are aligned by; null when not read.</summary>
+        public ConstraintEntity AlignA;
+        public ConstraintEntity AlignB;
+        public JArr TurnLimits;
+        public JArr TravelLimits;
+        /// <summary>The joint's current position; null when it could not be read.</summary>
+        public double? Turn;
+        public double? Travel;
+        public double? Gap;
+        public bool Locked;
+    }
+
     // Origin geometry is resolved by the Inventor adapter in assembly coordinates, in mm.
     public static class JointCompatibility
     {
@@ -27,10 +47,82 @@ namespace Dutchman.Export
                 + intentType + "/" + intent + "); no exact point/area centroid read is available";
         }
 
+        /// <summary>
+        /// The joint where its parts stand. SolidCraft counts an as-built joint from there, so Inventor's limits
+        /// are moved by the joint's current position. Limits whose direction the parts don't show are left out
+        /// with a note; a joint whose axes don't fit its parts throws.
+        /// </summary>
+        public static JObj Map(JointRecord r, System.Collections.Generic.IList<string> notes)
+        {
+            string kind = r.Kind;
+            if (r.Locked && kind != "rigid")
+            {
+                notes.Add(r.Name + ": the " + kind + " joint is locked in Inventor; exported as a rigid joint");
+                kind = "rigid";
+            }
+            JObj a = Frame(r.A, kind), b = Frame(r.B, kind);
+            if (r.A.Occurrence == r.B.Occurrence)
+                throw new InvalidOperationException("joint joins an occurrence to itself, or to a subassembly it moves with");
+            CheckAsBuiltAxes(kind, a, b);
+            var limits = new JArr();
+            double[] z = (double[])a.Get("z"), pa = (double[])a.Get("point"), pb = (double[])b.Get("point");
+            if (kind == "revolute" || kind == "cylindrical")
+                limits.Add(About(r, "turn", r.TurnLimits, r.Turn, Turned(r, z), 0, 360, 1e-3, " degrees", notes));
+            if (kind == "slider" || kind == "cylindrical")
+                limits.Add(About(r, "travel", r.TravelLimits, r.Travel, ConstraintMapper.Along(pa, pb, z), r.Gap ?? 0, 0, 1e-4, " mm", notes));
+            if (kind == "planar" || kind == "ball") { limits.Add(null); limits.Add(null); limits.Add(null); }
+            return new JObj().Add("name", r.Name).Add("type", kind)
+                .Add("as_built", true).Add("a", a).Add("b", b).Add("limits", limits);
+        }
+
+        /// <summary>The turn from side A's alignment to side B's about z, or null when it can't be measured.</summary>
+        private static double? Turned(JointRecord r, double[] z)
+        {
+            if (r.AlignA == null || r.AlignB == null || r.AlignA.Dir == null || r.AlignB.Dir == null) return null;
+            double[] u = r.AlignA.Dir, v = r.AlignB.Dir;
+            double along = ConstraintMapper.Dot(ConstraintMapper.Cross(u, v), z), across = ConstraintMapper.Dot(u, v)
+                - ConstraintMapper.Dot(u, z) * ConstraintMapper.Dot(v, z);
+            if (Math.Abs(along) < 1e-9 && Math.Abs(across) < 1e-9) return null;
+            return Math.Atan2(along, across) * 180 / Math.PI;
+        }
+
+        /// <summary>
+        /// Limits counted from where the part stands, or null without limits. <paramref name="measured"/> is the
+        /// position along our axis; it only tells which way Inventor counts.
+        /// </summary>
+        private static JArr About(JointRecord r, string channel, JArr limits, double? now, double? measured, double gap,
+            double period, double tolerance, string unit, System.Collections.Generic.IList<string> notes)
+        {
+            if (limits == null) return null;
+            double low = (double)limits[0], high = (double)limits[1];
+            string left = r.Name + ": joint exported without its " + channel + " limits, "
+                + low.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + " to "
+                + high.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + unit + ": ";
+            if (now == null) { notes.Add(left + "its current position could not be read"); return null; }
+            double value = now.Value;
+            if (value < low - tolerance || value > high + tolerance)
+            {
+                notes.Add(left + "it stands outside them, at " + value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + unit);
+                return null;
+            }
+            double back = Math.Max(0, value - low), ahead = Math.Max(0, high - value);
+            if (Math.Abs(back - ahead) <= tolerance) return new JArr(0 - back, ahead); // the same both ways
+            bool with = false, against = false;
+            if (measured != null)
+                foreach (double shift in new[] { 0, gap, -gap })
+                {
+                    with |= Sense.Close(measured.Value, value + shift, period, tolerance);
+                    against |= Sense.Close(measured.Value, -(value + shift), period, tolerance);
+                }
+            if (with == against) { notes.Add(left + "where the parts stand doesn't show which way they count"); return null; }
+            return with ? new JArr(0 - back, ahead) : new JArr(0 - ahead, back);
+        }
+
         public static JObj Frame(ConstraintEntity e, string kind)
         {
-            if (e == null || String.IsNullOrEmpty(e.Occurrence) || e.Point == null || e.Point.Length != 3)
-                throw new InvalidOperationException("joint origin is not on a top-level occurrence");
+            // An empty occurrence is the assembly's own geometry; an unread one is null.
+            if (e == null || e.Occurrence == null || e.Point == null || e.Point.Length != 3)
+                throw new InvalidOperationException("joint origin is not on a known occurrence");
             foreach (double n in e.Point) if (Double.IsNaN(n) || Double.IsInfinity(n))
                 throw new InvalidOperationException("non-finite joint origin");
             if (e.Kind != "point" && e.Kind != "axis" && e.Kind != "plane")
@@ -45,22 +137,34 @@ namespace Dutchman.Export
             return new JObj().Add("occurrence", e.Occurrence).Add("point", e.Point).Add("x", x).Add("z", z);
         }
 
-        // joint.as_built retains only A's frame. Both source axes must therefore
-        // describe the same oriented line; otherwise dropping B changes the mate.
+        // joint.as_built keeps only A's frame, so B's axis must be the same line where the parts stand. It may
+        // point the other way, as two faces that meet do: the parts are placed already, and the limits are turned
+        // by their own check. Only a slider or a planar joint may stand beside the axis.
         public static void CheckAsBuiltAxes(string kind, JObj a, JObj b)
         {
-            if (kind != "slider" && kind != "cylindrical") return;
-            double[] az = (double[])a.Get("z"), bz = (double[])b.Get("z");
-            double[] ap = (double[])a.Get("point"), bp = (double[])b.Get("point");
-            double along = 0;
-            for (int i = 0; i < 3; ++i) along += (bp[i] - ap[i]) * az[i];
+            if (kind == "rigid" || kind == "ball")
+            {
+                if (kind == "ball" && Away((double[])a.Get("point"), (double[])b.Get("point"), null) > 1e-4)
+                    throw new InvalidOperationException("ball: joint origins are apart where the parts stand");
+                return;
+            }
+            double[] z = (double[])a.Get("z");
+            if (!ConstraintMapper.Parallel(z, (double[])b.Get("z")))
+                throw new InvalidOperationException(kind + ": joint origin axes are not parallel where the parts stand");
+            if ((kind == "revolute" || kind == "cylindrical") && Away((double[])a.Get("point"), (double[])b.Get("point"), z) > 1e-4)
+                throw new InvalidOperationException(kind + ": joint origin axes are not coaxial where the parts stand");
+        }
+
+        /// <summary>The distance between two points, without the part along z when z is given.</summary>
+        private static double Away(double[] p, double[] q, double[] z)
+        {
+            double along = z == null ? 0 : ConstraintMapper.Along(p, q, z), sum = 0;
             for (int i = 0; i < 3; ++i)
             {
-                if (Math.Abs(az[i] - bz[i]) > 1e-7)
-                    throw new InvalidOperationException(kind + ": joint origin axes disagree; oriented as-built axis cannot be represented exactly");
-                if (Math.Abs(bp[i] - ap[i] - along * az[i]) > 1e-7)
-                    throw new InvalidOperationException(kind + ": joint origin axes are not coaxial; as-built axis cannot be represented exactly");
+                double d = q[i] - p[i] - (z == null ? 0 : along * z[i]);
+                sum += d * d;
             }
+            return Math.Sqrt(sum);
         }
 
         private static double[] Unit(double[] v)
