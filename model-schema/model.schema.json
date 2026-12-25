@@ -364,6 +364,8 @@
             "coil",
             "sheet_flange",
             "sheet_hem",
+            "sheet_tab",
+            "sheet_fold",
             "combine",
             "offset_faces",
             "delete_faces",
@@ -493,6 +495,12 @@
         },
         {
           "$ref": "#/$defs/sheet_hem"
+        },
+        {
+          "$ref": "#/$defs/sheet_tab"
+        },
+        {
+          "$ref": "#/$defs/sheet_fold"
         },
         {
           "$ref": "#/$defs/combine"
@@ -1267,8 +1275,20 @@
         "flip": {
           "type": "boolean"
         },
+        "body_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_name": {
+          "type": "string",
+          "description": "The name of the source's sheet-metal rule or style."
+        },
         "bend_relief_shape": {
-          "const": "rectangular"
+          "enum": [
+            "rectangular",
+            "obround",
+            "tear"
+          ]
         },
         "relief_width_mm": {
           "type": "number",
@@ -1279,12 +1299,26 @@
           "exclusiveMinimum": 0
         }
       },
-      "dependentRequired": {
-        "bend_relief_shape": [
-          "bend_relief_shape",
+      "if": {
+        "properties": {
+          "bend_relief_shape": {
+            "enum": [
+              "rectangular",
+              "obround"
+            ]
+          }
+        },
+        "required": [
+          "bend_relief_shape"
+        ]
+      },
+      "then": {
+        "required": [
           "relief_width_mm",
           "relief_depth_mm"
-        ],
+        ]
+      },
+      "dependentRequired": {
         "relief_width_mm": [
           "bend_relief_shape",
           "relief_width_mm",
@@ -1604,6 +1638,90 @@
             },
             "flip": {
               "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "sheet_tab": {
+      "description": "A flat piece added beside a panel of the sheet, on the sketch's regions and in the panel's own thickness.",
+      "type": "object",
+      "required": [
+        "sketch",
+        "profiles"
+      ],
+      "properties": {
+        "kind": {
+          "const": "sheet_tab"
+        },
+        "sketch": {
+          "type": "string"
+        },
+        "profiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/profileRef"
+          }
+        }
+      }
+    },
+    "sheet_fold": {
+      "description": "A fold along a straight line across a panel. The line is where the bend starts, on the side that stays.",
+      "type": "object",
+      "required": [
+        "parameters"
+      ],
+      "properties": {
+        "kind": {
+          "const": "sheet_fold"
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "points",
+            "angle",
+            "radius",
+            "position",
+            "stays",
+            "flip"
+          ],
+          "properties": {
+            "points": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/point3"
+              }
+            },
+            "angle": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 180
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Inner bend radius in mm."
+            },
+            "position": {
+              "const": "start"
+            },
+            "stays": {
+              "enum": [
+                "left",
+                "right"
+              ],
+              "description": "The side of the line that stays, from its first point to its second, seen from the side the sheet was thickened toward."
+            },
+            "flip": {
+              "type": "boolean",
+              "description": "False folds toward the side the sheet was thickened toward."
             },
             "name": {
               "type": "string"
@@ -2250,6 +2368,18 @@
         },
         "symmetric": {
           "type": "boolean"
+        },
+        "thickness_side": {
+          "enum": [
+            "left",
+            "right",
+            "centered"
+          ],
+          "description": "The side of the profile the sheet lies on, along the order of its curves and seen against the sketch's x cross y. Right when left out."
+        },
+        "body_name": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

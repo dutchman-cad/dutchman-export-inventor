@@ -2275,3 +2275,81 @@ fn hidden_stored_placement_without_addressable_bodies_has_no_manual_hide_note() 
 fn extrude_object_offset_matches_golden() {
     check("extrude_object_offset");
 }
+
+#[test]
+fn sheet_flange_offset_tab_and_fold_match_goldens() {
+    check("sheet_flange_offset");
+    check("sheet_tab");
+    check("sheet_fold");
+}
+
+#[test]
+fn sheet_fold_and_tab_refuse_incomplete_inputs() {
+    for (key, value) in [
+        ("angle", json!(181.0)),
+        ("radius", json!(0.0)),
+        ("points", json!([[20, 0, 2], [20, 0, 2]])),
+        ("position", json!("centerline")),
+        ("stays", Value::Null),
+        ("flip", Value::Null),
+        ("sketch", json!("s1")),
+    ] {
+        let mut model = read(repo_root().join("tests/models/sheet_fold.json"));
+        let fold = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        fold["parameters"][key] = value;
+        let emitted = emit(&model).unwrap();
+        assert!(
+            emitted.warnings.iter().any(|w| w.contains("fold")),
+            "{key}: {:?}",
+            emitted.warnings
+        );
+    }
+    let mut model = read(repo_root().join("tests/models/sheet_tab.json"));
+    let tab = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    tab["sketch"] = json!("nowhere");
+    let emitted = emit(&model).unwrap();
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|w| w.contains("unknown sketch nowhere")));
+}
+
+#[test]
+fn sheet_contour_lays_the_sheet_on_the_measured_side() {
+    for (side, orientation) in [
+        (None, "side1"),
+        (Some("right"), "side1"),
+        (Some("centered"), "center"),
+        (Some("left"), "side2"),
+    ] {
+        let mut model = read(repo_root().join("tests/models/sheet_contour_positive.json"));
+        let contour = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|item| item["kind"] == "sheet_contour")
+            .unwrap();
+        if let Some(side) = side {
+            contour["thickness_side"] = json!(side);
+        }
+        contour["body_name"] = json!("Solid1");
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let command = emitted.script["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["command"] == "sheet.flange")
+            .unwrap();
+        assert_eq!(command["params"]["orientation"], json!(orientation));
+        assert_eq!(command["params"]["body_name"], json!("Solid1"));
+    }
+}

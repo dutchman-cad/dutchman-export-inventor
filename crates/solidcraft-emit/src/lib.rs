@@ -562,15 +562,24 @@ fn emit_sheet_contour(
         .get("symmetric")
         .and_then(Value::as_bool)
         .ok_or("contour flange: missing symmetry")?;
+    // SolidCraft lays the sheet on the right of the profile's travel for side1 and on its
+    // left for side2, whichever way the width goes.
+    let orientation = match item.get("thickness_side").map(Value::as_str) {
+        None | Some(Some("right")) => "side1",
+        Some(Some("centered")) => "center",
+        Some(Some("left")) => "side2",
+        _ => return Err("contour flange: unrecognized thickness side".into()),
+    };
     let rule_name = format!("Dutchman {name}");
     rule["name"] = json!(rule_name);
     out.push(cmd("sheet.manage_rules", rule));
-    out.push(cmd(
-        "sheet.flange",
-        json!({"type":"contour", "name":name, "sketch":sketch,
-        "curves":curves, "distance":if symmetric { distance / 2.0 } else { distance }, "orientation":"side1", "reverse":reverse,
-        "symmetric":symmetric, "rule":rule_name}),
-    ));
+    let mut p = json!({"type":"contour", "name":name, "sketch":sketch,
+        "curves":curves, "distance":if symmetric { distance / 2.0 } else { distance }, "orientation":orientation, "reverse":reverse,
+        "symmetric":symmetric, "rule":rule_name});
+    if let Some(body) = str_of(item, "body_name") {
+        p["body_name"] = json!(body);
+    }
+    out.push(cmd("sheet.flange", p));
     Ok(())
 }
 
@@ -598,7 +607,11 @@ fn emit_sheet_face(
     // sheet.flange takes the same profile picks as extrude (points, curves, or loops)
     // since SolidCraft 0.61; a point inside a region picks exactly that region.
     validate_region_selection(item)?;
-    let rule = format!("Dutchman {name}");
+    // The source's own rule name leads; the face's name keeps it apart from SolidCraft's rules.
+    let rule = match str_of(item, "rule_name") {
+        Some(own) if !own.trim().is_empty() => format!("{} ({name})", own.trim()),
+        _ => format!("Dutchman {name}"),
+    };
     let mut settings = json!({"name":rule, "thickness":thickness,
         "bend_radius":radius, "k_factor":k, "unfold_method":"k_factor"});
     // Flange corners on this body are closed with this rule's gap, not the flange rule's.
@@ -613,20 +626,23 @@ fn emit_sheet_face(
         || item.get("relief_width_mm").is_some()
         || item.get("relief_depth_mm").is_some()
     {
-        if str_of(item, "bend_relief_shape") != Some("rectangular") {
+        let shape = str_of(item, "bend_relief_shape").unwrap_or("");
+        if !matches!(shape, "rectangular" | "obround" | "tear") {
             return Err("sheet face: unsupported bend relief shape".into());
         }
-        for (input, output) in [
-            ("relief_width_mm", "relief_width"),
-            ("relief_depth_mm", "relief_depth"),
-        ] {
-            let value = need_num(item, input, what)?;
-            if value <= 0.0 {
-                return Err("sheet face: relief dimensions must be positive".into());
+        if shape != "tear" {
+            for (input, output) in [
+                ("relief_width_mm", "relief_width"),
+                ("relief_depth_mm", "relief_depth"),
+            ] {
+                let value = need_num(item, input, what)?;
+                if value <= 0.0 {
+                    return Err("sheet face: relief dimensions must be positive".into());
+                }
+                settings[output] = json!(value);
             }
-            settings[output] = json!(value);
         }
-        settings["bend_relief_shape"] = json!("rectangular");
+        settings["bend_relief_shape"] = json!(shape);
     }
     out.push(cmd("sheet.manage_rules", settings));
     let mut p = json!({"type":"base", "name":name, "sketch":sketch, "rule":rule, "flip":flip});
@@ -637,6 +653,69 @@ fn emit_sheet_face(
         p["body_name"] = json!(body);
     }
     out.push(cmd("sheet.flange", p));
+    Ok(())
+}
+
+fn is_point3(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_f64().is_some()))
+}
+
+// A flat piece added beside a panel, in the panel's own thickness.
+fn emit_sheet_tab(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let what = "sheet tab";
+    let name = need_str(item, "name", what)?;
+    let sketch_id = need_str(item, "sketch", what)?;
+    let sketch = sketches
+        .get(sketch_id)
+        .ok_or_else(|| format!("sheet tab: unknown sketch {sketch_id}"))?;
+    validate_region_selection(item)?;
+    let mut p = json!({"name":name, "sketch":sketch});
+    if let Some(profiles) = profiles_param(item) {
+        p["profiles"] = profiles;
+    }
+    // A point then picks exactly the region around it.
+    if uses_points(item) {
+        p["exact_regions"] = json!(true);
+    }
+    out.push(cmd("sheet.tab", p));
+    Ok(())
+}
+
+// A fold along a line across a panel. The line is where the bend starts on the side that stays.
+fn emit_sheet_fold(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+    let p = item.get("parameters").ok_or("fold: missing parameters")?;
+    let angle = need_num(p, "angle", "fold")?;
+    let radius = need_num(p, "radius", "fold")?;
+    if angle <= 0.0 || angle > 180.0 + 1e-9 || radius <= 0.0 {
+        return Err("fold: invalid angle or radius".into());
+    }
+    let points = arr_of(p, "points");
+    if points.len() != 2 || !points.iter().all(is_point3) || points[0] == points[1] {
+        return Err("fold: two different line ends required".into());
+    }
+    if str_of(p, "position") != Some("start")
+        || !matches!(str_of(p, "stays"), Some("left" | "right"))
+        || p.get("flip").and_then(Value::as_bool).is_none()
+    {
+        return Err("fold: unrecognized line position, fixed side, or direction".into());
+    }
+    let allowed = [
+        "points", "angle", "radius", "position", "stays", "flip", "name",
+    ];
+    if p.as_object()
+        .ok_or("fold: parameters must be an object")?
+        .keys()
+        .any(|k| !allowed.contains(&k.as_str()))
+    {
+        return Err("fold: unrecognized parameter override".into());
+    }
+    out.push(cmd("sheet.fold", p.clone()));
     Ok(())
 }
 
@@ -756,7 +835,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     }
     if !matches!(
         str_of(p, "position"),
-        Some("inside" | "outside" | "material_outside")
+        Some("inside" | "outside" | "middle" | "material_outside" | "tangent")
     ) || !matches!(
         str_of(p, "height_from"),
         Some("outer" | "inner" | "tangent")
@@ -797,6 +876,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         "corner_relief",
         "start_setback",
         "end_setback",
+        "offset",
     ];
     if p.as_object()
         .ok_or("flange: parameters must be an object")?
@@ -804,6 +884,10 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         .any(|k| !allowed.contains(&k.as_str()))
     {
         return Err("flange: unrecognized parameter override".into());
+    }
+    // How far the bend's start moves out from its position; negative is into the sheet.
+    if p.get("offset").is_some() {
+        need_num(p, "offset", "flange")?;
     }
     let setbacks = [p.get("start_setback"), p.get("end_setback")];
     if setbacks.iter().any(Option::is_some)
@@ -2620,6 +2704,8 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     ));
                 }
                 "sheet_hem" => emit_sheet_hem(item, &mut commands)?,
+                "sheet_tab" => emit_sheet_tab(item, &sketches, &mut commands)?,
+                "sheet_fold" => emit_sheet_fold(item, &mut commands)?,
                 "shell" => {
                     commands.push(cmd(
                         "solid.shell",
