@@ -29,7 +29,8 @@ OpposedToSketchEntity. Reversal reflects knots and reverses poles and weights.
 
 Each sketch curve has one record in `splines`, however many features use it. The
 record runs as the sketch has the curve, unless a profile runs the other way; the
-first one that does turns the record, and it stays that way. A profile loop lists in
+first one that does turns the record, and it stays that way. The profile of a refused
+sheet-metal cut never turns it. A profile loop lists in
 `reversed` the splines, by ID, that it runs along from the last point to the first:
 
 ```json

@@ -32,20 +32,6 @@ namespace Dutchman.Export
             finally { Context = context; Timeline = timeline; PartialSketches = partialSketches; }
         }
 
-        /// <summary>
-        /// The export's sketch that a sketch read aside stands for. Only one with the very same record will do:
-        /// then the curve ids read aside name the same curves in the export. Otherwise this throws the reason.
-        /// </summary>
-        public SketchBuilder Exported(SketchBuilder aside)
-        {
-            SketchBuilder sketch = Named(aside);
-            if (!aside.SameRecord(sketch))
-                throw new InvalidOperationException(aside.Name + " reads differently here than in the export,"
-                    + " and reading source values changes no sketch");
-            aside.ReferTo(sketch);
-            return sketch;
-        }
-
         private SketchBuilder Named(SketchBuilder aside)
         {
             SketchBuilder sketch;
@@ -54,7 +40,7 @@ namespace Dutchman.Export
             return sketch;
         }
 
-        // The export's sketch of that name, when it lies in the same place. A loft's values name single curves of it, so
+        // The export's sketch of that name, when it lies in the same place. Source values name single curves of it, so
         // only those are compared, by SketchBuilder.Counterpart: another profile can have turned or added a spline.
         private SketchBuilder InSamePlace(SketchBuilder aside)
         {
@@ -67,33 +53,39 @@ namespace Dutchman.Export
         /// <summary>The "profiles" of a refused cut, with curve ids of the exported sketch.</summary>
         public JArr SourceProfiles(RegionRead read)
         {
-            IList<Region> regions = null;
-            Refer(delegate {
-                SketchBuilder sketch;
-                regions = read(out sketch);
-                return sketch;
-            });
-            return ModelBuilder.Profiles(regions);
+            SketchBuilder exported;
+            bool partialSketch;
+            return ModelBuilder.Profiles(SourceRegions(read, out exported, out partialSketch));
         }
 
         /// <summary>A loft section in an exported sketch: the whole sketch, or the regions it uses.</summary>
         public JObj SourceSection(RegionRead read)
         {
-            IList<Region> regions = null;
-            bool partialSketch = false;
-            SketchBuilder sketch = ReadAside(delegate {
-                SketchBuilder source;
-                regions = read(out source);
-                partialSketch = PartialSketches.Contains(source.Name);
-                return source;
-            });
-            SketchBuilder exported = InSamePlace(sketch);
-            foreach (Region region in regions) ReferTo(region, sketch, exported);
+            SketchBuilder exported;
+            bool partialSketch;
+            IList<Region> regions = SourceRegions(read, out exported, out partialSketch);
             return LoftSourceValues.Profile(exported, regions, partialSketch);
         }
 
+        // Read regions aside, and give them the curve ids of the exported sketch.
+        private IList<Region> SourceRegions(RegionRead read, out SketchBuilder exported, out bool partialSketch)
+        {
+            IList<Region> regions = null;
+            bool partial = false;
+            SketchBuilder sketch = ReadAside(delegate {
+                SketchBuilder source;
+                regions = read(out source);
+                partial = PartialSketches.Contains(source.Name);
+                return source;
+            });
+            partialSketch = partial;
+            exported = InSamePlace(sketch);
+            foreach (Region region in regions) ReferTo(region, sketch, exported, partial);
+            return regions;
+        }
+
         // Give a region read aside the curve ids of the exported sketch.
-        private static void ReferTo(Region region, SketchBuilder sketch, SketchBuilder exported)
+        private static void ReferTo(Region region, SketchBuilder sketch, SketchBuilder exported, bool partialSketch)
         {
             foreach (Loop loop in region.Loops)
             {
@@ -103,8 +95,11 @@ namespace Dutchman.Export
                 {
                     bool against;
                     bool spline = loop.Opposed.TryGetValue(id, out against);
-                    // A region written as a point can have pieces of lines and arcs, which are in neither sketch.
-                    string there = spline || region.Point == null ? sketch.Counterpart(id, exported) : id;
+                    // A region written as a point names no curves. It can have pieces of lines and arcs, which are in
+                    // neither sketch, and a piece of a spline that the export hasn't got. RequireSameRegions compares
+                    // the spline under such a piece, unless that is a curve that couldn't be read.
+                    bool named = region.Point == null || (spline && (partialSketch || !sketch.IsPiece(id)));
+                    string there = named ? sketch.Counterpart(id, exported) : id;
                     curves.Add(there);
                     if (spline) opposed[there] = against;
                 }
@@ -116,8 +111,8 @@ namespace Dutchman.Export
         }
 
         /// <summary>
-        /// A loft rail or center line in an exported sketch. When a later feature turns one of its splines and the way
-        /// the path runs along it can't be told, <paramref name="lost"/> gets the reason.
+        /// A loft rail or center line in an exported sketch. When a later feature turns a spline or adds a piece of one,
+        /// and the way the path runs along its curves can't be told, <paramref name="lost"/> gets the reason.
         /// </summary>
         public JObj SourcePath(PathRead read, Action<string> lost)
         {
@@ -133,24 +128,30 @@ namespace Dutchman.Export
             List<string> there = new List<string>();
             foreach (string id in curves) there.Add(sketch.Counterpart(id, exported));
             JObj path = LoftSourceValues.Path(exported, there, partialSketch);
-            JArr profiles = path.Get("profiles") as JArr;
-            if (profiles == null) return path; // the whole sketch: it states no direction
-            JObj profile = (JObj)profiles[0];
             bool later = false, failed = false;
-            exported.WhenTurned(delegate {
-                if (failed) return;
-                try
-                {
-                    JArr reversed = exported.ReversedOnPath(there);
-                    if (reversed.Count > 0) profile.Add("reversed", reversed);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    if (!later) throw;
-                    failed = true;
-                    lost(ex.Message);
-                }
-            });
+            Action direct = delegate {
+                JObj profile = (JObj)((JArr)path.Get("profiles"))[0];
+                exported.WhenTurned(delegate {
+                    if (failed) return;
+                    try
+                    {
+                        JArr reversed = exported.ReversedOnPath(there);
+                        if (reversed.Count > 0) profile.Add("reversed", reversed);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        if (!later) throw;
+                        failed = true;
+                        lost(ex.Message);
+                    }
+                });
+            };
+            if (path.Has("profiles")) direct();
+            else // the whole sketch states no direction, until a later piece means that the path must name its curves
+                exported.WhenPieceAdded(delegate {
+                    LoftSourceValues.NameCurves(path, there);
+                    direct();
+                });
             later = true;
             return path;
         }
@@ -173,11 +174,6 @@ namespace Dutchman.Export
             point.Add("sketch", exported.Id).Add("curve", there);
             // A turned record is the same curve from its other end, so the same place is at the rest of its length.
             exported.WhenTurned(delegate { point.Add("position", exported.Turned(there) ? 1 - position : position); });
-        }
-
-        private SketchBuilder Refer(Func<SketchBuilder> read)
-        {
-            return Exported(ReadAside(read));
         }
 
         private SketchBuilder ReadAside(Func<SketchBuilder> read)

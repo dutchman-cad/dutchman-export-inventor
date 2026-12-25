@@ -24,11 +24,10 @@ A refused mirror records its plane, its compute type, and the mirrored features;
 A refused loft puts its section and rail sketches in the timeline, and a refused
 contour flange or cut its profile sketch, just before its own entry. The emitter builds
 those sketches like any other. Beyond these, reading source values never adds, changes, or
-renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
-reads differently from the export's, is listed in `unread` instead. A loft compares only
-the curves its values name, so a spline that another profile turned or trimmed loses
+renumbers a sketch. A value goes to `unread` instead when it needs a sketch or curve that
+the export doesn't have or that reads differently there. Lofts and cuts compare only the
+curves their values name, so a spline that another profile turned or trimmed loses
 nothing; see [Splines that another profile turned](inventor-loft-mapping.md#splines-that-another-profile-turned).
-A cut still compares the whole sketch.
 
 Reading these values never moves the end of part. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`
@@ -94,9 +93,19 @@ exported extrusion. Each region has one of these:
   whole curves don't bound the region, such as half of a rectangle split by a line.
 
 A profile that an extrusion could not export, such as an open one, is named in
-`unread`. The same goes for a profile whose curves aren't those of the exported
-`profile_sketch`. An exported extrusion would turn a reversed spline there and add a
-trimmed one; a refused cut does neither. The other values stay.
+`unread`. The other values stay.
+
+The curves are compared with the exported `profile_sketch` one by one, and only those the
+cut uses. A region given by a `point` needs every curve that can bound a region, since any
+of them could cut it. A curve that is missing or really different is named in `unread`.
+The sketch must also lie in the same plane as the exported one.
+
+An exported extrusion turns the record of a spline it runs along backward, and adds the
+piece of a spline it uses. A refused cut does neither. So a region written as `loops` along
+a piece that no earlier feature added is unread. A `point` doesn't need the
+piece, only the curves that can bound a region. A turned spline is still the same curve: `reversed` says how
+the cut runs along the record as it is exported in the end, also when a feature after the
+cut turned it.
 
 ## Which way a cut or contour flange goes
 

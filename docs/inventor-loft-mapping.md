@@ -75,7 +75,8 @@ on every source value: the exporter itself makes no claim that the loft can be r
 Sections and rails have these forms:
 
 - `{"sketch": id}`: the whole sketch. A section has this form only when one closed
-  loop uses every curve of the sketch, uncut. Construction curves don't count.
+  loop uses every curve of the sketch, uncut. Construction curves don't count. The
+  sketch then has no curve that a profile added; see [below](#splines-that-another-profile-turned).
 - `{"sketch": id, "profiles": [...]}`: part of a sketch. A section lists its regions,
   each as `{"point": [x, y]}` inside the region in sketch millimeters, or as
   `{"loops": [...]}`, as on any other feature. A rail lists `{"curves": [...]}` in
@@ -142,6 +143,12 @@ loft turned it:
   `unread` with the name of the spline.
 - `reversed` in the `loops` of a section works as on any other feature.
 - A whole sketch and a `point` state no direction.
+
+A piece that a profile added is an entry in `splines` like any other, so a reader that takes
+the whole sketch would take the piece too. When a feature after the loft adds the first
+piece, a section, rail, or center line written as the whole sketch gets `profiles`, as if
+the piece had been there before. If the direction of a rail can't be told then, the rail is
+in `unread` with the name of the spline.
 
 ### API members
 
