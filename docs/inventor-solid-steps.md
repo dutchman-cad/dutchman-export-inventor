@@ -90,3 +90,20 @@ direction, and the angle. Exactly one draft has to explain all changed walls.
 | Fixed edge, edges at several heights | - | No, refused |
 | Parting line, symmetric, or two angles | `solid.parting_draft` takes all walls only | No, refused: seen by the split walls |
 | Round walls, walls that already leaned | - | No, refused |
+
+## Thicken and offset (`solid.offset_face`, `surface.offset`, `surface.thicken`)
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Join outward, or cut inward, from faces of a solid | `solid.offset_face`, positive or negative | Yes |
+| Join inward, cut outward, or intersect | - | No, refused |
+| New body from one face of a solid | a surface copy, then `surface.thicken` | Yes; the solid needs a name that an exported step gave it, or is the only step's result |
+| New body from several faces | - | Refused: the corners between them aren't established |
+| One face of a solid as an offset surface | `surface.offset`, with `chain: false` | Yes; the side is measured for flat faces |
+| Several faces as an offset surface | - | Refused: how they meet at their edges isn't established |
+| A whole surface body, to both sides | `surface.thicken` with `symmetric` | Yes |
+| A surface body to one side, or only some of its faces | - | Refused: which side is the surface's normal in the rebuilt one isn't established |
+| Automatic face chain, automatic blending | - | No, refused; a chain is harmless when every face is chosen already |
+
+Open: which side `Direction` positive is on for a surface body; whether `PartFeature.SurfaceBodies` lists the new
+surface of a thicken, which gives it the name that later steps use.

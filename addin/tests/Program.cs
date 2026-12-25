@@ -2059,6 +2059,24 @@ namespace Dutchman.Export.Tests
                 Check(SurfaceCompatibility.Refusal(type).Contains(type), "surface refusal names feature");
         }
 
+        private static void SurfaceOffsetTests()
+        {
+            FaceRecord top = Flat(new[] { 2.0, 1.5, 1 }, new[] { 0.0, 0, 1 }), up = Flat(new[] { 2.0, 1.5, 1.5 }, new[] { 0.0, 0, -1 });
+            JObj offset = SurfaceCompatibility.Offset("t3", "Offset1", false, 0.5, 20993, false, false, top, up);
+            Check(W(offset) == "{\"id\":\"t3\",\"name\":\"Offset1\",\"kind\":\"surface_offset\",\"suppressed\":false,\"body\":\"Solid1\",\"faces\":[[20,15,10]],\"distance_mm\":5}", "offset surface: " + W(offset));
+            FaceRecord down = Flat(new[] { 2.0, 1.5, 0.5 }, new[] { 0.0, 0, 1 });
+            Near((double)SurfaceCompatibility.Offset("t3", "O", false, 0.5, 20993, false, false, top, down).Get("distance_mm"), -5, "the finished surface decides the side");
+            Near((double)SurfaceCompatibility.Offset("t3", "O", false, 0.5, 20994, false, false, Round(new[] { 0.0, 0, 0 }, new[] { 0.0, 0, 1 }, 1), null).Get("distance_mm"), -5, "a round face goes by Direction");
+            Check(Refusal(delegate { SurfaceCompatibility.Offset("t", "O", false, 0.4, 20993, false, false, top, up); }).Contains("moved by Distance"), "offset that doesn't show refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Offset("t", "O", false, 0.5, 20993, false, false, top, null); }).Contains("moved by Distance"), "unread finished surface refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Offset("t", "O", false, 0.5, 20995, false, false, top, up); }).Contains("both sides"), "offset to both sides refused");
+            Check(Refusal(delegate { SurfaceCompatibility.Offset("t", "O", false, 0.5, 20993, true, false, top, up); }).Contains("AutomaticFaceChain"), "offset of a chain refused");
+            JObj thick = SurfaceCompatibility.ThickenBody("t4", "Thicken1", false, "Srf1", 2, 2, 3, 20995, "new", true, false);
+            Check(W(thick) == "{\"id\":\"t4\",\"name\":\"Thicken1\",\"kind\":\"thicken\",\"suppressed\":false,\"surface_bodies\":[\"Srf1\"],\"thickness_mm\":3,\"symmetric\":true,\"operation\":\"new\"}", "surface body thickened: " + W(thick));
+            Check(Refusal(delegate { SurfaceCompatibility.ThickenBody("t", "T", false, "Srf1", 1, 2, 3, 20995, "new", false, false); }).Contains("1 of the 2 faces"), "part of a surface refused");
+            Check(Refusal(delegate { SurfaceCompatibility.ThickenBody("t", "T", false, "Srf1", 2, 2, 3, 20993, "new", false, false); }).Contains("one side"), "one-sided surface thicken refused");
+        }
+
         // Models a 2016 collection with a broken/empty enumerator but valid Item.
         private sealed class FoldBends : System.Collections.IEnumerable
         {
@@ -2629,6 +2647,7 @@ namespace Dutchman.Export.Tests
             SolidFeatureTests();
             ShellThickenSplitTests();
             SurfaceThickenTests();
+            SurfaceOffsetTests();
             CurvedRegionTests();
             NurbsInteriorTests();
             ConnectivityTests();

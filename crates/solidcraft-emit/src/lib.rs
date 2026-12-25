@@ -103,6 +103,90 @@ fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), 
     Ok((commands, sidecars))
 }
 
+// One face moved straight, or turned about an axis, with the faces around it following.
+fn move_face(item: &Value, name: &str) -> Result<Value, String> {
+    let triple = |key: &str| -> Result<Option<Value>, String> {
+        let Some(value) = item.get(key) else {
+            return Ok(None);
+        };
+        let finite = |v: &Value| v.as_f64().is_some_and(|n| n.is_finite() && n.abs() < 1e9);
+        match value.as_array() {
+            Some(a) if a.len() == 3 && a.iter().all(finite) => Ok(Some(value.clone())),
+            _ => Err(format!("{name}: move_face: {key} must be three numbers")),
+        }
+    };
+    let face = triple("face")?.ok_or_else(|| format!("{name}: move_face: no face"))?;
+    let mut params = json!({"name": name, "face": face});
+    if let Some(body) = item.get("body").and_then(Value::as_str) {
+        params["body"] = body.into();
+    }
+    if item.get("angle_deg").is_some() {
+        params["angle"] = need_num(item, "angle_deg", "move_face")?.into();
+        for key in ["axis", "origin"] {
+            params[key] = triple(key)?.ok_or_else(|| format!("{name}: move_face: no {key}"))?;
+        }
+    }
+    match triple("translate")? {
+        Some(translate) => params["translate"] = translate,
+        None if params.get("angle").is_none() => {
+            return Err(format!("{name}: move_face: no move"));
+        }
+        None => {}
+    }
+    Ok(params)
+}
+
+/// The name of the piece that a split in two doesn't leave under the body's own name.
+fn other_piece<'a>(item: &'a Value, name: &str, body: &str) -> Result<&'a str, String> {
+    let others: Vec<&str> = arr_of(item, "result_bodies")
+        .iter()
+        .filter_map(|result| str_of(result, "name"))
+        .filter(|made| *made != body)
+        .collect();
+    let [other] = others.as_slice() else {
+        return Err(format!("{name}: a split needs two named pieces"));
+    };
+    Ok(other)
+}
+
+/// A split that states which piece keeps the body's name: by a face of a body, by a whole surface
+/// body, or by a plane.
+fn emit_named_split(
+    item: &Value,
+    named_bodies: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "split")?;
+    let body = need_str(item, "body", name)?;
+    let other = other_piece(item, name, body)?;
+    let mut params = json!({"body": body, "keep_name_at": need_val(item, "keep_name_at", name)?,
+        "body_name": other});
+    match (item.get("tool"), item.get("plane")) {
+        (Some(tool), None) => {
+            let sheet = need_str(item, "tool_sheet", name)?;
+            if !matches!(sheet, "extended" | "faces" | "body") {
+                return Err(format!("{name}: unknown tool_sheet {sheet}"));
+            }
+            params["tool"] = json!({"body": need_str(tool, "body", name)?,
+                "point": need_val(tool, "point", name)?});
+            params["tool_sheet"] = json!(sheet);
+        }
+        (None, Some(plane)) => params["plane"] = plane.clone(),
+        _ => {
+            return Err(format!(
+                "{name}: a split needs one tool: a face, a body, or a plane"
+            ))
+        }
+    }
+    if named_bodies.contains(other) {
+        return Err(format!("{name}: input or result body identity collision"));
+    }
+    out.push(cmd("solid.split_body", params));
+    named_bodies.insert(body.to_string());
+    named_bodies.insert(other.to_string());
+    Ok(())
+}
+
 // The planar split in 0.60.1 keeps the positive half-space under the input
 // name. Certify two separated pieces geometrically, never by Fusion collection order.
 fn split_names(item: &Value) -> Result<Vec<String>, String> {
@@ -1040,6 +1124,192 @@ fn emit_revolve(
         }
     }
     out.push(cmd("solid.revolve", Value::Object(p)));
+    Ok(())
+}
+
+/// The ids of the sketch curves a surface step uses.
+fn surface_curves<'a>(item: &'a Value, what: &str) -> Result<&'a [Value], String> {
+    let curves = arr_of(item, "curves");
+    if curves.is_empty()
+        || curves
+            .iter()
+            .any(|c| c.as_str().unwrap_or_default().is_empty())
+    {
+        return Err(format!("{what}: sketch curve ids required"));
+    }
+    Ok(curves)
+}
+
+/// A point or direction of three finite numbers.
+fn is_triple(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|p| p.len() == 3 && p.iter().all(|v| v.as_f64().is_some_and(f64::is_finite)))
+}
+
+/// A list of points, with at least one.
+fn surface_points<'a>(item: &'a Value, key: &str, what: &str) -> Result<&'a [Value], String> {
+    let points = arr_of(item, key);
+    if points.is_empty() || !points.iter().all(is_triple) {
+        return Err(format!("{what}: explicit numeric {key} points required"));
+    }
+    Ok(points)
+}
+
+/// An extrude or a revolve of open or closed sketch curves, as a surface.
+fn emit_surface_sweep(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "surface")?;
+    let sketch_id = need_str(item, "sketch", name)?;
+    let sketch = sketches
+        .get(sketch_id)
+        .ok_or_else(|| format!("{name}: sketch {sketch_id} is not in the timeline before it"))?;
+    let mut params = json!({"sketch": sketch, "curves": surface_curves(item, name)?, "name": name});
+    if let Some(body) = str_of(item, "body_name") {
+        params["body_name"] = json!(body);
+    }
+    if str_of(item, "kind") == Some("surface_revolve") {
+        let axis = need_val(item, "axis", name)?;
+        params["axis"] = json!(need_str(axis, "entity", name)?);
+        params["angle"] = json!(need_num(item, "angle_deg", name)?);
+        if let Some(angle) = num_of(item, "angle2_deg").filter(|v| *v != 0.0) {
+            params["angle2"] = json!(angle);
+        }
+        if item.get("symmetric").and_then(Value::as_bool) == Some(true) {
+            params["symmetric"] = json!(true);
+        }
+        out.push(cmd("surface.revolve", params));
+        return Ok(());
+    }
+    let extent = need_val(item, "extent", name)?;
+    params["distance"] = json!(need_num(extent, "distance_mm", name)?);
+    match str_of(extent, "type") {
+        Some("distance") => {
+            params["direction"] = json!(str_of(extent, "direction").unwrap_or("positive"));
+        }
+        Some("two_sides") => {
+            params["distance2"] = json!(need_num(extent, "distance2_mm", name)?);
+        }
+        other => return Err(format!("{name}: a surface extrude can't end at {other:?}")),
+    }
+    if let Some(offset) = num_of(item, "start_offset_mm").filter(|v| *v != 0.0) {
+        params["start_offset"] = json!(offset);
+    }
+    out.push(cmd("surface.extrude", params));
+    Ok(())
+}
+
+/// Patch, Stitch, Trim, and Extend. They find the bodies they work on by name.
+fn emit_surface_step(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    named_bodies: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "surface")?;
+    let body = str_of(item, "body");
+    let used = body
+        .into_iter()
+        .chain(arr_of(item, "bodies").iter().filter_map(Value::as_str));
+    for used in used {
+        if !named_bodies.contains(used) {
+            return Err(format!("{name}: no exported step names its body {used}"));
+        }
+    }
+    let sketch_curves = |from: &Value| -> Result<(String, Vec<Value>), String> {
+        let id = need_str(from, "sketch", name)?;
+        let sketch = sketches
+            .get(id)
+            .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
+        Ok((sketch.clone(), surface_curves(from, name)?.to_vec()))
+    };
+    match need_str(item, "kind", name)? {
+        "surface_patch" => {
+            let mut params = json!({"name": name});
+            if let Some(body) = body {
+                params["body"] = json!(body);
+                params["edges"] = json!(surface_points(item, "edges", name)?);
+            } else {
+                let (sketch, curves) = sketch_curves(item)?;
+                params["sketch"] = json!(sketch);
+                params["profiles"] = json!([{"curves": curves}]);
+            }
+            if let Some(made) = str_of(item, "body_name") {
+                params["body_name"] = json!(made);
+            }
+            out.push(cmd("surface.patch", params));
+        }
+        "surface_stitch" => {
+            let bodies: Vec<&str> = arr_of(item, "bodies")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            if bodies.len() < 2 {
+                return Err(format!("{name}: at least two surface bodies required"));
+            }
+            let tolerance = need_num(item, "tolerance_mm", name)?;
+            out.push(cmd(
+                "surface.stitch",
+                json!({"name": name, "bodies": bodies, "tolerance": tolerance}),
+            ));
+            for used in &bodies {
+                named_bodies.remove(*used);
+            }
+            // The others are sewn into the first body, which keeps its name.
+            let made = str_of(item, "body_name").unwrap_or(bodies[0]);
+            if named_bodies.contains(made) {
+                return Err(format!("{name}: another body already has the name {made}"));
+            }
+            if made != bodies[0] {
+                out.push(cmd("body.rename", json!({"body": bodies[0], "name": made})));
+            }
+            named_bodies.insert(made.to_string());
+        }
+        "surface_trim" => {
+            let mut params = json!({"name": name, "body": need_str(item, "body", name)?,
+                "keep": surface_points(item, "keep", name)?});
+            match (item.get("plane"), item.get("curves")) {
+                (Some(plane), None) => {
+                    if !["origin", "normal"]
+                        .iter()
+                        .all(|key| plane.get(*key).is_some_and(is_triple))
+                    {
+                        return Err(format!("{name}: the plane needs an origin and a normal"));
+                    }
+                    params["plane"] = plane.clone();
+                }
+                (None, Some(tool)) => {
+                    let (sketch, curves) = sketch_curves(tool)?;
+                    params["curves"] = json!({"sketch": sketch, "curves": curves});
+                }
+                _ => {
+                    return Err(format!(
+                        "{name}: a trim needs either a plane or sketch curves"
+                    ))
+                }
+            }
+            out.push(cmd("surface.trim", params));
+        }
+        _ => {
+            let distance = need_num(item, "distance_mm", name)?;
+            if distance <= 0.0 {
+                return Err(format!("{name}: a positive distance required"));
+            }
+            let neighbours = item
+                .get("neighbours")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| format!("{name}: missing neighbours"))?;
+            out.push(cmd(
+                "surface.extend",
+                json!({"name": name, "body": need_str(item, "body", name)?,
+                    "edges": surface_points(item, "edges", name)?, "distance": distance,
+                    "mode": "natural", "neighbours": neighbours}),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -2738,11 +3008,11 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         .get("heal")
                         .and_then(Value::as_bool)
                         .ok_or("delete_faces: heal must be explicit")?;
-                    commands.push(cmd(
-                        "face.delete",
-                        json!({"name": name,
-                        "faces": faces, "heal": heal}),
-                    ));
+                    let mut params = json!({"name": name, "faces": faces, "heal": heal});
+                    if let Some(body) = str_of(item, "body") {
+                        params["body"] = json!(body);
+                    }
+                    commands.push(cmd("face.delete", params));
                 }
                 "offset_faces" => {
                     let faces = arr_of(item, "faces");
@@ -2755,8 +3025,26 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     {
                         return Err("offset_faces: explicit numeric face points required".into());
                     }
-                    commands.push(cmd("solid.offset_face", json!({"name": name,
-                        "faces": faces, "distance": need_num(item, "distance_mm", "offset_faces")?})));
+                    let mut params = json!({"name": name,
+                        "faces": faces, "distance": need_num(item, "distance_mm", "offset_faces")?});
+                    if let Some(body) = item.get("body").and_then(Value::as_str) {
+                        params["body"] = body.into();
+                    }
+                    commands.push(cmd("solid.offset_face", params));
+                }
+                "move_face" => commands.push(cmd("solid.transform_face", move_face(item, name)?)),
+                "surface_offset" => {
+                    let body = need_str(item, "body", name)?;
+                    if !named_bodies.contains(body) {
+                        return Err(format!("{name}: no exported step names its body {body}"));
+                    }
+                    let mut params = json!({"name": name, "body": body, "chain": false,
+                        "faces": surface_points(item, "faces", name)?,
+                        "distance": need_num(item, "distance_mm", name)?});
+                    if let Some(made) = str_of(item, "body_name") {
+                        params["body_name"] = json!(made);
+                    }
+                    commands.push(cmd("surface.offset", params));
                 }
                 "chamfer" => emit_chamfer(item, &mut commands)?,
                 "extrude" => emit_extrude(item, &sketches, &mut commands, &mut warnings)?,
@@ -2795,6 +3083,9 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         params.insert("combine".into(), combine.clone());
                     }
                     commands.push(cmd("solid.mirror", Value::Object(params)));
+                }
+                "split" if item.get("keep_name_at").is_some() => {
+                    emit_named_split(item, &mut named_bodies, &mut commands)?;
                 }
                 "split" => {
                     let body = need_str(item, "body", "split")?;
@@ -2902,6 +3193,65 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }
                     }
                     commands.push(cmd("solid.split_face", Value::Object(params)));
+                }
+                "scale" => {
+                    let p = need_val(item, "parameters", "scale")?;
+                    let bodies = arr_of(p, "bodies");
+                    if bodies.is_empty()
+                        || bodies
+                            .iter()
+                            .any(|b| b.as_str().map_or(true, |n| !named_bodies.contains(n)))
+                    {
+                        return Err(format!(
+                            "{name}: every scaled body needs the name an exported step gave it"
+                        ));
+                    }
+                    need_val(p, "origin", "scale")?;
+                    if p.get("factor").is_none() && p.get("factors").is_none() {
+                        return Err(format!("{name}: missing factor"));
+                    }
+                    commands.push(cmd("solid.scale", p.clone()));
+                }
+                "boundary_fill" => {
+                    let p = need_val(item, "parameters", "boundary_fill")?;
+                    let tools = arr_of(p, "tools");
+                    if tools.is_empty()
+                        || tools
+                            .iter()
+                            .any(|t| t.as_str().map_or(true, |n| !named_bodies.contains(n)))
+                    {
+                        return Err(format!(
+                            "{name}: every tool body needs the name an exported step gave it"
+                        ));
+                    }
+                    let mut planes = Vec::new();
+                    for (number, plane) in arr_of(p, "planes").iter().enumerate() {
+                        let base = need_str(plane, "base", "boundary_fill plane")?;
+                        let offset = need_num(plane, "offset_mm", "boundary_fill plane")?;
+                        if offset == 0.0 {
+                            planes.push(base.to_string());
+                            continue;
+                        }
+                        let made = format!("{name} plane {}", number + 1);
+                        commands.push(cmd(
+                            "construct.plane.offset",
+                            json!({"base": base, "offset": offset, "name": made}),
+                        ));
+                        planes.push(made);
+                    }
+                    let mut params = json!({"name": name, "tools": tools, "planes": planes,
+                        "cells": need_val(p, "cells", "boundary_fill")?, "operation": "new",
+                        "remove_tools": p.get("remove_tools").and_then(Value::as_bool).unwrap_or(false)});
+                    if let Some(body) = str_of(item, "body_name") {
+                        params["body_name"] = json!(body);
+                    }
+                    commands.push(cmd("solid.boundary_fill", params));
+                }
+                "surface_extrude" | "surface_revolve" => {
+                    emit_surface_sweep(item, &sketches, &mut commands)?
+                }
+                "surface_patch" | "surface_stitch" | "surface_trim" | "surface_extend" => {
+                    emit_surface_step(item, &sketches, &mut named_bodies, &mut commands)?
                 }
                 "revolve" => emit_revolve(item, &sketches, &mut commands)?,
                 "coil" => emit_coil(item, &sketches, &mut commands)?,

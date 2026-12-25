@@ -2064,7 +2064,11 @@ namespace Dutchman.Export.Inv
         // Direction, Distance, Operation, InputFaces, AutomaticFaceChain, CreateVerticalSurfaces, AutomaticBlending.
         private JObj ReadThicken(PartFeature f, string name, bool suppressed)
         {
-            return EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+            // A surface is only known to be where the finished feature has it.
+            FaceRecord finished = null;
+            try { if (Convert.ToInt32(Property(f, "Operation")) == 20484) finished = SingleFace(f); }
+            catch (Exception) { } // the offset is refused by it below
+            JObj result = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
                 try
                 {
@@ -2075,12 +2079,16 @@ namespace Dutchman.Export.Inv
                     bool vertical = ShellStep("CreateVerticalSurfaces", delegate { return Convert.ToBoolean(Property(f, "CreateVerticalSurfaces")); });
                     bool blending = ShellStep("AutomaticBlending", delegate { return Convert.ToBoolean(Property(f, "AutomaticBlending")); });
                     object inputFaces = ShellStep("InputFaces", delegate { return Property(f, "InputFaces"); });
+                    JObj surface = ReadThickenSurface(f, name, suppressed, inputFaces, distance, direction, operation, chain, blending, finished);
+                    if (surface != null) return surface;
                     if (operation == 20485)
                     {
                         // Only a single replayed extrusion has a proven body identity here.
                         // Name that producer explicitly instead of relying on kernel auto-naming.
                         JObj producer = null;
-                        foreach (object item in _timeline)
+                        Face firstFace = InputFace(inputFaces, 1);
+                        bool established = _namedBodies.Contains(firstFace.SurfaceBody.Name);
+                        foreach (object item in established ? new JArr() : _timeline)
                         {
                             JObj row = item as JObj;
                             if (row == null || Object.Equals(row.Get("suppressed"), true) || Object.Equals(row.Get("kind"), "sketch")) continue;
@@ -2088,29 +2096,24 @@ namespace Dutchman.Export.Inv
                                 throw new InvalidOperationException("ThickenFeature: source body identity requires one preceding new extrusion");
                             producer = row;
                         }
-                        if (producer == null) throw new InvalidOperationException("ThickenFeature: no replayed source body; surface-body producers are not mapped");
-                        JArr profiles = producer.Get("profiles") as JArr;
-                        if (profiles == null || profiles.Count != 1 || _partDefinition.SurfaceBodies.Count != 1)
+                        if (producer == null && !established) throw new InvalidOperationException("ThickenFeature: no replayed source body; surface-body producers are not mapped");
+                        JArr profiles = established ? null : producer.Get("profiles") as JArr;
+                        if (!established && (profiles == null || profiles.Count != 1 || _partDefinition.SurfaceBodies.Count != 1))
                             throw new InvalidOperationException("ThickenFeature: source extrusion must produce exactly one solid body");
                         JArr sources = new JArr();
                         for (int i = 1; i <= Convert.ToInt32(Property(inputFaces, "Count")); i++)
                         {
-                            // Inventor 2016 exposes indexed access as get_Item on interop collections.
-                            object selected;
-                            try { selected = inputFaces.GetType().InvokeMember("get_Item", System.Reflection.BindingFlags.InvokeMethod,
-                                null, inputFaces, new object[] { i }); }
-                            catch (Exception) { selected = Indexed(inputFaces, i); }
-                            Face face = selected as Face;
+                            Face face = InputFace(inputFaces, i);
                             if (face == null || !face.SurfaceBody.IsSolid)
                                 throw new InvalidOperationException("ThickenFeature: InputFaces must belong to the replayed solid; unreplayed surface body refused");
                             Point point = face.PointOnFace;
                             sources.Add(new JObj().Add("body", face.SurfaceBody.Name)
                                 .Add("point", Units.Point3Mm(point.X, point.Y, point.Z)));
                         }
-                        JObj result = SurfaceCompatibility.Thicken(_ctx.NextId(), name, suppressed,
+                        JObj thick = SurfaceCompatibility.Thicken(_ctx.NextId(), name, suppressed,
                             Units.CmToMm(distance), direction, operation, chain, blending, sources);
-                        producer.Add("body_name", ((JObj)sources[0]).Get("body"));
-                        return result;
+                        if (producer != null) producer.Add("body_name", ((JObj)sources[0]).Get("body"));
+                        return thick;
                     }
                     JArr faces = ShellStep("InputFaces", delegate { return FacePoints(inputFaces); });
                     return SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
@@ -2118,6 +2121,58 @@ namespace Dutchman.Export.Inv
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message.Replace("Shell:", "Thicken:")); }
             });
+            string kind = (string)result.Get("kind");
+            if (!suppressed && (kind == "surface_offset" || Object.Equals(result.Get("operation"), "new"))) NameNewBody(f, result);
+            if (!suppressed && result.Get("surface_bodies") != null && result.Get("source_faces") == null)
+                _namedBodies.Remove((string)((JArr)result.Get("surface_bodies"))[0]); // the thickened surface is used up
+            return result;
+        }
+
+        // Inventor 2016 exposes indexed access as get_Item on interop collections.
+        private static Face InputFace(object faces, int index)
+        {
+            try { return faces.GetType().InvokeMember("get_Item", System.Reflection.BindingFlags.InvokeMethod, null, faces, new object[] { index }) as Face; }
+            catch (Exception) { return Indexed(faces, index) as Face; }
+        }
+
+        private FaceRecord SingleFace(PartFeature f)
+        {
+            List<FaceRecord> faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(false); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate { return FaceRecords(f.Faces); });
+            return faces.Count == 1 ? faces[0] : null;
+        }
+
+        // An offset face as a surface, or a thickened surface body; null for the cases on solid faces.
+        private JObj ReadThickenSurface(PartFeature f, string name, bool suppressed, object inputFaces, double distance,
+            int direction, int operation, bool chain, bool blending, FaceRecord finished)
+        {
+            int count = CountOf(inputFaces);
+            if (count == 0) throw new InvalidOperationException("ThickenFeature: InputFaces is empty");
+            Face first = InputFace(inputFaces, 1);
+            if (first == null) throw new InvalidOperationException("ThickenFeature: InputFaces holds something that is not a face");
+            SurfaceBody body = first.SurfaceBody;
+            if (operation != 20484 && body.IsSolid) return null;
+            if (!_namedBodies.Contains(body.Name))
+                throw new InvalidOperationException("ThickenFeature: body " + body.Name + " has no established replay body name");
+            if (operation == 20484)
+            {
+                if (count != 1) throw new InvalidOperationException("ThickenFeature: an offset surface of " + count + " faces has no exact mapping: how they are joined at their edges differs");
+                if (!body.IsSolid && distance != 0)
+                    throw new InvalidOperationException("ThickenFeature: the offset of a face of surface " + body.Name + ": which side is outward in the rebuilt surface is not established");
+                return SurfaceCompatibility.Offset(_ctx.NextId(), name, suppressed, distance, direction, chain, blending,
+                    FaceRecords(new[] { first })[0], finished);
+            }
+            for (int i = 2; i <= count; i++)
+                if (InputFace(inputFaces, i).SurfaceBody.Name != body.Name)
+                    throw new InvalidOperationException("ThickenFeature: InputFaces are on several surface bodies");
+            if (operation != 20485)
+            {
+                int solids = 0;
+                foreach (SurfaceBody other in _partDefinition.SurfaceBodies) if (other.IsSolid) solids++;
+                if (solids != 1) throw new InvalidOperationException("ThickenFeature: a thickened surface joins or cuts one of " + solids + " solids; which one is not established");
+            }
+            return SurfaceCompatibility.ThickenBody(_ctx.NextId(), name, suppressed, body.Name, count, body.Faces.Count,
+                Units.CmToMm(distance), direction, Operation((PartFeatureOperationEnum)operation), chain, blending);
         }
 
         private static readonly string[] SplitToolNames = { "SplitTool", "Tool", "ToolEntity", "SplittingTool", "SplitToolEntity" };

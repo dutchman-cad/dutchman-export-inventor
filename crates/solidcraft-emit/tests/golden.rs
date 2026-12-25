@@ -870,6 +870,11 @@ fn extrude_to_matches_golden() {
 }
 
 #[test]
+fn an_offset_surface_thickened_to_both_sides_matches_golden() {
+    check("inventor_offset_surface_thicken");
+}
+
+#[test]
 fn draft_about_a_neutral_plane_matches_golden() {
     check("inventor_draft_neutral_plane");
 }
