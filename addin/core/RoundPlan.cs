@@ -102,20 +102,25 @@ namespace Dutchman.Export
             return faces.HasValue && (faces.Value == edges.Count || faces.Value == edges.Count + Corners(edges));
         }
 
+        private static string Number(int? faces) { return faces.HasValue ? faces.Value.ToString() : "unread"; }
+
         /// <summary>
         /// Leaves in each set exactly the edges Inventor took. <paramref name="chain"/> is its automatic edge chain,
-        /// null when unread. <paramref name="faces"/> is how many faces the finished step has, null when unread.
+        /// null when unread. <paramref name="finished"/> counts the faces of the finished step, null when unread. It is only
+        /// asked when the edges alone don't settle it, since Inventor has to move its history for it.
         /// <paramref name="every"/> names a choice such as "all rounds", which takes edges that nobody picked.
         /// </summary>
-        public static void TakeChains(IList<RoundSet> sets, bool? chain, int? faces, string every)
+        public static void TakeChains(IList<RoundSet> sets, bool? chain, Func<int?> finished, string every)
         {
             var picked = All(sets);
             if (picked.Count == 0) throw Refuse("no edges could be read");
+            int? faces;
             if (every != null)
             {
+                faces = finished();
                 if (!Accounts(faces, picked))
                     throw Refuse(every + ": the edges read (" + picked.Count + ") don't account for the faces of the finished step ("
-                        + (faces.HasValue ? faces.Value.ToString() : "unread") + "), so some of its edges are missing");
+                        + Number(faces) + "), so some of its edges are missing");
                 return;
             }
             if (chain == false) return;
@@ -138,12 +143,13 @@ namespace Dutchman.Export
                 }
             }
             if (read && full.Count == picked.Count) return;
+            faces = read && chain == true ? null : finished();
             bool take = read && (chain == true || !Accounts(faces, picked) && Accounts(faces, full));
             if (!take && Accounts(faces, picked)) return;
             if (!take)
                 throw Refuse(read ? "whether it follows its tangent chain (automatic edge chain) couldn't be read"
                     : "the tangent chain of its edges couldn't be read, and the faces of the finished step ("
-                        + (faces.HasValue ? faces.Value.ToString() : "unread") + ") don't match the edges read (" + picked.Count + ")");
+                        + Number(faces) + ") don't match the edges read (" + picked.Count + ")");
             for (int i = 0; i < sets.Count; i++) sets[i].Edges.AddRange(added[i]);
         }
 

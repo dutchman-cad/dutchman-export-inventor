@@ -27,10 +27,10 @@ namespace Dutchman.Export
                 object value;
                 try { value = EdgeCompatibility.Property(definition, member); }
                 catch (Exception) { continue; }
-                if (value == null) continue;
+                // A yes or no is the kind of corner: RoundPlan.FlatCorner decides about it.
+                if (value == null || value is bool) continue;
                 try {
-                    bool empty = value is bool ? !(bool)value
-                        : value is double ? (double)value == 0
+                    bool empty = value is double ? (double)value == 0
                         : Convert.ToInt32(EdgeCompatibility.Property(value, "Count")) == 0;
                     if (empty) continue;
                 }

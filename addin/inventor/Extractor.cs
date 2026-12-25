@@ -21,6 +21,8 @@ namespace Dutchman.Export.Inv
         // (an extrusion's body_name). Only these identify a body in the replay.
         private readonly HashSet<string> _namedBodies = new HashSet<string>();
         private List<string> _extrudeTargets;
+        // The steps of a feature that became several, by the feature's name. A pattern or mirror repeats them all.
+        private readonly Dictionary<string, List<string>> _splitSteps = new Dictionary<string, List<string>>();
         private bool _profileOnly;
         private PartComponentDefinition _partDefinition;
 
@@ -1641,7 +1643,7 @@ namespace Dutchman.Export.Inv
                 if (bodies.HasValue && bodies.Value != body)
                     throw new UnsupportedException("pattern_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
-                parents.Add(Convert.ToString(Property(parent, "Name")));
+                foreach (string step in StepsOf(Convert.ToString(Property(parent, "Name")), body)) parents.Add(step);
             }
             object elements = EdgeCompatibility.FeatureInput(feature, "PatternElements");
             bool[] skipped = new bool[Convert.ToInt32(Property(elements, "Count"))];
@@ -1755,8 +1757,11 @@ namespace Dutchman.Export.Inv
                 if (bodies.HasValue && bodies.Value != body)
                     throw new UnsupportedException("Mirror_mixed_parents: features and bodies cannot be mixed");
                 bodies = body;
-                parents.Add(Convert.ToString(Property(parent, "Name")));
-                if (!body) ModelBuilder.MirrorExportedSource(Convert.ToString(Property(parent, "Name")), _timeline);
+                foreach (string step in StepsOf(Convert.ToString(Property(parent, "Name")), body))
+                {
+                    parents.Add(step);
+                    if (!body) ModelBuilder.MirrorExportedSource(step, _timeline);
+                }
                 if (!body) parentTypes.Add(parent is ExtrudeFeature ? "ExtrudeFeature" :
                     parent is RevolveFeature ? "RevolveFeature" : TypeName(((PartFeature)parent).Type));
             }
@@ -1860,16 +1865,21 @@ namespace Dutchman.Export.Inv
         {
             // ChamferedEdges refers to input topology, which is consumed at the
             // end of the history. Materialize selectors before restoring it.
-            return EdgeCompatibility.WithRollback(delegate {
+            Func<FinishedRound, JObj> decide = EdgeCompatibility.WithRollback(delegate {
                 EdgeRead("Chamfer", "SetEndOfPart(true)", delegate { f.SetEndOfPart(true); return true; });
-            }, delegate {
-                EdgeRead("Chamfer", "SetEndOfPartToTopOrBottom(false)", delegate {
-                    _partDefinition.SetEndOfPartToTopOrBottom(false); return true;
-                });
-            }, delegate { return ReadChamferInputs(f, name, suppressed); });
+            }, RestoreHistory, delegate { return ReadChamferInputs(f, name, suppressed); });
+            try
+            {
+                if (suppressed) return decide(new FinishedRound());
+                // Just behind the chamfer, its own faces show what it cut.
+                return EdgeCompatibility.WithRollback(delegate {
+                    EdgeRead("Chamfer", "SetEndOfPart(false)", delegate { f.SetEndOfPart(false); return true; });
+                }, RestoreHistory, delegate { return decide(RoundReader.Finished(f, _app)); });
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
         }
 
-        private JObj ReadChamferInputs(PartFeature f, string name, bool suppressed)
+        private Func<FinishedRound, JObj> ReadChamferInputs(PartFeature f, string name, bool suppressed)
         {
             object definition = EdgeRead("Chamfer", "Definition", delegate { return Property(f, "Definition"); });
             EdgeRead("Chamfer", "corner setbacks", delegate {
@@ -1895,54 +1905,104 @@ namespace Dutchman.Export.Inv
                 var def = (TwoDistancesChamferDef)definition;
                 distance = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceOne", delegate { return ParameterValue(def.DistanceOne); });
                 second = EdgeRead("Chamfer", "TwoDistancesChamferDef.DistanceTwo", delegate { return ParameterValue(def.DistanceTwo); });
-                reference = EdgeRead("Chamfer", "TwoDistancesChamferDef.Face", delegate { return def.Face; });
+                reference = EdgeRead("Chamfer", "TwoDistancesChamferDef.Face", delegate { return RoundReader.Key(def.Face); });
             }
             else if (angle)
             {
                 var def = (DistanceAndAngleChamferDef)definition;
                 distance = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
                 second = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Angle", delegate { return ParameterValue(def.Angle); });
-                reference = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Face", delegate { return def.Face; });
+                reference = EdgeRead("Chamfer", "DistanceAndAngleChamferDef.Face", delegate { return RoundReader.Key(def.Face); });
             }
             else
             {
                 var def = (DistanceChamferDef)definition;
                 distance = EdgeRead("Chamfer", "DistanceChamferDef.Distance", delegate { return ParameterValue(def.Distance); });
             }
-            bool? flip = null;
             object edges = EdgeRead("Chamfer", "edge fallback chain", delegate {
                 return EdgeCompatibility.SelectedEdges(f, definition, failures); });
             foreach (string failure in failures) _ctx.Warn(name + ": Chamfer_read: " + failure);
-            var points = new List<double[]>();
+            var set = new RoundSet { Radius = distance };
             int count = EdgeRead("Chamfer", "Feature.ChamferedEdges.Count", delegate { return Convert.ToInt32(Property(edges, "Count")); });
-            for (int i = 1; i <= count; i++)
-            {
-                Edge edge = (Edge)Indexed(edges, i);
-                points.Add(EdgeRead("Chamfer", "Feature.ChamferedEdges.PointOnEdge", delegate { return PointOn(edge); }));
-                if (reference != null)
-                {
-                    bool selectedFlip = EdgeRead("Chamfer", "reference face ordering", delegate {
-                        object faces = Property(edge, "Faces");
-                        if (Convert.ToInt32(Property(faces, "Count")) != 2)
-                            throw new UnsupportedException("Chamfer_reference_face: edge must have two adjacent faces");
-                        object first = Indexed(faces, 1), other = Indexed(faces, 2);
-                        return EdgeCompatibility.ChamferReferenceFlip(reference, first, other,
-                            delegate(object face) { return Property(face, "TransientKey"); }, ChamferFaceNormalZ);
-                    });
-                    if (flip.HasValue && flip.Value != selectedFlip)
-                        throw new UnsupportedException("Chamfer_reference_face: mixed face ordering requires different flip values");
-                    flip = selectedFlip;
-                }
-            }
-            try { return ModelBuilder.Chamfer(_ctx.NextId(), name, suppressed, type, distance, points, second, flip); }
-            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            for (int i = 1; i <= count; i++) RoundReader.Add(set, (Edge)Indexed(edges, i), i - 1);
+            bool? chain = RoundPlan.Switch(definition, "AutomaticEdgeChain", "EdgeChain");
+            bool? setback = RoundPlan.Switch(definition, "Setback", "CornerSetback");
+            bool? partial = RoundPlan.Switch(definition, "IsPartial", "PartialChamfer", "Partial");
+            return delegate(FinishedRound made) {
+                return ChamferSteps(name, suppressed, type, set, second, reference, chain, setback, partial, made); };
         }
 
-        private static double ChamferFaceNormalZ(object face)
+        private JObj ChamferSteps(string name, bool suppressed, string type, RoundSet set, double? second, object reference,
+            bool? chain, bool? setback, bool? partial, FinishedRound made)
         {
-            Plane plane = Property(face, "Geometry") as Plane;
-            if (plane == null) throw new UnsupportedException("Chamfer_reference_face: non-planar adjacent faces are not mapped exactly");
-            return plane.Normal.Z * (Convert.ToBoolean(Property(face, "IsParamReversed")) ? -1 : 1);
+            double distance = set.Radius;
+            bool angle = type == "kDistanceAndAngleChamfer";
+            if (!suppressed) RoundPlan.TakeChains(new[] { set }, chain, delegate { return made.Count; }, null);
+            if (type == "kTwoDistancesChamfer" && Math.Abs(second.Value - distance) <= 1e-9)
+            {
+                type = "kEqualDistanceChamfer"; // the same on both faces, so it doesn't matter which is first
+                second = null;
+            }
+            Func<RoundEdge, double[]> ends = delegate(RoundEdge edge) { return new[] { distance, distance }; };
+            var sides = new List<List<RoundEdge>> { set.Edges };
+            var flips = new List<bool?> { null };
+            if (second.HasValue)
+            {
+                var first = new Dictionary<RoundEdge, int>();
+                sides.Clear();
+                flips.Clear();
+                foreach (RoundEdge edge in set.Edges)
+                {
+                    first[edge] = RoundPlan.FirstFace(edge, reference, distance, second.Value, angle, suppressed ? null : made.Flats);
+                    if (!Equals(edge.Faces[first[edge]], reference))
+                        _ctx.Warn(name + ": the finished chamfer has its first distance on the other face than Inventor names; the finished one counts");
+                    // SolidCraft takes the first distance on the face that looks up most, or with flip on the other one.
+                    bool flip = ModelBuilder.ChamferReferenceFlip(edge.Normals[first[edge]][2], edge.Normals[1 - first[edge]][2]);
+                    int at = flips.IndexOf(flip);
+                    if (at < 0) { at = flips.Count; flips.Add(flip); sides.Add(new List<RoundEdge>()); }
+                    sides[at].Add(edge);
+                }
+                ends = delegate(RoundEdge edge) { return RoundPlan.Distances(edge, first[edge], distance, second.Value, angle); };
+                RoundPlan.Independent(sides, delegate(int step, RoundEdge edge) { double[] both = ends(edge); return Math.Max(both[0], both[1]); });
+            }
+            if (!suppressed)
+            {
+                if (!RoundPlan.CheckWhole(set.Edges, ends, partial, made.Area))
+                    _ctx.Warn(name + ": it couldn't be checked that the chamfer runs along its whole edge; a partial one would come over too long");
+                if (RoundPlan.FlatCorner(set.Edges, setback, made.Count))
+                    _ctx.Warn(name + ": three or more chamfered edges meet at a corner. Inventor cuts a small flat there, and SolidCraft a pointed "
+                        + "corner, so the shape is slightly different at that corner");
+            }
+            var steps = new List<JObj>();
+            List<string> names = RoundPlan.StepNames(name, sides.Count);
+            for (int i = 0; i < sides.Count; i++)
+            {
+                var points = new List<double[]>();
+                foreach (RoundEdge edge in sides[i]) points.Add(edge.Point);
+                steps.Add(ModelBuilder.Chamfer(_ctx.NextId(), names[i], suppressed, type, distance, points, second, flips[i]));
+            }
+            return InSteps(name, steps);
+        }
+
+        // Puts all steps but the last on the timeline and returns the last, which the caller adds.
+        private JObj InSteps(string name, List<JObj> steps)
+        {
+            if (steps.Count > 1)
+            {
+                var names = new List<string>();
+                foreach (JObj step in steps) names.Add((string)step.Get("name"));
+                _splitSteps[name] = names;
+                _ctx.Warn("Info: " + name + ": exported as " + names.Count + " steps: " + string.Join(", ", names.ToArray()));
+                for (int i = 0; i + 1 < steps.Count; i++) _timeline.Add(steps[i]);
+            }
+            return steps[steps.Count - 1];
+        }
+
+        // The timeline names behind a feature's or body's name.
+        private List<string> StepsOf(string name, bool body)
+        {
+            List<string> steps;
+            return !body && _splitSteps.TryGetValue(name, out steps) ? steps : new List<string> { name };
         }
 
         private static T EdgeRead<T>(string feature, string path, Func<T> read)
@@ -2954,30 +3014,98 @@ namespace Dutchman.Export.Inv
 
         private JObj ReadFillet(FilletFeature f, string name, bool suppressed)
         {
-            var failures = new List<string>();
             // Inventor 2016 cannot dispatch GetEndOfPartPosition. The exporter reads
             // the complete history; restore the marker to the bottom in finally.
+            RoundInputs inputs;
+            // A restoration failure must escape: do not continue exporting a modified history.
+            bool restored = false;
+            try
             {
-                // A restoration failure must escape: do not continue exporting a modified history.
-                bool restored = false;
-                try { return EdgeCompatibility.WithRollback(delegate {
+                inputs = EdgeCompatibility.WithRollback(delegate {
                     EdgeRead("Fillet", "SetEndOfPart(true) (rollback)", delegate { f.SetEndOfPart(true); return true; });
-                }, delegate {
-                    EdgeRead("Fillet", "SetEndOfPartToTopOrBottom(false) (restore bottom)", delegate {
-                        _partDefinition.SetEndOfPartToTopOrBottom(false);
-                        return true;
-                    });
-                    restored = true;
-                }, delegate {
-                    return ReadFilletVariant(f, name, suppressed);
-                }); }
-                catch (Exception ex)
-                {
-                    if (!restored) throw;
-                    failures.Add(ex.Message);
-                }
+                }, delegate { RestoreHistory(); restored = true; }, delegate { return ReadFilletInputs(f); });
             }
-            // Feature input edges are safe only for a single constant-radius set.
+            catch (Exception ex)
+            {
+                if (!restored) throw;
+                inputs = ReadFilletFallback(f, ex.Message);
+                _ctx.Warn(name + ": " + ex.Message);
+            }
+            if (inputs.Refusal != null) throw new UnsupportedException(inputs.Refusal);
+            try { return FilletSteps(f, name, suppressed, inputs); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private void RestoreHistory()
+        {
+            EdgeRead("History", "SetEndOfPartToTopOrBottom(false) (restore bottom)", delegate {
+                _partDefinition.SetEndOfPartToTopOrBottom(false);
+                return true;
+            });
+        }
+
+        // The marker goes just behind the fillet, where its faces are still whole.
+        private T FromFinished<T>(FilletFeature f, Func<FinishedRound, T> read)
+        {
+            return EdgeCompatibility.WithRollback(delegate {
+                EdgeRead("Fillet", "SetEndOfPart(false)", delegate { f.SetEndOfPart(false); return true; });
+            }, RestoreHistory, delegate { return read(RoundReader.Finished((PartFeature)f, _app)); });
+        }
+
+        private JObj FilletSteps(FilletFeature f, string name, bool suppressed, RoundInputs inputs)
+        {
+            if (!suppressed)
+                RoundPlan.TakeChains(inputs.Sets, inputs.Chain,
+                    delegate { return FromFinished<int?>(f, delegate(FinishedRound made) { return made.Count; }); }, inputs.Every);
+            var all = new List<RoundEdge>();
+            foreach (RoundSet set in inputs.Sets) all.AddRange(set.Edges);
+            if (inputs.RollingCorners != true && inputs.Setbacks == null && RoundPlan.Corners(all) > 0)
+                _ctx.Warn(name + ": three or more rounded edges meet at a corner, and " + (inputs.RollingCorners.HasValue
+                    ? "Inventor blends it without a rolling ball" : "whether Inventor rolls a ball into it couldn't be read")
+                    + ". SolidCraft's corner is a rolling ball's, so the shape can differ slightly there");
+
+            List<List<RoundSet>> plan = RoundPlan.Steps(inputs.Sets, delegate(string note) { _ctx.Warn(name + ": " + note); });
+            if (inputs.Setbacks != null && plan.Count > 1)
+                throw new UnsupportedException("setback fillet: its corners need all edges in one step, and its edges need several");
+            List<string> names = RoundPlan.StepNames(name, plan.Count);
+            var steps = new List<JObj>();
+            for (int i = 0; i < plan.Count; i++)
+            {
+                string id = _ctx.NextId(), stepName = names[i];
+                RoundSet changing = plan[i].Find(delegate(RoundSet set) { return set.Radii != null; });
+                JObj item;
+                if (changing != null)
+                {
+                    if (suppressed) throw new UnsupportedException("variable radius: the step is suppressed, so no finished round shows how it changes");
+                    item = FromFinished<JObj>(f, delegate(FinishedRound made) {
+                        if (made.Distance == null) throw new InvalidOperationException("variable radius: the faces of the finished round couldn't be read");
+                        return RoundPlan.Variable(id, stepName, suppressed, changing, made.Distance); });
+                }
+                else
+                {
+                    var groups = new List<KeyValuePair<double, List<double[]>>>();
+                    foreach (RoundSet set in plan[i])
+                    {
+                        var points = new List<double[]>();
+                        foreach (RoundEdge edge in set.Edges) points.Add(edge.Point);
+                        groups.Add(new KeyValuePair<double, List<double[]>>(set.Radius, points));
+                    }
+                    item = ModelBuilder.Fillet(id, stepName, suppressed, groups);
+                }
+                if (inputs.Bodies.Count == 1 && _namedBodies.Contains(inputs.Bodies[0])) item.Add("body", inputs.Bodies[0]);
+                if (inputs.Setbacks != null)
+                {
+                    item.Add("setbacks", inputs.Setbacks);
+                    RoundPlan.CheckSetbacks(item, all);
+                }
+                steps.Add(item);
+            }
+            return InSteps(name, steps);
+        }
+
+        // Feature input edges are safe only for a single constant-radius set.
+        private RoundInputs ReadFilletFallback(FilletFeature f, string failure)
+        {
             try
             {
                 FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition (input fallback)", delegate { return f.FilletDefinition; });
@@ -2985,20 +3113,17 @@ namespace Dutchman.Export.Inv
                 if (count != 1) throw new UnsupportedException("FilletFeature.Edges fallback requires one constant-radius EdgeSet");
                 var es = EdgeRead("Fillet", "EdgeSetItem[1] (input fallback)", delegate { return fd.EdgeSetItem[1]; }) as FilletConstantRadiusEdgeSet;
                 if (es == null) throw new UnsupportedException("Fillet EdgeSetItem[1]: variable radius input fallback unsupported");
-                var edges = EdgeRead("Fillet", "FilletFeature.Edges (input fallback)", delegate { return (EdgeCollection)Property(f, "Edges"); });
-                var points = new List<double[]>();
-                int n = EdgeRead("Fillet", "FilletFeature.Edges.Count (input fallback)", delegate { return edges.Count; });
-                for (int i = 1; i <= n; i++)
-                    points.Add(EdgeRead("Fillet", "FilletFeature.Edges.PointOnEdge (input fallback)", delegate { return PointOn((Edge)edges[i]); }));
-                double radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; });
-                foreach (string failure in failures) _ctx.Warn(name + ": " + failure);
-                return FilletCompatibility.Setbacks(ModelBuilder.Fillet(_ctx.NextId(), name, suppressed,
-                    new List<KeyValuePair<double, List<double[]>>> { new KeyValuePair<double, List<double[]>>(radius, points) }),
-                    FilletCompatibility.SetbackVertices(fd), FilletPoint);
+                var inputs = new RoundInputs();
+                ReadFilletSwitches(f, fd, inputs);
+                var set = new RoundSet { Radius = EdgeRead("Fillet", "EdgeSet.Radius.Value (input fallback)", delegate { return (double)es.Radius.Value; }) };
+                AddFilletEdges(inputs, set, EdgeRead("Fillet", "FilletFeature.Edges (input fallback)", delegate { return Property(f, "Edges"); }));
+                inputs.Sets.Add(set);
+                ReadFilletSetbacks(fd, inputs);
+                return inputs;
             }
             catch (Exception ex)
             {
-                throw new UnsupportedException(string.Join("; ", failures) + "; " + ex.Message +
+                throw new UnsupportedException(failure + "; " + ex.Message +
                     "; FilletFeature.Faces fallback refused: generated face boundaries do not identify consumed input edges exactly");
             }
         }
@@ -3018,67 +3143,134 @@ namespace Dutchman.Export.Inv
             return new[] { p.X, p.Y, p.Z };
         }
 
-        private JObj ReadFilletVariant(FilletFeature f, string name, bool suppressed)
+        private static void ReadFilletSwitches(FilletFeature f, FilletDefinition fd, RoundInputs inputs)
+        {
+            inputs.Chain = RoundPlan.Switch(fd, "AutomaticEdgeChain", "EdgeChain") ?? RoundPlan.Switch(f, "AutomaticEdgeChain", "EdgeChain");
+            inputs.RollingCorners = RoundPlan.Switch(fd, "RollingBallWherePossible") ?? RoundPlan.Switch(f, "RollingBallWherePossible");
+            bool rounds = RoundPlan.Switch(fd, "AllRounds") == true, fillets = RoundPlan.Switch(fd, "AllFillets") == true;
+            if (rounds || fillets) inputs.Every = rounds && fillets ? "all rounds and all fillets" : rounds ? "all rounds" : "all fillets";
+        }
+
+        private static void AddFilletEdges(RoundInputs inputs, RoundSet set, object edges)
+        {
+            int n = FilletCompatibility.Count(edges);
+            for (int k = 1; k <= n; k++)
+            {
+                var edge = FilletCompatibility.Item(edges, k) as Edge;
+                if (edge == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
+                RoundReader.Add(set, edge, k - 1);
+                string owner = EdgeOwnerBody(edge);
+                if (owner != null && !inputs.Bodies.Contains(owner)) inputs.Bodies.Add(owner);
+            }
+            if (inputs.Bodies.Count > 1)
+                inputs.Refusal = "Fillet: the selected edges lie on " + inputs.Bodies.Count + " bodies (" + string.Join(", ", inputs.Bodies.ToArray()) + ")";
+        }
+
+        // Missing metadata must not silently turn a setback into a plain fillet.
+        private static void ReadFilletSetbacks(FilletDefinition fd, RoundInputs inputs)
+        {
+            object vertices = FilletCompatibility.SetbackVertices(fd);
+            if (FilletCompatibility.Count(vertices) == 0) return;
+            if (inputs.Sets.Count != 1 || inputs.Sets[0].Radii != null)
+            {
+                inputs.Refusal = "Setback fillet: requires one constant-radius edge set";
+                return;
+            }
+            var points = new List<double[]>();
+            foreach (RoundEdge edge in inputs.Sets[0].Edges) points.Add(edge.Point);
+            JObj plain = ModelBuilder.Fillet("setbacks", "Setback", false, new[] {
+                new KeyValuePair<double, List<double[]>>(inputs.Sets[0].Radius, points) });
+            try { inputs.Setbacks = (JArr)FilletCompatibility.Setbacks(plain, vertices, FilletPoint).Get("setbacks"); }
+            catch (InvalidOperationException ex) { inputs.Refusal = ex.Message; }
+        }
+
+        private RoundInputs ReadFilletInputs(FilletFeature f)
         {
             FilletDefinition fd = EdgeRead("Fillet", "FilletDefinition", delegate { return f.FilletDefinition; });
+            var inputs = new RoundInputs();
+            string kind = fd.FilletType.ToString();
             if (fd.FilletType != FilletTypeEnum.kEdgeFillet)
-                throw new UnsupportedException("FilletDefinition.FilletType=" + fd.FilletType +
-                    ": face/full-round fillet has no verified exact input edge-list mapping");
-            var sets = new List<KeyValuePair<double, List<double[]>>>();
-            JObj variable = null;
-            var ownerBodies = new List<string>();
+            {
+                // From here on nothing falls back to the plain edge list, which another kind of fillet doesn't have.
+                try
+                {
+                    if (kind.IndexOf("Full", StringComparison.OrdinalIgnoreCase) >= 0)
+                        inputs.Refusal = "FilletDefinition.FilletType=" + kind + ": a full round is made from three faces, and the model shared with the "
+                            + "Fusion exporter has no field for them yet";
+                    else if (kind.IndexOf("Face", StringComparison.OrdinalIgnoreCase) >= 0) ReadFaceFillet(fd, inputs);
+                    else inputs.Refusal = "FilletDefinition.FilletType=" + kind + ": unknown kind of fillet";
+                }
+                catch (Exception ex) { inputs.Refusal = "FilletDefinition.FilletType=" + kind + ": " + ex.Message; }
+                return inputs;
+            }
+            ReadFilletSwitches(f, fd, inputs);
             int n = fd.EdgeSetCount;
             for (int i = 1; i <= n; i++)
             {
-                object set = fd.EdgeSetItem[i];
-                var constant = set as FilletConstantRadiusEdgeSet;
-                var typedVariable = set as FilletVariableRadiusEdgeSet;
-                object edges = constant != null ? (object)constant.Edges
-                    : typedVariable != null ? (object)typedVariable.Edges
-                    : FilletCompatibility.Read(set, "Edges", "InputEdges", "EdgeCollection");
-                var points = new List<double[]>();
-                for (int k = 1; k <= FilletCompatibility.Count(edges); k++)
+                object source = fd.EdgeSetItem[i];
+                var constant = source as FilletConstantRadiusEdgeSet;
+                var variable = source as FilletVariableRadiusEdgeSet;
+                if (constant == null && variable == null)
                 {
-                    var edge = FilletCompatibility.Item(edges, k) as Edge;
-                    if (edge == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
-                    points.Add(PointOn(edge));
-                    string owner = EdgeOwnerBody(edge);
-                    if (owner != null && !ownerBodies.Contains(owner)) ownerBodies.Add(owner);
+                    inputs.Refusal = "Fillet EdgeSetItem[" + i + "]: neither a constant nor a variable radius";
+                    return inputs;
                 }
+                var set = new RoundSet();
+                AddFilletEdges(inputs, set, constant != null ? (object)constant.Edges : variable.Edges);
+                string continuity;
                 if (constant != null)
-                    sets.Add(new KeyValuePair<double, List<double[]>>((double)constant.Radius.Value, points));
+                {
+                    set.Radius = (double)constant.Radius.Value;
+                    // Its type is taken from the variable set, whose property 2016 is known to have.
+                    try
+                    {
+                        Type type = typeof(FilletVariableRadiusEdgeSet).GetProperty("ContinuityType").PropertyType;
+                        continuity = Enum.ToObject(type, Property(source, "ContinuityType")).ToString();
+                    }
+                    catch (Exception) { continuity = null; }
+                }
                 else
                 {
-                    if (n != 1) throw new UnsupportedException("Variable-radius fillet: mixed/multiple edge sets");
-                    if (typedVariable != null)
+                    continuity = variable.ContinuityType.ToString();
+                    try
                     {
-                        // Typed read: late-bound IntermediateRadii does not exist in 2016.
-                        string continuity = typedVariable.ContinuityType.ToString();
-                        if (continuity.IndexOf("Tangent", StringComparison.OrdinalIgnoreCase) < 0)
-                            throw new UnsupportedException("Variable-radius fillet: continuity " + continuity + " is not tangent and has no exact replay mapping");
-                        var edge1 = FilletCompatibility.Item(edges, 1) as Edge;
-                        if (edge1 == null) throw new UnsupportedException("Fillet: selected input is not an Edge");
-                        variable = FilletCompatibility.VariableEnds(_ctx.NextId(), name, suppressed,
-                            typedVariable.IntermediateRadiusCount,
-                            Convert.ToDouble(typedVariable.StartRadius.Value),
-                            Convert.ToDouble(typedVariable.EndRadius.Value),
-                            FilletPoint(edge1.StartVertex), points);
-                        continue;
+                        var between = new List<KeyValuePair<double, double>>();
+                        for (int k = 1; k <= variable.IntermediateRadiusCount; k++) between.Add(RoundReader.Station(source, k));
+                        set.Radii = RoundPlan.Radii(Convert.ToDouble(variable.StartRadius.Value), Convert.ToDouble(variable.EndRadius.Value), between);
+                        foreach (KeyValuePair<double, double> radius in set.Radii) set.Radius = Math.Max(set.Radius, radius.Value);
                     }
-                    variable = FilletCompatibility.Variable(_ctx.NextId(), name, suppressed, set, points, FilletPoint);
+                    catch (Exception ex)
+                    {
+                        inputs.Refusal = "variable radius: its radii couldn't be read: " + ex.GetBaseException().Message;
+                        return inputs;
+                    }
                 }
+                if (continuity == null)
+                    _ctx.Warn(f.Name + ": whether the round is tangent or smooth (G2) to the faces beside it couldn't be read; it comes over tangent");
+                else if (continuity.IndexOf("Tangent", StringComparison.OrdinalIgnoreCase) < 0)
+                    inputs.Refusal = "Fillet: continuity " + continuity + " is not tangent and has no exact replay mapping";
+                inputs.Sets.Add(set);
             }
-            JObj result = variable ?? ModelBuilder.Fillet(_ctx.NextId(), name, suppressed, sets);
-            if (ownerBodies.Count == 1 && _namedBodies.Contains(ownerBodies[0])) result.Add("body", ownerBodies[0]);
-            else if (ownerBodies.Count > 1)
-                throw new UnsupportedException("Fillet: the selected edges lie on " + ownerBodies.Count + " bodies (" + string.Join(", ", ownerBodies.ToArray()) + ")");
-            // Missing metadata must not silently turn a setback into a plain fillet.
-            object setbacks = FilletCompatibility.SetbackVertices(fd);
-            return FilletCompatibility.Setbacks(result, setbacks, FilletPoint);
+            ReadFilletSetbacks(fd, inputs);
+            return inputs;
+        }
+
+        // Two sets of faces that meet at edges are rounded at those edges, as one edge set.
+        private static void ReadFaceFillet(FilletDefinition fd, RoundInputs inputs)
+        {
+            object first = FilletCompatibility.Read(fd, "FaceSetOne", "FaceSet1", "FaceSetOneFaces");
+            object second = FilletCompatibility.Read(fd, "FaceSetTwo", "FaceSet2", "FaceSetTwoFaces");
+            var set = new RoundSet { Radius = FilletCompatibility.Length(FilletCompatibility.Read(fd, "Radius", "FaceFilletRadius")) };
+            set.Edges.AddRange(RoundPlan.Between(RoundReader.EdgesOf(first), RoundReader.Keys(second)));
+            inputs.Sets.Add(set);
+            // The step can follow tangent faces past these edges, so its finished faces have to account for them.
+            inputs.Every = "face fillet";
+            string owner = EdgeOwnerBody(((Face)FilletCompatibility.Item(first, 1)).Edges[1]);
+            if (owner != null) inputs.Bodies.Add(owner);
         }
 
         /// <summary>A point on an edge: Inventor's own pick point, else the middle of the curve, else its start vertex.</summary>
-        private static double[] PointOn(Edge e)
+        internal static double[] PointOn(Edge e)
         {
             try
             {
