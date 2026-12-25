@@ -85,6 +85,7 @@ namespace Dutchman.Export.Inv
                 if (type != DocumentTypeEnum.kPartDocumentObject && type != DocumentTypeEnum.kAssemblyDocumentObject)
                 {
                     Console.Error.WriteLine("error: not a part or assembly document");
+                    said.Add("error", "not a part or assembly document");
                     return 4;
                 }
                 if (resultPath != null || maxSteps != int.MaxValue)
@@ -94,6 +95,8 @@ namespace Dutchman.Export.Inv
                     if (steps > maxSteps)
                     {
                         said.Add("too_large", true);
+                        // Let go of what was read before the document is closed, as ExportService does.
+                        for (int i = 0; i < 2; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                         Console.WriteLine("note more than " + maxSteps + " steps: " + steps);
                         return 6;
                     }

@@ -23,6 +23,7 @@ namespace Dutchman.Export.Runner
         {
             if (!File.Exists(_program)) throw new Refused("the exporter isn't installed");
             string result = ResultPath(outBase);
+            File.Delete(result); // of an earlier run that made nothing else
             List<string> args = new List<string>(new string[] { document, outBase, "--emit", "--save", "--result", result });
             if (!double.IsInfinity(maxSteps))
             {
@@ -57,7 +58,12 @@ namespace Dutchman.Export.Runner
             }
             if (_stopped) return Failed("the export was stopped");
             if (!File.Exists(result)) return Failed("the exporter stopped (code " + code + "): " + (last.Length > 0 ? last : "it gave no reason"));
-            try { return Outcome(Folders.ReadJson(result)); }
+            try
+            {
+                ExportOutcome outcome = Outcome(Folders.ReadJson(result));
+                if (outcome.TooLarge) File.Delete(result);
+                return outcome;
+            }
             catch (FormatException why) { return Failed("the exporter's answer can't be read: " + why.Message); }
         }
 
