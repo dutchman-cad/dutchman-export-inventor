@@ -875,6 +875,11 @@ fn an_offset_surface_thickened_to_both_sides_matches_golden() {
 }
 
 #[test]
+fn a_named_split_a_move_and_a_combine_match_golden() {
+    check("inventor_split_move_combine");
+}
+
+#[test]
 fn draft_about_a_neutral_plane_matches_golden() {
     check("inventor_draft_neutral_plane");
 }

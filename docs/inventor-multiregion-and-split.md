@@ -12,13 +12,8 @@ difference. Splitting the source feature into several new-body commands would
 change downstream body references and is not an exact mapping.
 
 Face splits with FaceSplitSplitAll enabled read the input body's faces before
-the feature. Selected-face splits retain the named refusal
-`Split: selected-face split input FacesOrBody is not exposed by Inventor 2016`.
-The selection check runs before rollback or result-face inspection. Result Faces
-and their owning SurfaceBody do not establish the original selected subset.
-
-The supplied Inventor member dumps do not contain a SplitFeature entry. They
-therefore provide no verified Definition getter or consumed-face collection that
-would justify replacing this refusal. See NOTES.md for the remaining API audit.
+the feature. For selected faces the input selection is
+not exposed (`FacesOrBody` has no getter in Inventor 2016), so the exporter takes
+the faces that come apart, found by comparing the part before and after the split.
 Synthetic regressions cover retained multi-region operations and selections,
-disconnected new-body refusal, and the selected-face selection gate.
+disconnected new-body refusal, and the faces that come apart.

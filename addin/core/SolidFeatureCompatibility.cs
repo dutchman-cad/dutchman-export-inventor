@@ -23,6 +23,7 @@ namespace Dutchman.Export
         public List<string> Bodies = new List<string>();
         public List<FaceRecord> Faces = new List<FaceRecord>();
         public double Volume;
+        public Dictionary<string, double> Volumes = new Dictionary<string, double>(); // of each body
     }
 
     /// <summary>The walls of a rib as they came out: how thick at the sketch, and which way they narrow (null for no draft).</summary>
@@ -458,14 +459,6 @@ namespace Dutchman.Export
             if (!(n2 > 1e-12)) throw new InvalidOperationException("Split: degenerate plane normal");
             return item.Add("plane", new JObj().Add("origin", new JArr(originMm[0], originMm[1], originMm[2]))
                 .Add("normal", new JArr(normal[0], normal[1], normal[2])));
-        }
-
-        // Result faces and their owning SurfaceBody cannot identify the consumed
-        // subset. Keep this check before rollback and before reading face points.
-        public static void RequireAllSplitFaces(bool splitAll)
-        {
-            if (!splitAll)
-                throw new InvalidOperationException("Split: selected-face split input FacesOrBody is not exposed by Inventor 2016");
         }
 
         /// <summary>The name of a splitting tool SolidCraft cannot take (anything but a work plane or a planar sketch).</summary>

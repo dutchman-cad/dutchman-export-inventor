@@ -107,3 +107,23 @@ direction, and the angle. Exactly one draft has to explain all changed walls.
 
 Open: which side `Direction` positive is on for a surface body; whether `PartFeature.SurfaceBodies` lists the new
 surface of a thicken, which gives it the name that later steps use.
+
+## Split, combine, and move bodies
+
+| Inventor | SolidCraft | Same meaning? |
+| --- | --- | --- |
+| Split a solid by a work plane | `solid.split_body` with `plane` | Yes. With known body names, a point tells which piece keeps the name |
+| Split a solid by a whole surface body | `tool` with `tool_sheet: body` | Yes, when an exported step named the surface; the surface isn't extended |
+| Trim: split and remove one side | `solid.split_body`, then `solid.remove` | Yes; the kept side is measured |
+| Split all faces, by a work plane or a sketch | `solid.split_face` | Yes, in a part with one solid |
+| Split chosen faces | the same | Measured: the faces that come apart |
+| Split by a face or a sketch of a solid | - | Refused |
+| Combine: join, cut, intersect, with or without keeping the tools | `solid.combine` | Yes, when exported steps named all the solids; the kept tools are checked |
+| Move bodies: free, along a ray, about a line, or several of these | `solid.move` with one `matrix` | Measured from the corners and faces |
+| Copy object | - | Refused: it isn't established which exported body it follows |
+
+A body has a known name when the step that made it is exported and Inventor lists one new body for it.
+
+Open: `CombineFeature` gives `BaseBody`, `ToolBodies`, and `KeepToolBodies`; the splitting tool comes back as a
+`WorkSurface` or a `SurfaceBody`; Inventor extends a tool surface that ends inside the solid or refuses it (SolidCraft
+refuses it, so it can't give a wrong shape).

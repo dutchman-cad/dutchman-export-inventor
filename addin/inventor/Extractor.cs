@@ -169,6 +169,7 @@ namespace Dutchman.Export.Inv
             if (typeName == "RectangularPatternFeature" || typeName == "CircularPatternFeature")
                 return ReadPattern(f, name, suppressed, typeName == "CircularPatternFeature");
             if (typeName == "CombineFeature") return ReadCombine(f, name, suppressed);
+            if (typeName == "MoveFeature") return ReadMoveBodies(f, name, suppressed);
             if (typeName == "RibFeature" || typeName == "EmbossFeature" || typeName == "LoftFeature")
             {
                 try
@@ -1962,24 +1963,46 @@ namespace Dutchman.Export.Inv
         {
             // Candidate names are probed through both API layouts. Failure is named;
             // no missing operation or keep-tools flag receives a default.
-            SurfaceBody target = SolidFeatureCompatibility.RequiredInput(f, "BaseBody") as SurfaceBody;
-            if (target == null || !target.IsSolid)
-                throw new UnsupportedException("CombineFeature.BaseBody: expected a solid body");
-            object collection = SolidFeatureCompatibility.RequiredInput(f, "ToolBodies");
+            // The tools are used up by the feature, so the bodies are read before it.
             var tools = new List<string>();
-            for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
-            {
-                SurfaceBody body = Indexed(collection, i) as SurfaceBody;
-                if (body == null || !body.IsSolid)
-                    throw new UnsupportedException("CombineFeature.ToolBodies: expected solid bodies");
-                tools.Add(body.Name);
-            }
+            string target = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+                delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); }, delegate {
+                SurfaceBody baseBody = SolidFeatureCompatibility.RequiredInput(f, "BaseBody") as SurfaceBody;
+                if (baseBody == null || !baseBody.IsSolid)
+                    throw new UnsupportedException("CombineFeature.BaseBody: expected a solid body");
+                object collection = SolidFeatureCompatibility.RequiredInput(f, "ToolBodies");
+                for (int i = 1; i <= Convert.ToInt32(Property(collection, "Count")); i++)
+                {
+                    SurfaceBody body = Indexed(collection, i) as SurfaceBody;
+                    if (body == null || !body.IsSolid)
+                        throw new UnsupportedException("CombineFeature.ToolBodies: expected solid bodies");
+                    tools.Add(body.Name);
+                }
+                return baseBody.Name;
+            });
             string operation = Operation((PartFeatureOperationEnum)Convert.ToInt32(
                 SolidFeatureCompatibility.RequiredInput(f, "Operation")));
             bool keep = Convert.ToBoolean(SolidFeatureCompatibility.RequiredInput(f, "KeepToolBodies"));
-            // Source body names are not automatically replay body names. Until the
-            // producer readers preserve them, refuse rather than address another body.
-            throw new UnsupportedException("CombineFeature: source-to-replay body identity is not established for " + target.Name + "; operation=" + operation + "; keep_tools=" + keep + "; tools=" + tools.Count);
+            try
+            {
+                JObj item = BodyChanges.Combine(_ctx.NextId(), name, suppressed, target, tools, operation, keep, Solids(f, false), _namedBodies);
+                if (!keep && !suppressed) foreach (string tool in tools) _namedBodies.Remove(tool);
+                return item;
+            }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        private JObj ReadMoveBodies(PartFeature f, string name, bool suppressed)
+        {
+            try { return LastOf(BodyChanges.Move(name, suppressed, Solids(f, true), Solids(f, false), _namedBodies, delegate { return _ctx.NextId(); })); }
+            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        // One feature that takes several steps: all but the last go to the timeline here, the last one is returned.
+        private JObj LastOf(List<JObj> steps)
+        {
+            for (int i = 0; i < steps.Count - 1; i++) _timeline.Add(steps[i]);
+            return steps[steps.Count - 1];
         }
 
         // Every read is named, so a release that lacks a member refuses with that member's name
@@ -2041,7 +2064,9 @@ namespace Dutchman.Export.Inv
                     if (!body.IsSolid) continue;
                     state.Bodies.Add(body.Name);
                     state.Faces.AddRange(FaceRecords(body.Faces));
-                    state.Volume += body.get_Volume(0.000001);
+                    double volume = body.get_Volume(0.000001);
+                    state.Volume += volume;
+                    state.Volumes[body.Name] = volume;
                 }
                 return state;
             });
@@ -2196,7 +2221,10 @@ namespace Dutchman.Export.Inv
                 object tool = SolidFeatureCompatibility.FirstInput(f, "Split tool", SplitToolNames, out used);
                 if (kind == "face") return ReadSplitFace(f, name, suppressed, tool);
                 WorkPlane work = tool as WorkPlane;
-                if (work == null) throw new UnsupportedException("Split: only a work-plane splitting tool is mapped exactly");
+                string refused;
+                JObj split = ReadNamedSplit(f, name, suppressed, kind == "trim", work, tool, out refused);
+                if (split != null) return split;
+                if (work == null) throw new UnsupportedException(refused);
                 // The replay names its bodies Body1, Body2...; Inventor's own body
                 // names (Solid2) are not replay identifiers. Count the solids before
                 // and after the feature so the split's own effect is checked, not assumed.
@@ -2247,11 +2275,26 @@ namespace Dutchman.Export.Inv
                     tool == null ? "null" : tool.GetType().Name));
             SplitFeature split = (SplitFeature)f;
             // Faces is the feature's result collection, not the consumed input selection.
-            // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody.
-            try { SolidFeatureCompatibility.RequireAllSplitFaces(split.FaceSplitSplitAll); }
-            catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            // 2016 exposes SplitAll but no getter for SetToSplitFaces' FacesOrBody. So chosen
+            // faces are those that came apart.
             string faceInputBody = "Body1";
-            JArr faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
+            JArr faces = null;
+            if (!split.FaceSplitSplitAll)
+            {
+                try
+                {
+                    SolidState whole = Solids(f, true);
+                    faces = BodyChanges.SplitFaces(whole, Solids(f, false), out faceInputBody);
+                    if (!_namedBodies.Contains(faceInputBody))
+                    {
+                        if (whole.Bodies.Count != 1)
+                            throw new InvalidOperationException("Split: body " + faceInputBody + " has no established replay body name");
+                        faceInputBody = "Body1";
+                    }
+                }
+                catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+            }
+            else faces = EdgeCompatibility.WithRollback(delegate { f.SetEndOfPart(true); },
                 delegate { _partDefinition.SetEndOfPartToTopOrBottom(false); },
                 delegate {
                     if (CountSolidBodies() != 1)
@@ -2274,6 +2317,44 @@ namespace Dutchman.Export.Inv
                     new[] { plane.Normal.X, plane.Normal.Y, plane.Normal.Z }, null);
             }
             catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
+        }
+
+        // A split or trim of a solid whose name is known, by a plane or by a whole surface body whose name is known.
+        // Null, with the reason, when the names or the pieces don't allow it.
+        private JObj ReadNamedSplit(PartFeature f, string name, bool suppressed, bool trim, WorkPlane work, object tool, out string refused)
+        {
+            refused = null;
+            try
+            {
+                double[] origin = null, normal = null, toolPoint = null;
+                string toolBody = null;
+                if (work != null)
+                {
+                    Plane plane = WorkPlaneGeometry(work);
+                    origin = Coordinates(plane.RootPoint);
+                    normal = Coordinates(plane.Normal);
+                }
+                else
+                {
+                    SurfaceBody sheet = tool as SurfaceBody;
+                    WorkSurface surface = tool as WorkSurface;
+                    if (surface != null && surface.SurfaceBodies.Count == 1) sheet = surface.SurfaceBodies[1];
+                    if (sheet == null || sheet.IsSolid)
+                        throw new InvalidOperationException("Split: tool " + EntityTypeName(tool) + " is not mapped (a work plane or a whole surface body is)");
+                    if (!_namedBodies.Contains(sheet.Name))
+                        throw new InvalidOperationException("Split: tool surface " + sheet.Name + " has no established replay body name");
+                    toolBody = sheet.Name;
+                    toolPoint = Coordinates(sheet.Faces[1].PointOnFace);
+                }
+                SolidState before = Solids(f, true), after = Solids(f, false);
+                if (trim)
+                    return LastOf(BodyChanges.Trim(name, suppressed, before, after, _namedBodies, origin, normal, toolBody, toolPoint, delegate { return _ctx.NextId(); }));
+                string other;
+                JObj item = BodyChanges.Split(_ctx.NextId(), name, suppressed, before, after, _namedBodies, origin, normal, toolBody, toolPoint, out other);
+                if (!suppressed) _namedBodies.Add(other);
+                return item;
+            }
+            catch (Exception ex) { refused = ex.Message; return null; }
         }
 
         private int CountSolidBodies()

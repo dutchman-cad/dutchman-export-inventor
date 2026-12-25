@@ -945,9 +945,6 @@ namespace Dutchman.Export.Tests
             Check(sfs.Contains("\"sketch\":\"t2\"") && !sfs.Contains("\"plane\""), "face split by sketch");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", new JArr(), o, n, null); }) != null, "face split without faces refused");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitFace("t5", "S", false, "Body1", pts, o, n, "t2"); }) != null, "face split with two tools refused");
-            SolidFeatureCompatibility.RequireAllSplitFaces(true);
-            Check(Refusal(delegate { SolidFeatureCompatibility.RequireAllSplitFaces(false); })
-                .Contains("selected-face split input FacesOrBody"), "selected-face input refused before result faces are used");
             Check(SolidFeatureCompatibility.SplitFaceToolRefusal("SurfaceBody").Contains("SurfaceBody"), "unsupported face-split tool named");
             Check(Refusal(delegate { SolidFeatureCompatibility.SplitBody("t4", "S", false, "body", null, o, n); }) != null, "multi-body split refused");
         }
@@ -2671,6 +2668,7 @@ namespace Dutchman.Export.Tests
             RibTests();
             ShellWallTests();
             FaceDraftTests();
+            BodyChangeTests();
             ParameterTests();
             DesignFileTests();
             FlangeRefusalTests();
@@ -3443,6 +3441,7 @@ namespace Dutchman.Export.Tests
         {
             var state = new SolidState { Volume = (x1 - x0) * (y1 - y0) * (z1 - z0) };
             state.Bodies.Add(body);
+            state.Volumes[body] = state.Volume;
             double[] low = { x0, y0, z0 }, high = { x1, y1, z1 }, middle = { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 };
             for (int axis = 0; axis < 3; axis++)
                 foreach (int side in new[] { -1, 1 })
@@ -3487,6 +3486,98 @@ namespace Dutchman.Export.Tests
             round.Faces.Add(Round(new[] { 3.0, 2, 0 }, new[] { 0.0, 0, 1 }, 1));
             cone.Faces.Add(new FaceRecord { Kind = "cone", Point = new[] { 3.0, 2, 0 }, On = new[] { 4.0, 2, 0 }, Direction = new[] { 0.0, 0, 1 }, Radius = 1, Second = 0.05, Body = "Solid1" });
             Check(Refusal(delegate { FaceChanges.Draft("t2", "D", false, round, cone, NoNames); }).Contains("cylinder"), "round wall refused by name");
+        }
+
+        // Blocks of one part together.
+        private static SolidState Part(params SolidState[] blocks)
+        {
+            var part = new SolidState();
+            foreach (SolidState block in blocks)
+            {
+                part.Bodies.AddRange(block.Bodies);
+                part.Faces.AddRange(block.Faces);
+                part.Volume += block.Volume;
+                foreach (KeyValuePair<string, double> volume in block.Volumes) part.Volumes[volume.Key] = volume.Value;
+            }
+            return part;
+        }
+
+        // The eight corners of a block on its faces, and all of it moved: (x, y, z) to (shift - y, shift + x, z) when turned.
+        private static SolidState Cornered(SolidState block, double[] low, double[] high, bool turned, double shift)
+        {
+            Func<double[], double[]> turn = delegate(double[] v) { return turned ? new[] { -v[1], v[0], v[2] } : v; };
+            foreach (FaceRecord face in block.Faces)
+            {
+                foreach (double x in new[] { low[0], high[0] })
+                    foreach (double y in new[] { low[1], high[1] })
+                        foreach (double z in new[] { low[2], high[2] })
+                        {
+                            double[] corner = { x, y, z };
+                            if (Math.Abs(Geo.Dot(new[] { x - face.Point[0], y - face.Point[1], z - face.Point[2] }, face.Direction)) > 1e-9) continue;
+                            corner = turn(corner);
+                            face.Corners.Add(new[] { corner[0] + shift, corner[1] + shift, corner[2] });
+                        }
+                double[] at = turn(face.Point);
+                face.Point = face.On = new[] { at[0] + shift, at[1] + shift, at[2] };
+                face.Direction = turn(face.Direction);
+            }
+            return block;
+        }
+
+        private static void BodyChangeTests()
+        {
+            var names = new HashSet<string> { "Solid1", "Solid2", "Srf1" };
+            int next = 0;
+            Func<string> id = delegate { return "t" + (++next); };
+            string other;
+            SolidState whole = Block("Solid1", 0, 0, 0, 6, 4, 3), beside = Block("Solid2", 8, 0, 0, 9, 1, 1);
+            SolidState halves = Part(Block("Solid1", 0, 0, 0, 2, 4, 3), Block("Solid3", 2, 0, 0, 6, 4, 3), beside);
+            double[] at = { 2, 0, 0 }, x = { 1, 0, 0 };
+            JObj split = BodyChanges.Split("t5", "Split1", false, Part(whole, beside), halves, names, at, x, null, null, out other);
+            Check(other == "Solid3" && W(split) == "{\"id\":\"t5\",\"name\":\"Split1\",\"kind\":\"split\",\"suppressed\":false,\"body\":\"Solid1\",\"plane\":{\"origin\":[20,0,0],\"normal\":[1,0,0]},"
+                + "\"keep_name_at\":[0,20,15],\"result_bodies\":[{\"name\":\"Solid1\"},{\"name\":\"Solid3\"}]}", "the piece that keeps the name is told by a point: " + W(split));
+            Check(W(BodyChanges.Split("t5", "S", false, Part(whole, beside), halves, names, null, null, "Srf1", new[] { 2.0, 1, 1 }, out other))
+                .Contains("\"tool\":{\"body\":\"Srf1\",\"point\":[20,10,10]},\"tool_sheet\":\"body\""), "split by a surface body");
+            Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, halves, new HashSet<string>(), at, x, null, null, out other); }).Contains("Solid1"), "unnamed solid refused by name");
+            Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, Part(Block("Solid1", 0, 0, 0, 2, 4, 3), Block("Solid3", 3, 0, 0, 6, 4, 3)), names, at, x, null, null, out other); }).Contains("add up"), "lost material refused");
+            Check(Refusal(delegate { BodyChanges.Split("t", "S", false, whole, Part(Block("Solid3", 0, 0, 0, 2, 4, 3), Block("Solid4", 2, 0, 0, 6, 4, 3)), names, at, x, null, null, out other); }).Contains("more than two"), "two new names refused");
+
+            List<JObj> trim = BodyChanges.Trim("Split2", false, Part(whole, beside), Part(Block("Solid1", 0, 0, 0, 2, 4, 3), beside), names, at, x, null, null, id);
+            Check(trim.Count == 2 && W(trim[0]).Contains("\"keep_name_at\":[0,20,15]") && W(trim[0]).Contains("\"Split2 rest\"")
+                && W(trim[1]).Contains("\"kind\":\"remove\"") && W(trim[1]).Contains("\"bodies\":[\"Split2 rest\"]"), "trim is a split and a remove");
+            SolidState notched = Part(Block("Solid1", 0, 0, 0, 2, 4, 3), beside);
+            notched.Faces.RemoveAt(3);
+            notched.Faces.Add(Flat(new[] { 2.0, 9, 1 }, new[] { 1.0, 0, 0 }));
+            Check(Refusal(delegate { BodyChanges.Trim("S", false, Part(whole, beside), notched, names, at, x, null, null, id); }).Contains("2 separate cuts"), "a trim that may cut off two lumps refused");
+            Check(Refusal(delegate { BodyChanges.Trim("S", false, whole, Block("Solid1", 0, 0, 0, 7, 4, 3), names, at, x, null, null, id); }).Contains("cut down"), "a solid that grows is no trim");
+
+            SolidState cut = Block("Solid1", 0, 0, 0, 6, 4, 3), top = Block("Solid1", 0, 0, 0, 6, 4, 3);
+            cut.Faces.RemoveAt(5);
+            foreach (double middle in new[] { 1.0, 4 })
+            {
+                FaceRecord half = Flat(new[] { middle, 2, 3 }, new[] { 0.0, 0, 1 });
+                half.Area = middle == 1 ? 8 : 16;
+                cut.Faces.Add(half);
+            }
+            string body;
+            Check(W(BodyChanges.SplitFaces(top, cut, out body)) == "[[30,20,30]]" && body == "Solid1", "only the face that comes apart is split");
+            Check(Refusal(delegate { BodyChanges.SplitFaces(top, top, out body); }).Contains("no split face"), "nothing split refused");
+
+            Check(W(BodyChanges.Combine("t", "Combine1", false, "Solid1", new[] { "Solid2" }, "join", false, Block("Solid1", 0, 0, 0, 7, 4, 3), names)).Contains("\"keep_tools\":false"), "combine of named solids");
+            Check(Refusal(delegate { BodyChanges.Combine("t", "C", false, "Solid1", new[] { "Solid2" }, "join", true, whole, names); }).Contains("is gone"), "tools that should stay are checked");
+            Check(Refusal(delegate { BodyChanges.Combine("t", "C", false, "Solid1", new[] { "Solid9" }, "join", false, whole, names); }).Contains("Solid9"), "unnamed tool refused by name");
+
+            double[] low = { 0, 0, 0 }, high = { 6, 4, 3 };
+            Func<bool, double, SolidState> placed = delegate(bool turned, double shift) { return Cornered(Block("Solid1", 0, 0, 0, 6, 4, 3), low, high, turned, shift); };
+            List<JObj> move = BodyChanges.Move("Move1", false, Part(placed(false, 0), beside), Part(placed(false, 2), beside), names, id);
+            Check(move.Count == 1 && W(move[0].Get("bodies")) == "[\"Solid1\"]" && W(move[0].Get("matrix")) == "[[1,0,0,20],[0,1,0,20],[0,0,1,0],[0,0,0,1]]", "a shift: " + W(move[0]));
+            move = BodyChanges.Move("Move1", false, placed(false, 0), placed(true, 2), names, id);
+            var matrix = (JArr)move[0].Get("matrix");
+            Near((double)((JArr)matrix[0])[1], -1, "a quarter turn"); Near((double)((JArr)matrix[1])[0], 1, "a quarter turn");
+            Near((double)((JArr)matrix[0])[3], 20, "the shift with the turn"); Near((double)((JArr)matrix[0])[0], 0, "a quarter turn");
+            Check(Refusal(delegate { BodyChanges.Move("M", false, placed(false, 0), placed(false, 2), new HashSet<string>(), id); }).Contains("Solid1"), "unnamed moved solid refused");
+            Check(Refusal(delegate { BodyChanges.Move("M", false, placed(false, 0), placed(false, 0), names, id); }).Contains("no solid moves"), "no motion refused");
+            Check(Refusal(delegate { BodyChanges.Move("M", false, whole, Block("Solid1", 1, 0, 0, 7, 4, 3), names, id); }).Contains("no single motion"), "solids without corners refused");
         }
 
         private static void ShellWallTests()
