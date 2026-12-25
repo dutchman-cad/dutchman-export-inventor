@@ -1473,6 +1473,7 @@ namespace Dutchman.Export.Tests
                 Check(W(cut.Get("profiles")) == (shape == "reversed" ? OnceAlong : OnceAgainst), what + ", then a piece: " + W(cut));
             }
             CutBesideSplineTests();
+            PointOnPieceTests();
 
             ExportState empty = new ExportState();
             Check(Refusal(delegate {
@@ -1553,6 +1554,37 @@ namespace Dutchman.Export.Tests
             Check(W(BesideCut(longer, 2, false).Get("profiles")) == rectangle, "a cut beside another line is kept");
             Check(UnreadOf(BesideCut(longer, 2, true)) == "profiles: curve l6 of Beside is in the export but not here, so a point can't name the region",
                 "a line that can cut the region is named: " + W(BesideCut(longer, 2, true)));
+        }
+
+        // A region along a piece of a spline that the export hasn't got, given by a point. The point needs the spline
+        // that the piece lies on, not the piece.
+        private static void PointOnPieceTests()
+        {
+            foreach (bool unreadable in new[] { false, true })
+            {
+                ExportState state = new ExportState();
+                StateSketch(state, "Sketch1");
+                string before = W(state.Timeline);
+                RegionRead inside = delegate(out SketchBuilder read) {
+                    IList<Region> regions = StateProfile(state, "trimmed", out read);
+                    regions[0].Point = new[] { 1, 0.25 };
+                    if (unreadable) state.PartialSketches.Add(read.Name); // the state of this read, not the export's
+                    return regions;
+                };
+                SourceValues values = new SourceValues();
+                values.Read("profiles", delegate { return state.SourceProfiles(inside); });
+                values.Read("section", delegate { return state.SourceSection(inside); });
+                JObj result = values.Build();
+                if (unreadable) // the spline under the piece can be the curve that wasn't read
+                    Check(!result.Has("profiles") && !result.Has("section")
+                        && UnreadOf(result).Contains("profiles: the piece of a spline of Sketch1 between [0,0] and [12.5,10] isn't in the export"),
+                        "a point beside a piece in a partial sketch is unread: " + W(result));
+                else
+                    Check(UnreadOf(result) == "" && W(result.Get("profiles")) == "[{\"point\":[10,2.5]}]"
+                        && W(result.Get("section")) == "{\"sketch\":\"t1\",\"profiles\":[{\"point\":[10,2.5]}]}",
+                        "a point needs no piece of a spline: " + W(result));
+                Check(W(state.Timeline) == before && state.Context.NextId() == "t2", "a point beside a missing piece changes no sketch");
+            }
         }
 
         public sealed class StatePath : LoftFake
