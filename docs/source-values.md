@@ -102,8 +102,8 @@ The sketch must also lie in the same plane as the exported one.
 
 An exported extrusion turns the record of a spline it runs along backward, and adds the
 piece of a spline it uses. A refused cut does neither. So a region written as `loops` along
-a piece that no earlier feature added is unread. A `point` needs only the spline that the
-piece lies on. A turned spline is still the same curve: `reversed` says how
+a piece that no earlier feature added is unread. A `point` doesn't need the
+piece, only the curves that can bound a region. A turned spline is still the same curve: `reversed` says how
 the cut runs along the record as it is exported in the end, also when a feature after the
 cut turned it.
 
