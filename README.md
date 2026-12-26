@@ -83,7 +83,7 @@ Read from the part, in feature order, with each sketch placed just before the fi
   two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
 - **Fillet**: constant radius, edges referenced by a point on each edge.
-- **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all.
+- **Hole**: drilled, counterbore, and countersink on sketch points, to a depth or through all. A spotface goes through all; one with a depth is refused.
 - **Parameters**: user and model parameters with expression, value, and unit.
 - **Work planes, axes, and points**: recorded under `work_geometry` (outside the timeline).
 - **Mirror**: of whole bodies, or of selected extrude and revolve features (replayed across the work plane with identical compute); other mirrored feature kinds are refused by name.

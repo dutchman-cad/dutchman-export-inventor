@@ -363,8 +363,32 @@ namespace Dutchman.Export.Tests
             public bool FlatBottom { get { return false; } }
             public double BottomTipAngle { get { return double.NaN; } }
         }
+        public enum DrillPoint { kAngledDrillPointType = 126978, kAngledYDrillPointType = 126981 }
+        public sealed class PointedHole
+        {
+            private readonly object _point;
+            public PointedHole(object point) { _point = point; }
+            public object DrillPointType { get { return _point; } }
+        }
+        public sealed class UnreadableHole
+        {
+            public object DrillPointType { get { throw new InvalidOperationException("busy"); } }
+        }
+        private static void BlindDepth(object hole, string type, string reason)
+        {
+            try { HoleCompatibility.CheckBlindDepth(hole, type); Check(reason == null, type + " " + reason); }
+            catch (InvalidOperationException ex) { Check(reason != null && ex.Message.Contains(reason), type + ": " + ex.Message); }
+        }
         private static void HoleTests()
         {
+            BlindDepth(new DrilledHole(), "kDrilledHole", null); // Inventor before 2025
+            BlindDepth(new PointedHole(DrillPoint.kAngledDrillPointType), "kDrilledHole", null);
+            BlindDepth(new PointedHole(126978), "kCounterBoreHole", null);
+            BlindDepth(new PointedHole(DrillPoint.kAngledYDrillPointType), "kDrilledHole", "Angle Y");
+            BlindDepth(new PointedHole(126981), "kDrilledHole", "Angle Y");
+            BlindDepth(new PointedHole(null), "kDrilledHole", "DrillPointType");
+            BlindDepth(new UnreadableHole(), "kDrilledHole", "DrillPointType");
+            BlindDepth(new DrilledHole(), "kSpotFaceHole", "bottom of the spotface");
             Near(HoleCompatibility.TipAngleDegrees(new FlatHole(), "counterbore"), 180, "flat bottom");
             Near(HoleCompatibility.TipAngleDegrees(new DrilledHole(), "simple"), 118, "parameter angle radians");
             Near(HoleCompatibility.TipAngleDegrees(new LegacyHole(), "simple"), 90, "legacy angle fallback");
