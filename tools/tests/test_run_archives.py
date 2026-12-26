@@ -84,4 +84,11 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('200 MB', result.stdout)
                 self.assertIn('verify counts and sizes', result.stdout)
+                self.assertNotIn('.state.json', result.stdout)
+            result = subprocess.run(
+                ['bash', str(ROOT / 'tools/windows-run.sh'), '--dry', '--check-state',
+                 'test', str(p / 'ids'), str(p)],
+                env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('.state.json', result.stdout)
             self.assertFalse((p / 'calls').exists())

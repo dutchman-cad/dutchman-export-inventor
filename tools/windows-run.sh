@@ -1,5 +1,5 @@
 #!/bin/bash
-# windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] <tag> <id-list> <input-dir>: export a set of parts with the batch tool on the Windows
+# windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] [--check-state] <tag> <id-list> <input-dir>: export a set of parts with the batch tool on the Windows
 # test machine (described by tools/windows/env.sh). See tools/WINDOWS-RUN.md.
 set -euo pipefail
 dry=0; resume=0
@@ -10,7 +10,10 @@ if [[ ${1:-} == --resume ]]; then resume=1; shift; fi
 # input), then upload only what is missing or different. Saves the upload when a new exporter head re-runs the same set.
 from=''
 if [[ ${1:-} == --inputs-from ]]; then from=${2:-}; shift 2 || true; [[ $from =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'bad --inputs-from tag'; exit 2; }; fi
-[[ $# == 3 ]] || { echo 'usage: windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] <tag> <id-list> <input-dir>'; exit 2; }
+# --check-state: developer check, off by default. Also writes <id>.state.json per design (docs/state-check.md).
+check=''
+if [[ ${1:-} == --check-state ]]; then check=' -CheckState'; shift; fi
+[[ $# == 3 ]] || { echo 'usage: windows-run.sh [--dry] [--resume] [--inputs-from <earlier tag>] [--check-state] <tag> <id-list> <input-dir>'; exit 2; }
 tag=$1
 [[ $tag =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,6 +45,7 @@ deploy=$INV_DEPLOY_DIR
 put() { local t; for t in 1 2 3 4 5 6 7 8; do win-put --box "$INV_BOX" --to "$base" "$1" >/dev/null 2>&1 && return 0; sleep 5; done; echo "upload failed: $(basename "$1")"; exit 4; }
 if ((dry)); then
   echo "Would refuse active Inventor/marker or existing output; copy built batch dependencies from $deploy\\src\\addin\\out; upload parts, ids.txt and run-parts.ps1 in ZIP_DEFLATED archives of at most 200 MB; unpack and verify counts and sizes; start hidden interactive task InvExport-$tag."
+  if [[ -n $check ]]; then echo 'Would check that each export leaves its design unchanged (one .state.json per design).'; fi
   exit
 fi
 if ((resume)); then
@@ -70,5 +74,5 @@ done < "$work/archives.txt"
 put "$work/expected.txt"
 result=$(wr "\$ErrorActionPreference='Stop'; \$n=0; foreach (\$l in Get-Content -LiteralPath '$base\\expected.txt') { if (-not \$l) { continue }; \$p=\$l.Split([char]9); \$f=Get-Item -LiteralPath (Join-Path '$base' \$p[0]); if (\$f.Length -ne [long]\$p[1]) { throw ('input size mismatch: ' + \$p[0]) }; \$n++ }; Remove-Item -LiteralPath '$base\\expected.txt'; 'INPUTS-OK ' + \$n")
 [[ $result == *'INPUTS-OK'* ]] || { echo 'input verification failed'; exit 4; }
-wr "\$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $base\\run-parts.ps1 -Tag $tag -IdFile $base\\ids.txt -GuardDir \"$INV_GUARD_DIR\"'; \$p=New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive -RunLevel Limited; Register-ScheduledTask -TaskName InvExport-$tag -Action \$a -Principal \$p | Out-Null; Start-ScheduledTask InvExport-$tag"
+wr "\$a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $base\\run-parts.ps1 -Tag $tag -IdFile $base\\ids.txt -GuardDir \"$INV_GUARD_DIR\"$check'; \$p=New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive -RunLevel Limited; Register-ScheduledTask -TaskName InvExport-$tag -Action \$a -Principal \$p | Out-Null; Start-ScheduledTask InvExport-$tag"
 echo "Watch: win-run $INV_BOX 'Get-Content C:\\FixtureOut\\run-invexp-$tag.progress'"
