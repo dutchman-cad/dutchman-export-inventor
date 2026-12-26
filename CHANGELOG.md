@@ -5,6 +5,7 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Keep steps whose new bodies reuse an existing name by giving the bodies numbered names until their own names are free; synchronize the shared schema and emitter.
 - Name the body that a shell or a thickened face works on, so it can't change another body that touches it. The step is refused when that body has no name in SolidCraft.
 - Keep the bodies of a component whose name is a plain number, such as `1`, in that component. SolidCraft took the name for an id, so its bodies landed in another component without a message. It's called `1 (2)` in SolidCraft now.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.

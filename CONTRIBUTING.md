@@ -40,7 +40,10 @@ SolidCraft's command ids and parameters come from `solidcraft-cli commands --id 
 3. **Schema and emit**: `model-schema/model.schema.json` and `crates/solidcraft-emit` are shared with
    dutchman-export-fusion. Do not change them here: send the change to that repository first, then copy the
    files over unchanged. CI reports drift.
-4. **Model test**: add `tests/models/<name>.json` and the golden script it must emit when the kind needs one.
+4. **Model test**: add `tests/models/<name>.json` with mass properties computed by hand and
+   `tests/golden/<name>.solidcraft.json`, the script it must emit. Build the golden with
+   `solidcraft-cli eval` and check its volume, area, and center of mass against those numbers.
+   Add a case to the emitter's `golden.rs` and the program's `cli.rs`.
 
 Also add a line to the "What is covered today" list in the README and to `CHANGELOG.md`.
 
