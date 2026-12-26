@@ -1715,6 +1715,30 @@ namespace Dutchman.Export.Inv
             return points;
         }
 
+        // Read while rolled back: result faces can belong to a later body.
+        private JObj WithFaceBody(JObj item, object inputFaces)
+        {
+            string owner = null;
+            foreach (Face face in (System.Collections.IEnumerable)inputFaces)
+            {
+                string candidate = face.SurfaceBody.Name;
+                if (owner != null && owner != candidate)
+                    throw new UnsupportedException("Selected faces belong to more than one body");
+                owner = candidate;
+            }
+            if (owner == null)
+                foreach (SurfaceBody body in _partDefinition.SurfaceBodies)
+                    if (body.IsSolid)
+                    {
+                        if (owner != null)
+                            throw new UnsupportedException("Closed shell needs exactly one input body");
+                        owner = body.Name;
+                    }
+            if (owner == null || !_namedBodies.Contains(owner))
+                throw new UnsupportedException("Selected face body has no established replay name");
+            return item.Add("body", owner);
+        }
+
         private JObj ReadCombine(PartFeature f, string name, bool suppressed)
         {
             // Candidate names are probed through both API layouts. Failure is named;
@@ -1752,8 +1776,9 @@ namespace Dutchman.Export.Inv
                     int count = ShellStep("Definition.FaceSetCount", delegate { return SolidFeatureCompatibility.ShellFaceSetCount(d); });
                     int direction = ShellStep("Definition.Direction", delegate { return Convert.ToInt32(Property(d, "Direction")); });
                     double thickness = ShellStep("Definition.Thickness", delegate { return ParameterValue(Property(d, "Thickness")); });
-                    JArr faces = ShellStep("Definition.InputFaces", delegate { return FacePoints(SolidFeatureCompatibility.ShellInputFaces(d)); });
-                    return SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces);
+                    object inputFaces = ShellStep("Definition.InputFaces", delegate { return SolidFeatureCompatibility.ShellInputFaces(d); });
+                    JArr faces = FacePoints(inputFaces);
+                    return WithFaceBody(SolidFeatureCompatibility.Shell(_ctx.NextId(), name, suppressed, Units.CmToMm(thickness), direction, count, faces), inputFaces);
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message); }
             });
@@ -1819,8 +1844,8 @@ namespace Dutchman.Export.Inv
                         return result;
                     }
                     JArr faces = ShellStep("InputFaces", delegate { return FacePoints(inputFaces); });
-                    return SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
-                        direction, operation, chain, vertical, blending, faces);
+                    return WithFaceBody(SolidFeatureCompatibility.ThickenAsOffset(_ctx.NextId(), name, suppressed, Units.CmToMm(distance),
+                        direction, operation, chain, vertical, blending, faces), inputFaces);
                 }
                 catch (InvalidOperationException ex) { throw new UnsupportedException(ex.Message.Replace("Shell:", "Thicken:")); }
             });
