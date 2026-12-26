@@ -7,6 +7,7 @@ All notable changes to this project are listed here.
 ### Fixed
 - Write a loft's sections, rails, center line, operation, end conditions (with angle and weight), point mapping, and the result's volume and area to the model file, so other programs can rebuild it. Lofts between sections with different numbers of edges have it too. Whatever can't be read is named in `unread`. Not tried in Inventor yet. See docs/inventor-loft-mapping.md.
 - Write a spline or ellipse that several features use once. When one feature ran along it backward and another used it again, the sketch got a second copy on top of the first, and a third use could turn that copy around. A profile now says in `reversed` which splines it runs along backward. See docs/inventor-sketch-nurbs.md.
+- Keep steps whose new bodies reuse an existing name by giving the bodies numbered names until their own names are free; synchronize the shared schema and emitter.
 - Name the body that a shell or a thickened face works on, so it can't change another body that touches it. The step is refused when that body has no name in SolidCraft.
 - Keep the bodies of a component whose name is a plain number, such as `1`, in that component. SolidCraft took the name for an id, so its bodies landed in another component without a message. It's called `1 (2)` in SolidCraft now.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.

@@ -21,8 +21,20 @@ typed interop that ships with Inventor.
 | `addin/tests/` | Unit tests for `addin/core` (a small runner, no test framework). |
 | `model-schema/model.schema.json` | The neutral model (`dutchman-export.model/1`), shared with the Fusion exporter. |
 | `crates/solidcraft-emit` | Model JSON to SolidCraft script. Shared with the Fusion exporter, unchanged. |
+| `tests/models`, `tests/golden` | Hand-written models and the scripts they must emit. Shared with the other exporter, unchanged. |
 | `crates/dutchman-export-inventor` | The module program (`info`, `install-addin`, `open-docs`, `emit`, `validate`). |
 | `tools/` | Scripts that build and smoke-test the add-in on a machine with Inventor. |
+
+The shared emitter gives a new body a numbered name when another body still has its
+requested name, then restores that name when it becomes free. When the requested
+name stays in use, the report explains why the numbered name stays. A later step
+that cannot choose between bodies with the same requested name is refused.
+
+The shared schema accepts optional `mesh_center_mm` and `mesh_area_mm2` body fields:
+the center of mass and area of the same fine mesh as `mesh_volume_mm3`.
+An `offset_faces` step may also carry `other_ways`, alternative steps to try only
+while the rebuilt bodies match. These fields keep the shared model's meaning;
+the reader and validator here do not use them yet.
 
 ## Install
 
@@ -78,7 +90,8 @@ Refused edge flanges, contour flanges, faces that join a sheet, lofts, mirrors, 
 Read from the part, in feature order, with each sketch placed just before the first feature that uses it:
 
 - **Sketch**: plane, lines, arcs, circles, and free points. Constraint and dimension types and dimension
-  values are recorded; they are not used when emitting.
+  values are recorded. The shared emitter retains supported constraints and dimensions where it can
+  hold them without moving a curve.
 - **Extrude**: profiles by sketch loop; join, cut, new body, intersect; one side, symmetric (as a direction),
   two sides, or through all. Signed taper angles are exported per side.
 - **Revolve**: profile, a sketch line as axis, a full or angle extent in the positive direction.
