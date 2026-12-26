@@ -4,11 +4,29 @@
 //! The command ids and parameters come from `solidcraft-cli commands --id <id>`
 //! and the `solidcraft-modeling` skill that ships with SolidCraft.
 
+mod formulas;
+mod parameters;
+mod sketch_relations;
+mod step_file;
+
+pub use parameters::{parameter_names, with_parameter_names, ParameterNames};
+
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The schema string a model must carry.
 pub const MODEL_SCHEMA: &str = "dutchman-export.model/1";
+
+/// The key of the only part of a model that is not an assembly.
+pub const SINGLE_PART: &str = "part";
+
+/// A part written as its stored shape instead of its steps.
+#[derive(Debug, Clone)]
+pub struct StoredPart {
+    /// The part's document key in the assembly, or [`SINGLE_PART`].
+    pub key: String,
+    pub reason: String,
+}
 
 /// The result of an emit: the script and what could not be carried over.
 #[derive(Debug, Clone)]
@@ -24,10 +42,18 @@ pub struct Emitted {
     /// The subset of `named_bodies` that the model records as hidden. The script
     /// hides them with a trailing `browser.visibility` command.
     pub hidden_bodies: Vec<String>,
+    /// Names of the sketches that the model records as hidden and the script creates. The
+    /// script of a part hides them; an assembly hides them once for all placements of the part.
+    pub hidden_sketches: Vec<String>,
     /// Whether every solid body of the model is in `named_bodies`.
     pub all_bodies_named: bool,
+    /// The parts written as their `stored` shape instead of their steps.
+    pub stored: Vec<StoredPart>,
     /// In an assembly, the components of the parts that end with exactly one body.
     pub single_body_parts: Vec<String>,
+    /// In an assembly, the key of the part that each component of the script holds. Parts can
+    /// share a name, and a part with mirrored placements has a second component.
+    pub part_of_component: BTreeMap<String, String>,
 }
 
 /// A relative, generated filename and its STEP contents. Writers save these
@@ -37,52 +63,163 @@ pub struct Sidecar {
     pub path: String,
     pub text: String,
     pub body_name: String,
+    /// The names of all bodies in the file, `body_name` first: those of several Fusion bodies when
+    /// their files were put together. A Fusion body of separate lumps has one for each.
+    pub pieces: Vec<String>,
 }
 
-/// Where the text of the one solid in a STEP file starts, right after `KEYWORD(`. A solid with an
-/// inner void has a keyword of its own. None when the file holds no solid, or more than one.
-fn single_solid(text: &str) -> Option<usize> {
-    let mut starts = ["MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS("]
-        .into_iter()
-        .flat_map(|keyword| {
-            text.match_indices(keyword)
-                .map(move |(at, _)| at + keyword.len())
-        });
-    let start = starts.next()?;
-    starts.next().is_none().then_some(start)
+/// Where the label of each solid in a STEP file starts, right after `KEYWORD(`. A solid with an
+/// inner void has a keyword of its own. A file without a solid gives its one surface body.
+/// Empty when the file holds neither, or several surface bodies.
+fn shape_labels(text: &str) -> Vec<usize> {
+    let mut starts: Vec<usize> = ends_of(text, "MANIFOLD_SOLID_BREP(")
+        .chain(ends_of(text, "BREP_WITH_VOIDS("))
+        .collect();
+    if starts.is_empty() {
+        starts = surface_labels(text);
+        if starts.len() != 1 {
+            starts.clear();
+        }
+    }
+    starts.sort_unstable();
+    starts
 }
 
-// Only a single explicitly named solid can be mapped without guessing the
-// importer's generated names. Wires, assemblies and unnamed solids refuse.
-fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), String> {
+/// The places right behind each `keyword`.
+fn ends_of<'a>(text: &'a str, keyword: &'static str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(keyword)
+        .map(move |(at, _)| at + keyword.len())
+}
+
+/// Where the label of each surface body in a STEP file starts.
+fn surface_labels(text: &str) -> Vec<usize> {
+    ends_of(text, "SHELL_BASED_SURFACE_MODEL(").collect()
+}
+
+/// A STEP string label with the comma behind it.
+fn step_label(name: &str) -> String {
+    format!("'{}',", name.replace('\'', "''"))
+}
+
+/// The text with its shapes labeled `names`, in order. None when a label is neither empty nor
+/// the one in `old`, or the counts differ.
+fn relabel(text: &str, old: &[String], names: &[String]) -> Option<String> {
+    let mut starts = shape_labels(text);
+    if starts.is_empty() && old.len() > 1 {
+        // A file of several surface bodies that were put together here.
+        starts = surface_labels(text);
+    }
+    if starts.is_empty() || starts.len() != names.len() || old.len() != names.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut done = 0;
+    for ((start, old), name) in starts.into_iter().zip(old).zip(names) {
+        let gap = text[start..].len() - text[start..].trim_start().len();
+        let label = start + gap;
+        let old = step_label(old);
+        let length = [old.as_str(), "'',"]
+            .into_iter()
+            .find(|had| text[label..].starts_with(had))?
+            .len();
+        out.push_str(&text[done..label]);
+        out.push_str(&step_label(name));
+        done = label + length;
+    }
+    out.push_str(&text[done..]);
+    Some(out)
+}
+
+/// The text with a stated accuracy of 0.001 mm where Fusion states 0.01 mm. Fusion writes 0.01 mm
+/// into every file, whatever the shape needs, and SolidCraft then reads a face of that size as
+/// having no area: the body came over as an open surface, without that face.
+pub fn fine_accuracy(text: String) -> String {
+    let stated = "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.01),";
+    if text.contains(stated) && text.contains("SI_UNIT(.MILLI.,.METRE.)") {
+        text.replace(
+            stated,
+            "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.001),",
+        )
+    } else {
+        text
+    }
+}
+
+// One face moved straight, or turned about an axis, with the faces around it following.
+fn move_face(item: &Value, name: &str) -> Result<Value, String> {
+    let triple = |key: &str| -> Result<Option<Value>, String> {
+        let Some(value) = item.get(key) else {
+            return Ok(None);
+        };
+        let finite = |v: &Value| v.as_f64().is_some_and(|n| n.is_finite() && n.abs() < 1e9);
+        match value.as_array() {
+            Some(a) if a.len() == 3 && a.iter().all(finite) => Ok(Some(value.clone())),
+            _ => Err(format!("{name}: move_face: {key} must be three numbers")),
+        }
+    };
+    let face = triple("face")?.ok_or_else(|| format!("{name}: move_face: no face"))?;
+    let mut params = json!({"name": name, "face": face});
+    if let Some(body) = item.get("body").and_then(Value::as_str) {
+        params["body"] = body.into();
+    }
+    if item.get("angle_deg").is_some() {
+        params["angle"] = need_num(item, "angle_deg", "move_face")?.into();
+        for key in ["axis", "origin"] {
+            params[key] = triple(key)?.ok_or_else(|| format!("{name}: move_face: no {key}"))?;
+        }
+    }
+    match triple("translate")? {
+        Some(translate) => params["translate"] = translate,
+        None if params.get("angle").is_none() => {
+            return Err(format!("{name}: move_face: no move"));
+        }
+        None => {}
+    }
+    Ok(params)
+}
+
+// Only explicitly named shapes can be mapped without guessing the importer's
+// generated names. Wires, assemblies and shapes with another name refuse.
+fn base_steps(
+    item: &Value,
+    index: usize,
+    named_bodies: &HashSet<String>,
+) -> Result<(Vec<Value>, Vec<Sidecar>), String> {
     let bodies = arr_of(item, "step_bodies");
     if bodies.is_empty() {
         return Err("base STEP has no payloads".into());
     }
     let mut commands = Vec::new();
     let mut sidecars = Vec::new();
+    let mut taken = named_bodies.clone();
+    taken.extend(
+        bodies
+            .iter()
+            .filter_map(|body| str_of(body, "name").map(str::to_string)),
+    );
     for (j, body) in bodies.iter().enumerate() {
         let name = need_str(body, "name", "base STEP")?;
         let text = need_str(body, "step_text", name)?;
-        let prefix = format!("'{}',", name.replace('\'', "''"));
-        let certified =
-            single_solid(text)
-                .map(|start| text.split_at(start))
-                .filter(|(_, solid)| {
-                    let solid = solid.trim_start();
-                    !name.is_empty() && (solid.starts_with(&prefix) || solid.starts_with("'',"))
-                });
-        let Some((head, solid)) = certified else {
-            return Err(format!("base STEP body {name:?}: requires exactly one solid with the Fusion body name; root body identity cannot be certified"));
-        };
-        // names:solid below makes this certified single solid addressable.
-        // An empty STEP label has no importer-stable name; assign the model's
-        // body name in the payload before importing it.
-        let text = if solid.trim_start().starts_with("'',") {
-            format!("{head}{}", solid.replacen("'',", &prefix, 1))
-        } else {
-            text.to_owned()
-        };
+        // Fusion keeps separate lumps as one body; SolidCraft reads a body for each. The file
+        // states their names, so any that no other body has will do.
+        let mut pieces = Vec::new();
+        let mut number = 1;
+        for _ in shape_labels(text) {
+            let mut piece = name.to_string();
+            while !pieces.is_empty() && !taken.insert(piece.clone()) {
+                number += 1;
+                piece = format!("{name} ({number})");
+            }
+            pieces.push(piece);
+        }
+        // A copy of another component's body has the name it has there in its file.
+        let label = str_of(body, "label").unwrap_or(name);
+        let had = vec![label.to_string(); pieces.len()];
+        let text = Some(name)
+            .filter(|name| !name.is_empty())
+            .and_then(|_| relabel(text, &had, &pieces))
+            .map(fine_accuracy)
+            .ok_or_else(|| format!("base STEP body {name:?}: requires shapes with the Fusion body name; root body identity cannot be certified"))?;
         let path = format!("base-{index}-{j}.step");
         let component = format!("__base_{index}_{j}");
         commands.push(cmd(
@@ -91,16 +228,301 @@ fn base_steps(item: &Value, index: usize) -> Result<(Vec<Value>, Vec<Sidecar>), 
         ));
         commands.push(cmd(
             "component.move_bodies",
-            json!({"bodies":[name],"component":"root"}),
+            json!({"bodies":pieces,"component":"root"}),
         ));
         commands.push(cmd("component.activate", json!({"component":"root"})));
         sidecars.push(Sidecar {
             path,
             text,
             body_name: name.into(),
+            pieces,
         });
     }
     Ok((commands, sidecars))
+}
+
+/// The key of a stored body that has to keep a file of its own. [`surface_files`] says which could
+/// share one, and this is set for those that SolidCraft didn't read right from it.
+pub const OWN_FILE: &str = "own_file";
+
+/// Several surface bodies of a stored step in one STEP file.
+#[derive(Debug, Clone)]
+pub struct SurfaceFile {
+    /// Their places among the step's bodies.
+    pub members: Vec<usize>,
+    pub text: String,
+    /// The name of each in the file, in the order of `members`. Each is there once.
+    pub names: Vec<String>,
+}
+
+/// The files that [`emit`] would put the surface bodies of a stored step into, to try them in SolidCraft
+/// first. The bodies only have other names in them.
+pub fn surface_files(bodies: &[Value]) -> Vec<SurfaceFile> {
+    let mut members = Vec::new();
+    let mut texts = Vec::new();
+    let mut taken = HashSet::new();
+    for (at, body) in bodies.iter().enumerate() {
+        let (Some(name), Some(text)) = (str_of(body, "name"), str_of(body, "step_text")) else {
+            continue;
+        };
+        // As in `share_files`, a second body of the same name keeps a file of its own.
+        if !taken.insert(name) || body[OWN_FILE] == json!(true) || surface_labels(text).len() != 1 {
+            continue;
+        }
+        let label = str_of(body, "label").unwrap_or(name).to_string();
+        if let Some(text) = relabel(text, &[label], &[format!("surface-{at}")]) {
+            members.push(at);
+            texts.push(fine_accuracy(text));
+        }
+    }
+    let alone = vec![false; texts.len()];
+    step_file::together(texts, &alone)
+        .into_iter()
+        .filter(|(group, _)| group.len() > 1)
+        .filter(|(_, text)| shape_labels(text).is_empty())
+        .map(|(group, text)| {
+            let members: Vec<usize> = group.into_iter().map(|at| members[at]).collect();
+            let names = members.iter().map(|at| format!("surface-{at}")).collect();
+            SurfaceFile {
+                members,
+                text,
+                names,
+            }
+        })
+        .collect()
+}
+
+/// Move the bodies of each file of several surface bodies with the import that made them. Moving a body
+/// adds a step to SolidCraft's timeline, each step keeps a list of all bodies, and so the memory of
+/// thousands of surfaces grew with the square of their number. Moving the import adds none. A file with
+/// solids keeps its moves, because they also say which lumps are one body. The import is found by its
+/// name, so in an assembly it gets that of the part's folder too: another part has a `__base_0_0` as well.
+fn move_surface_files(commands: &mut Vec<Value>, sidecars: &[Sidecar]) {
+    let whole: HashSet<&str> = sidecars
+        .iter()
+        .filter(|file| file.pieces.len() > 1 && file.path.ends_with(".step"))
+        .filter(|file| shape_labels(&file.text).is_empty())
+        .map(|file| file.path.as_str())
+        .collect();
+    if whole.is_empty() {
+        return;
+    }
+    let mut import: Option<Value> = None;
+    let old = std::mem::take(commands);
+    for mut command in old {
+        let kind = command["command"].as_str().unwrap_or("").to_string();
+        if kind == "file.insert_step" {
+            let path = str_of(&command["params"], "path").filter(|path| whole.contains(path));
+            import = path.map(|path| {
+                let name = command["params"]["name"].as_str().unwrap_or("");
+                match path.split_once('/') {
+                    Some((part, _)) => json!(format!("{name} ({part})")),
+                    None => json!(name),
+                }
+            });
+            if let Some(name) = &import {
+                command["params"]["name"] = name.clone();
+            }
+        } else if kind == "component.move_bodies" {
+            if let Some(feature) = &import {
+                let moved = cmd(
+                    "component.move_features",
+                    json!({"features": [feature], "component": command["params"]["component"]}),
+                );
+                if commands.last() != Some(&moved) {
+                    commands.push(moved);
+                }
+                continue;
+            }
+        } else {
+            import = None;
+        }
+        commands.push(command);
+    }
+}
+
+/// The places of a stored step's files among all of them, and which of those have to stay alone.
+type StepFiles = (std::ops::Range<usize>, Vec<bool>);
+
+/// Put the stored bodies of each step into one file where possible. This comes after the bodies
+/// are painted: until then each has a file of its own, so a color read from a file or written into
+/// it is that body's alone. `steps` holds each step's files in `sidecars`.
+fn share_files(
+    commands: &mut Vec<Value>,
+    sidecars: &mut Vec<Sidecar>,
+    steps: &[StepFiles],
+    see_through: &HashSet<&str>,
+) {
+    let mut gone = HashSet::new();
+    for (step, own) in steps {
+        let mut texts = Vec::new();
+        let mut alone = Vec::new();
+        let mut taken: HashSet<String> = HashSet::new();
+        let files = sidecars.get(step.clone()).into_iter().flatten();
+        for (file, own) in files.zip(own) {
+            // Two bodies of one name can't be told apart in one file. A see-through body keeps a
+            // file of its own.
+            let known = file.pieces.iter().any(|piece| taken.contains(piece));
+            alone.push(*own || known || see_through.contains(file.body_name.as_str()));
+            taken.extend(file.pieces.iter().cloned());
+            texts.push(file.text.clone());
+        }
+        for (members, text) in step_file::together(texts, &alone) {
+            let Some((&first, others)) = members.split_first() else {
+                continue;
+            };
+            let first = step.start + first;
+            let mut pieces = Vec::new();
+            for other in others {
+                let other = step.start + other;
+                let Some(file) = sidecars.get(other) else {
+                    continue;
+                };
+                if move_along(commands, sidecars.get(first), file) {
+                    pieces.extend(file.pieces.iter().cloned());
+                    gone.insert(other);
+                }
+            }
+            if let Some(file) = sidecars.get_mut(first).filter(|_| !pieces.is_empty()) {
+                file.text = text;
+                file.pieces.extend(pieces);
+            }
+        }
+    }
+    let mut index = 0;
+    sidecars.retain(|_| {
+        index += 1;
+        !gone.contains(&(index - 1))
+    });
+}
+
+/// Take out the commands that read `file`, and move its body where `into` is read. Each Fusion
+/// body keeps a move of its own: the names in a move are the lumps of one body.
+fn move_along(commands: &mut Vec<Value>, into: Option<&Sidecar>, file: &Sidecar) -> bool {
+    let read = |commands: &[Value], path: &str| {
+        commands.iter().position(|command| {
+            command["command"] == "file.insert_step" && command["params"]["path"] == path
+        })
+    };
+    let Some(into) = into else {
+        return false;
+    };
+    // The file is read, its body is moved, and the root is made active again.
+    let Some(at) = read(commands, &file.path).filter(|at| at + 3 <= commands.len()) else {
+        return false;
+    };
+    let block: Vec<Value> = commands.drain(at..at + 3).collect();
+    let end = read(commands, &into.path).and_then(|start| {
+        commands
+            .iter()
+            .skip(start)
+            .position(|command| command["command"] == "component.activate")
+            .map(|found| start + found)
+    });
+    match (end, block.into_iter().nth(1)) {
+        (Some(end), Some(moved)) => {
+            commands.insert(end, moved);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A split by curves of a sketch, `curve_tool`: a surface from them cuts exactly as it is, and is
+/// removed after the split. SolidCraft's own sketch tool takes only a sketch's number, which a
+/// script can't know. Older models have `cylinder` instead, one arc whose whole cylinder cuts.
+fn emit_curve_split(
+    item: &Value,
+    index: usize,
+    sketches: &HashMap<String, String>,
+    named_bodies: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "split")?;
+    let body = need_str(item, "body", name)?;
+    let (from, curves, exact) = match item.get("curve_tool") {
+        Some(from) => (from, need_val(from, "curves", name)?.clone(), true),
+        None => {
+            let from = need_val(item, "cylinder", name)?;
+            (from, json!([need_str(from, "curve", name)?]), false)
+        }
+    };
+    let sketch = sketches
+        .get(need_str(from, "sketch", name)?)
+        .ok_or_else(|| format!("{name}: the sketch of the arc is not in the timeline before it"))?;
+    let keep = need_val(item, "keep_name_at", name)?;
+    let other = other_piece(item, name, body)?;
+    let tool = format!("__split_tool_{index}");
+    if named_bodies.contains(&tool) || named_bodies.contains(other) {
+        return Err(format!("{name}: input or result body identity collision"));
+    }
+    out.push(cmd(
+        "surface.extrude",
+        json!({"name": format!("{name} tool"), "sketch": sketch,
+            "curves": curves, "body_name": tool,
+            "distance": need_num(from, "distance_mm", name)?, "direction": "symmetric"}),
+    ));
+    let mut params = json!({"body": body, "keep_name_at": keep, "body_name": other,
+        "tool": {"body": tool, "point": need_val(from, "point", name)?}});
+    if exact {
+        params["tool_sheet"] = json!("body");
+    }
+    out.push(cmd("solid.split_body", params));
+    out.push(cmd("solid.remove", json!({"bodies": [tool]})));
+    named_bodies.insert(body.to_string());
+    named_bodies.insert(other.to_string());
+    Ok(())
+}
+
+/// The name of the piece that a split in two doesn't leave under the body's own name.
+fn other_piece<'a>(item: &'a Value, name: &str, body: &str) -> Result<&'a str, String> {
+    let others: Vec<&str> = arr_of(item, "result_bodies")
+        .iter()
+        .filter_map(|result| str_of(result, "name"))
+        .filter(|made| *made != body)
+        .collect();
+    let [other] = others.as_slice() else {
+        return Err(format!("{name}: a split needs two named pieces"));
+    };
+    Ok(other)
+}
+
+/// A split that states which piece keeps the body's name: by a face of a body, by a whole surface
+/// body, or by a plane.
+fn emit_named_split(
+    item: &Value,
+    named_bodies: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "split")?;
+    let body = need_str(item, "body", name)?;
+    let other = other_piece(item, name, body)?;
+    let mut params = json!({"body": body, "keep_name_at": need_val(item, "keep_name_at", name)?,
+        "body_name": other});
+    match (item.get("tool"), item.get("plane")) {
+        (Some(tool), None) => {
+            let sheet = need_str(item, "tool_sheet", name)?;
+            if !matches!(sheet, "extended" | "faces" | "body") {
+                return Err(format!("{name}: unknown tool_sheet {sheet}"));
+            }
+            params["tool"] = json!({"body": need_str(tool, "body", name)?,
+                "point": need_val(tool, "point", name)?});
+            params["tool_sheet"] = json!(sheet);
+        }
+        (None, Some(plane)) => params["plane"] = plane.clone(),
+        _ => {
+            return Err(format!(
+                "{name}: a split needs one tool: a face, a body, or a plane"
+            ))
+        }
+    }
+    if named_bodies.contains(other) {
+        return Err(format!("{name}: input or result body identity collision"));
+    }
+    out.push(cmd("solid.split_body", params));
+    named_bodies.insert(body.to_string());
+    named_bodies.insert(other.to_string());
+    Ok(())
 }
 
 // The planar split in 0.60.1 keeps the positive half-space under the input
@@ -168,6 +590,298 @@ fn split_names(item: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// The name SolidCraft itself gives the second piece of a split that states none. `whole` is the
+/// split body's final name, qualified with its component. This is the only place that knows that
+/// rule. The exporter states the name of each piece instead wherever it can.
+fn unstated_piece(whole: &str) -> String {
+    format!("{whole} (1)")
+}
+
+/// The names a command states for the bodies it makes. An empty one belongs to a skipped copy.
+fn stated_names(params: &Value) -> Vec<&str> {
+    str_of(params, "body_name")
+        .into_iter()
+        .chain(
+            arr_of(params, "body_names")
+                .iter()
+                .filter_map(Value::as_str),
+        )
+        .collect()
+}
+
+/// The names of the bodies that a command works on.
+fn used_bodies(params: &Value, used: &mut Vec<String>) {
+    match params {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if matches!(
+                    key.as_str(),
+                    "body" | "bodies" | "target" | "targets" | "tools"
+                ) {
+                    let list = value.as_array().map_or(std::slice::from_ref(value), |v| v);
+                    let texts = list.iter().filter_map(Value::as_str);
+                    used.extend(texts.filter(|text| *text != "*").map(str::to_string));
+                }
+                used_bodies(value, used);
+            }
+        }
+        Value::Array(values) => values.iter().for_each(|value| used_bodies(value, used)),
+        _ => {}
+    }
+}
+
+/// What a command does to the set of bodies, beyond changing the ones it works on.
+#[derive(PartialEq)]
+enum Makes {
+    Nothing,
+    /// A new body, or several when more than one region is picked.
+    Bodies,
+    /// Copies or pieces, this many when that is known.
+    Copies(Option<usize>),
+}
+
+fn makes(command: &Value, makers: &HashSet<String>) -> Makes {
+    let params = &command["params"];
+    let is_true = |key: &str| params[key].as_bool() == Some(true);
+    let sources = arr_of(params, "bodies").len();
+    // A repeated step makes a body where the step itself did.
+    let repeats_maker = arr_of(params, "features")
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|feature| makers.contains(feature));
+    let count = |key: &str| match params.get(key) {
+        None => Some(1),
+        Some(count) => count
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && (1.0..1e6).contains(n))
+            .map(|n| n as usize),
+    };
+    match command["command"].as_str().unwrap_or("") {
+        "solid.split_body" => Makes::Copies(Some(1)),
+        "solid.move" if sources > 0 && is_true("copy") => Makes::Copies(Some(sources)),
+        "solid.mirror" if sources > 0 && !is_true("combine") => Makes::Copies(Some(sources)),
+        "solid.pattern.rectangular" | "solid.pattern.circular" | "solid.pattern.path"
+            if sources > 0 && !is_true("join") =>
+        {
+            let placed = if params.get("count").is_some() {
+                count("count")
+            } else {
+                count("count1")
+                    .zip(count("count2"))
+                    .and_then(|(a, b)| a.checked_mul(b))
+            };
+            Makes::Copies(placed.and_then(|n| n.checked_sub(1)?.checked_mul(sources)))
+        }
+        "solid.mirror"
+        | "solid.pattern.rectangular"
+        | "solid.pattern.circular"
+        | "solid.pattern.path"
+            if repeats_maker && !is_true("join") =>
+        {
+            Makes::Copies(None)
+        }
+        "sheet.flange" if params["type"] == "base" || params["type"] == "contour" => Makes::Bodies,
+        "surface.extrude" | "surface.revolve" | "surface.patch" | "surface.offset" => Makes::Bodies,
+        "file.insert_step" | "file.insert_mesh" => Makes::Nothing,
+        _ if params["operation"] == "new" => Makes::Bodies,
+        _ => Makes::Nothing,
+    }
+}
+
+/// The bodies that are in the design by a name the script stated. A step may only name one of
+/// these: any other name would be a guess at what SolidCraft called the body, and can be the name
+/// of another one.
+#[derive(Clone, Default)]
+struct BodyNames {
+    known: HashSet<String>,
+    /// Stored bodies that are more than one body in SolidCraft: one of separate pieces, or two
+    /// of one name.
+    several: HashSet<String>,
+    /// The names of the steps that made a body.
+    makers: HashSet<String>,
+    /// Whether any command made a body.
+    any: bool,
+    /// The command that made the only body so far, when it didn't state a name.
+    only: Option<usize>,
+    /// Whether SolidCraft numbered copies or pieces itself, as `Body1 (2)`.
+    numbered: bool,
+    /// Whether a body besides `only` has a name that no step stated.
+    unnamed: bool,
+    /// Whether a step with one stated name can have made more than one body.
+    unsure: bool,
+}
+
+impl BodyNames {
+    /// Whether the design surely has no second body.
+    fn at_most_one(&self) -> bool {
+        !self.unnamed
+            && !self.unsure
+            && self.several.is_empty()
+            && self.known.len() + usize::from(self.only.is_some()) <= 1
+    }
+
+    /// Whether every body has a name that a step stated.
+    fn all_stated(&self) -> bool {
+        !self.unnamed && self.only.is_none()
+    }
+
+    /// Follow the commands of one step, from `start` on. An error leaves the names as they were.
+    fn follow(&mut self, commands: &mut [Value], start: usize, step: &str) -> Result<(), String> {
+        let mut next = self.clone();
+        let mut named_only = None;
+        for (at, command) in commands.iter().enumerate().skip(start) {
+            if let Some(found) = next.take_missing(command, step)? {
+                // It is the only body there is, so the step that made it can state this name.
+                named_only = Some(found);
+            }
+            next.apply(command, at, step)?;
+        }
+        if let Some((maker, body)) = named_only {
+            commands[maker]["params"]["body_name"] = json!(body);
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Check that every body the command works on is known. Returns the command that has to state
+    /// a name, and the name.
+    fn take_missing(
+        &mut self,
+        command: &Value,
+        step: &str,
+    ) -> Result<Option<(usize, String)>, String> {
+        if command["command"] == "component.move_bodies" {
+            return Ok(None);
+        }
+        let mut used = Vec::new();
+        used_bodies(&command["params"], &mut used);
+        let mut found = None;
+        for body in used {
+            if self.several.contains(&body) {
+                return Err(format!(
+                    "{step}: its body {body} is stored as more than one body, and this step can't be told to take all of them"
+                ));
+            }
+            if self.known.contains(&body) || !self.any {
+                continue;
+            }
+            let Some(maker) = self.only.take() else {
+                return Err(format!(
+                    "{step}: no exported step states the name of its body {body}, so it can't be told which body that is"
+                ));
+            };
+            self.known.insert(body.clone());
+            found = Some((maker, body));
+        }
+        Ok(found)
+    }
+
+    fn apply(&mut self, command: &Value, at: usize, step: &str) -> Result<(), String> {
+        let params = &command["params"];
+        let kind = command["command"].as_str().unwrap_or("");
+        let gone = match kind {
+            "solid.remove" => arr_of(params, "bodies"),
+            // The others are sewn into the first one.
+            "surface.stitch" => arr_of(params, "bodies").get(1..).unwrap_or(&[]),
+            "solid.combine" if params["keep_tools"] == false => arr_of(params, "tools"),
+            "solid.boundary_fill" if params["remove_tools"] == true => arr_of(params, "tools"),
+            // The others become part of the first one.
+            "solid.boundary_fill" if params["operation"] == "join" => {
+                arr_of(params, "participants").get(1..).unwrap_or(&[])
+            }
+            _ => &[],
+        };
+        for body in gone.iter().filter_map(Value::as_str) {
+            self.known.remove(body);
+        }
+        if kind == "component.move_bodies" {
+            // The file they come from states these names.
+            let moved = arr_of(params, "bodies");
+            for (at, body) in moved.iter().filter_map(Value::as_str).enumerate() {
+                let again = !self.known.insert(body.to_string());
+                if again || (at == 0 && moved.len() > 1) {
+                    self.several.insert(body.to_string());
+                }
+            }
+            self.any = true;
+            self.unnamed |= self.only.take().is_some();
+        }
+        let stated = if kind == "body.rename" {
+            self.known.remove(str_of(params, "body").unwrap_or(""));
+            str_of(params, "name").into_iter().collect()
+        } else {
+            stated_names(params)
+        };
+        let made = makes(command, &self.makers);
+        let complete = match made {
+            Makes::Copies(Some(count)) => stated.len() == count,
+            Makes::Copies(None) => false,
+            Makes::Nothing | Makes::Bodies => true,
+        };
+        for name in stated.iter().filter(|name| !name.is_empty()) {
+            if self.known.contains(*name) {
+                return Err(format!("{step}: another body already has the name {name}"));
+            }
+            // SolidCraft may have given this name to a copy, and then gives this body another one.
+            let doubtful = self.numbered && name.ends_with(')');
+            if complete && !doubtful {
+                self.known.insert(name.to_string());
+            } else {
+                self.unnamed = true;
+            }
+        }
+        if made == Makes::Nothing {
+            return Ok(());
+        }
+        // A body from before that still has no stated name isn't the only one any more.
+        self.unnamed |= self.only.is_some();
+        if !complete {
+            self.numbered = true;
+            self.unnamed = true;
+            if kind == "solid.split_body" {
+                // Which piece keeps the body's name isn't stated either.
+                self.known.remove(str_of(params, "body").unwrap_or(""));
+            }
+        }
+        // More than one picked region can make more than one body.
+        let one = made == Makes::Bodies && arr_of(params, "profiles").len() <= 1;
+        self.unsure |= made == Makes::Bodies && !one;
+        self.only = (!self.any && one && stated.is_empty()).then_some(at);
+        self.unnamed |= made == Makes::Bodies && stated.is_empty() && self.only.is_none();
+        self.any = true;
+        self.makers
+            .extend(str_of(params, "name").map(str::to_string));
+        Ok(())
+    }
+}
+
+/// A move that copies leaves its bodies where they are and makes one more of each. Its copies need
+/// a name each, in the order of `bodies`.
+fn copy_names(
+    item: &Value,
+    name: &str,
+    count: usize,
+    params: &mut Map<String, Value>,
+) -> Result<(), String> {
+    match item.get("copy") {
+        None | Some(Value::Bool(false)) => return Ok(()),
+        Some(Value::Bool(true)) => {}
+        Some(_) => return Err(format!("{name}: copy must be true or false")),
+    }
+    let names = arr_of(item, "body_names");
+    let stated = names
+        .iter()
+        .all(|name| name.as_str().is_some_and(|name| !name.is_empty()));
+    if names.len() != count || !stated {
+        return Err(format!(
+            "{name}: a move that copies has to name each of its {count} copies"
+        ));
+    }
+    params.insert("copy".into(), json!(true));
+    params.insert("body_names".into(), json!(names));
+    Ok(())
+}
+
 fn cmd(id: &str, params: Value) -> Value {
     json!({"command": id, "params": params})
 }
@@ -208,11 +922,12 @@ fn is_simple_expression(expr: &str) -> bool {
 }
 
 // Names that SolidCraft reads as units, constants, or functions, so no parameter can have them.
-const RESERVED_NAMES: [&str; 46] = [
+const RESERVED_NAMES: [&str; 55] = [
     "mm", "cm", "m", "um", "nm", "mil", "in", "inch", "ft", "yd", "km", "deg", "rad", "g", "kg",
     "lb", "ml", "PI", "pi", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh",
     "tanh", "sqrt", "abs", "floor", "ceil", "round", "min", "max", "if", "pow", "ln", "log",
-    "log10", "exp", "sign", "mod", "hypot", "trunc",
+    "log10", "exp", "sign", "mod", "hypot", "trunc", "lt", "le", "gt", "ge", "eq", "ne", "asinh",
+    "acosh", "atanh",
 ];
 
 // The ones that surely mean the same in the source program. An expression with any other name, such
@@ -258,6 +973,12 @@ fn is_portable_expression(expr: &str, quantities: &HashMap<&str, Option<&str>>) 
 /// The units of a parameter that SolidCraft knows, apart from millimeters, which it assumes.
 const STATED_UNITS: [&str; 9] = ["um", "cm", "m", "mil", "in", "ft", "yd", "deg", "rad"];
 
+/// Whether a parameter can have this name: letters, digits, and "_", with no digit in front.
+fn is_parameter_name(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_numeric())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
 /// Whether SolidCraft reads a plain number in the parameter's expression as the source does.
 fn has_known_unit(p: &Value) -> bool {
     let unit = str_of(p, "unit").unwrap_or("");
@@ -295,6 +1016,10 @@ fn emit_parameters(parameters: &[Value], out: &mut Vec<Value>, warnings: &mut Ve
                 if RESERVED_NAMES.contains(&name) {
                     warnings.push(format!(
                         "parameter {name}: SolidCraft reserves this name; left out"
+                    ));
+                } else if !is_parameter_name(name) {
+                    warnings.push(format!(
+                        "parameter {name}: SolidCraft doesn't take this name; left out"
                     ));
                 } else {
                     waiting.push((p, name));
@@ -388,9 +1113,45 @@ fn plane_params(item: &Value, name: &str) -> Result<Value, String> {
     Ok(Value::Object(params))
 }
 
-fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+/// Draw an exact spline, as an ellipse, a conic, or a curve through fit points where the source
+/// states that this is the same curve. SolidCraft gives each of them its id itself.
+fn spline_command(spline: &Value, what: &str) -> Result<Value, String> {
+    let mut p = Map::new();
+    let command = if let Some(ellipse) = spline.get("ellipse") {
+        for key in ["center", "major", "minor_radius"] {
+            p.insert(key.into(), need_val(ellipse, key, what)?.clone());
+        }
+        // The two axes are lines of their own, which the source's sketch doesn't have.
+        p.insert("axes".into(), json!(false));
+        "sketch.ellipse"
+    } else if let Some(conic) = spline.get("conic") {
+        for key in ["start", "end", "apex", "rho"] {
+            p.insert(key.into(), need_val(conic, key, what)?.clone());
+        }
+        "sketch.conic"
+    } else if let Some(points) = spline.get("fit_points") {
+        p.insert("points".into(), points.clone());
+        "sketch.spline.fit_point"
+    } else {
+        p = spline.as_object().ok_or("invalid spline")?.clone();
+        p.remove("construction");
+        "sketch.spline.control_knots"
+    };
+    if spline.get("construction").and_then(Value::as_bool) == Some(true) {
+        p.insert("construction".into(), json!(true));
+    }
+    Ok(cmd(command, Value::Object(p)))
+}
+
+fn emit_sketch(
+    item: &Value,
+    parameters: &[Value],
+    out: &mut Vec<Value>,
+    infos: &mut Vec<String>,
+) -> Result<(), String> {
     let name = need_str(item, "name", "sketch")?;
     let what = format!("sketch {name}");
+    let relations = sketch_relations::commands(item, parameters, out, infos);
     out.push(cmd("sketch.create", plane_params(item, name)?));
     for l in arr_of(item, "lines") {
         let mut p = Map::new();
@@ -425,11 +1186,7 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         }
         out.push(cmd("sketch.arc.center_point", Value::Object(p)));
     }
-    for spline in arr_of(item, "splines") {
-        let mut p = spline.as_object().ok_or("invalid spline")?.clone();
-        p.remove("construction");
-        out.push(cmd("sketch.spline.control_knots", Value::Object(p)));
-    }
+    // Before the splines: SolidCraft names their inner points itself, p1 and on, past the names in use.
     for pt in arr_of(item, "points") {
         out.push(cmd(
             "sketch.point",
@@ -439,6 +1196,10 @@ fn emit_sketch(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             }),
         ));
     }
+    for spline in arr_of(item, "splines") {
+        out.push(spline_command(spline, &what)?);
+    }
+    out.extend(relations);
     out.push(cmd("sketch.finish", json!({})));
     Ok(())
 }
@@ -449,12 +1210,18 @@ fn profiles_param(item: &Value) -> Option<Value> {
     if profiles.is_empty() {
         return None;
     }
-    // SolidCraft takes one profile form per command: points only when every profile has an
-    // interior point, else every profile by its loops.
+    // Points are used when every profile has an interior point, else every profile goes by its
+    // loops, except one whose outer curves another region of its sketch has too: the exporter
+    // states `pick_point` for it, and SolidCraft takes points and curves in one list.
     let points = uses_points(item);
     let mut out = Vec::new();
     for prof in profiles {
-        if let (true, Some(point)) = (points, prof.get("point")) {
+        if let Some(point) = prof.get("pick_point") {
+            out.push(json!({"point": point}));
+            continue;
+        }
+        let shared = shares_outline(profiles, prof);
+        if let (true, Some(point)) = (points || shared, prof.get("point")) {
             out.push(json!({"point": point}));
             continue;
         }
@@ -498,6 +1265,34 @@ fn validate_region_selection(item: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether any profile is written as a point, which must then take exactly its region.
+fn picks_points(item: &Value) -> bool {
+    let profiles = arr_of(item, "profiles");
+    uses_points(item)
+        || profiles.iter().any(|p| {
+            p.get("pick_point").is_some()
+                || (p.get("point").is_some() && shares_outline(profiles, p))
+        })
+}
+
+/// Whether another chosen region has the same outer curves, so curves can't tell them apart.
+fn shares_outline(profiles: &[Value], profile: &Value) -> bool {
+    let outline = |profile: &Value| -> Vec<String> {
+        let mut curves: Vec<String> = arr_of(profile, "loops")
+            .iter()
+            .filter(|l| l.get("outer").and_then(Value::as_bool) == Some(true))
+            .flat_map(|l| arr_of(l, "curves"))
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        curves.sort();
+        curves.dedup();
+        curves
+    };
+    let own = outline(profile);
+    !own.is_empty() && profiles.iter().filter(|p| outline(p) == own).count() > 1
+}
+
 /// Whether every profile of the feature is picked by an interior point.
 fn uses_points(item: &Value) -> bool {
     let profiles = arr_of(item, "profiles");
@@ -513,7 +1308,8 @@ fn operation_of(item: &Value) -> &str {
     }
 }
 
-// Standalone open-profile sheets. Attached contours use a different contract.
+// Sheets of their own that follow an open chain of curves. One built onto the edge of an
+// existing body has no row.
 fn emit_sheet_contour(
     item: &Value,
     sketches: &HashMap<String, String>,
@@ -540,9 +1336,12 @@ fn emit_sheet_contour(
     if thickness <= 0.0 || radius < 0.0 || !(0.0..=1.0).contains(&k) {
         return Err("contour flange: invalid rule dimensions".into());
     }
-    match need_str(&rule, "bend_relief_shape", what)? {
-        "tear" => {}
-        "rectangular" | "obround" => {
+    // The sheet has no relief of its own. A rule that states no shape leaves later flanges to
+    // state theirs.
+    match str_of(&rule, "bend_relief_shape") {
+        None if rule.get("bend_relief_shape").is_none() => {}
+        Some("tear") => {}
+        Some("rectangular" | "obround") => {
             let w = need_num(&rule, "relief_width", what)?;
             let d = need_num(&rule, "relief_depth", what)?;
             if w <= 0.0
@@ -562,15 +1361,39 @@ fn emit_sheet_contour(
         .get("symmetric")
         .and_then(Value::as_bool)
         .ok_or("contour flange: missing symmetry")?;
+    // The curves lie on one face of the sheet, or in the middle of it.
+    let orientation = match item.get("orientation") {
+        None => "side1",
+        Some(value) => match value.as_str() {
+            Some(place @ ("side1" | "center")) => place,
+            _ => return Err("contour flange: unknown place of the curves in the thickness".into()),
+        },
+    };
     let rule_name = format!("Dutchman {name}");
     rule["name"] = json!(rule_name);
+    // SolidCraft takes a symmetric distance as the width of each half.
+    let mut params = json!({"type":"contour", "name":name, "sketch":sketch,
+        "curves":curves, "distance":if symmetric { distance / 2.0 } else { distance }, "orientation":orientation, "reverse":reverse,
+        "symmetric":symmetric, "rule":rule_name});
+    // The sheet is on the right of the curves' travel, or on the left when flipped.
+    if let Some(flip) = item.get("flip") {
+        let left = flip
+            .as_bool()
+            .ok_or("contour flange: the side must be true or false")?;
+        params["flip"] = json!(left);
+    }
+    if item.get("radius_mm").is_some() {
+        let own = need_num(item, "radius_mm", what)?;
+        if own <= 0.0 {
+            return Err("contour flange: its own bend radius must be positive".into());
+        }
+        params["radius"] = json!(own);
+    }
+    if let Some(body) = str_of(item, "body_name") {
+        params["body_name"] = json!(body);
+    }
     out.push(cmd("sheet.manage_rules", rule));
-    out.push(cmd(
-        "sheet.flange",
-        json!({"type":"contour", "name":name, "sketch":sketch,
-        "curves":curves, "distance":if symmetric { distance / 2.0 } else { distance }, "orientation":"side1", "reverse":reverse,
-        "symmetric":symmetric, "rule":rule_name}),
-    ));
+    out.push(cmd("sheet.flange", params));
     Ok(())
 }
 
@@ -756,7 +1579,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     }
     if !matches!(
         str_of(p, "position"),
-        Some("inside" | "outside" | "material_outside")
+        Some("inside" | "outside" | "material_outside" | "tangent")
     ) || !matches!(
         str_of(p, "height_from"),
         Some("outer" | "inner" | "tangent")
@@ -770,7 +1593,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     if p.get("corner_relief_shape").is_some() || p.get("corner_relief").is_some() {
         if !matches!(
             str_of(p, "corner_relief_shape"),
-            Some("round" | "tear" | "notch")
+            Some("round" | "tear" | "notch" | "rectangular")
         ) || need_num(p, "corner_relief", "flange corner")? <= 0.0
         {
             return Err("flange corner relief has no exact mapping".into());
@@ -778,6 +1601,15 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         let rule = item
             .get("relief_rule")
             .ok_or("flange corner requires a miter gap rule")?;
+        // A square relief matches only for Inside bends, from the size of the bend zone up.
+        if str_of(p, "corner_relief_shape") == Some("rectangular")
+            && (str_of(p, "position") != Some("inside")
+                || str_of(p, "height_from") != Some("outer")
+                || need_num(p, "corner_relief", "flange corner")?
+                    < need_num(rule, "thickness", "flange corner")? + radius - 1e-9)
+        {
+            return Err("flange corner relief has no exact mapping".into());
+        }
         if need_num(rule, "gap", "flange miter")? < 0.0 {
             return Err("flange miter gap must be nonnegative".into());
         }
@@ -797,6 +1629,7 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         "corner_relief",
         "start_setback",
         "end_setback",
+        "offset",
     ];
     if p.as_object()
         .ok_or("flange: parameters must be an object")?
@@ -812,6 +1645,9 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             .all(|v| v.and_then(Value::as_f64).is_some_and(|n| n >= 0.0))
     {
         return Err("flange: a partial width needs both setbacks, neither negative".into());
+    }
+    if p.get("offset").is_some() {
+        need_num(p, "offset", "flange")?;
     }
     let mut p = p.clone();
     if let Some(rule) = item.get("relief_rule") {
@@ -839,6 +1675,37 @@ fn emit_sheet_flange(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     Ok(())
 }
 
+/// The name of the command that cuts the flat corners of the chamfer `name`. A command that begins
+/// with a step's name and " (" stands for that step.
+fn corner_cut_name(name: &str) -> String {
+    format!("{name} (corners)")
+}
+
+/// The names of the steps that a pattern or mirror repeats, with the corner cut of each chamfer that
+/// has one before it.
+fn with_corner_cuts(features: &Value, cut: &HashSet<String>) -> Value {
+    let Some(names) = features.as_array() else {
+        return features.clone();
+    };
+    let mut all = Vec::new();
+    for name in names {
+        if let Some(step) = name.as_str().filter(|step| cut.contains(*step)) {
+            all.push(json!(corner_cut_name(step)));
+        }
+        all.push(name.clone());
+    }
+    Value::Array(all)
+}
+
+fn is_point(value: &Value) -> bool {
+    value.as_array().is_some_and(|point| {
+        point.len() == 3 && point.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
+    })
+}
+
+/// A chamfer. Where three of its edges meet at a square corner, Fusion's default corner has a flat,
+/// `flat_corners`. It is the plane that cuts the corner off at twice the distance along each edge, so
+/// a vertex chamfer makes it before the edges are cut.
 fn emit_chamfer(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let distance = need_num(item, "distance_mm", "chamfer")?;
     let edges = arr_of(item, "edges");
@@ -872,7 +1739,75 @@ fn emit_chamfer(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
         params[if two { "distance2" } else { "angle" }] = json!(size);
         params["flip"] = json!(flip);
     }
+    let body = str_of(item, "body");
+    if let Some(body) = body {
+        params["body"] = json!(body);
+    }
+    if let Some(corners) = item.get("flat_corners") {
+        let given = corners.as_array().map_or(&[][..], Vec::as_slice);
+        if given.is_empty() || !given.iter().all(is_point) {
+            return Err("chamfer: flat corners need complete points".into());
+        }
+        if two || angle {
+            return Err("chamfer: flat corners need one equal distance".into());
+        }
+        // Without a name SolidCraft takes the nearest body, which can be the wrong one of two.
+        let body = body.ok_or("chamfer: flat corners need the name of their body")?;
+        out.push(cmd(
+            "solid.vertex_chamfer",
+            json!({"name": corner_cut_name(need_str(item, "name", "chamfer")?),
+                "vertices": corners, "distance": 2.0 * distance, "body": body}),
+        ));
+    }
     out.push(cmd("solid.chamfer", params));
+    Ok(())
+}
+
+/// A pattern of two that takes no step is a copy where the body stands. SolidCraft 0.71 refuses
+/// that as a pattern. Every version takes it as a move by nothing that keeps its source.
+fn copy_in_place(params: &Value) -> Option<Value> {
+    let bodies = arr_of(params, "bodies");
+    let names: Vec<Value> = match str_of(params, "body_name") {
+        Some(name) if bodies.len() == 1 => vec![json!(name)],
+        _ => arr_of(params, "body_names").to_vec(),
+    };
+    let in_place = params["join"] == false
+        && params["distance1"] == "count_spacing"
+        && params["count1"].as_f64() == Some(2.0)
+        && params["spacing1"].as_f64() == Some(0.0)
+        && ["count2", "dir2", "skip"]
+            .iter()
+            .all(|key| params.get(*key).is_none());
+    if !in_place || bodies.is_empty() || names.len() != bodies.len() {
+        return None;
+    }
+    let mut copy = json!({"bodies": bodies, "copy": true, "body_names": names,
+        "matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]});
+    if let Some(name) = str_of(params, "name") {
+        copy["name"] = json!(name);
+    }
+    Some(cmd("solid.move", copy))
+}
+
+/// `alone` says that the part surely has no second body, so a closed shell needs no name.
+fn emit_shell(item: &Value, alone: bool, out: &mut Vec<Value>) -> Result<(), String> {
+    let faces = need_val(item, "faces", "shell")?;
+    let mut params = json!({
+        "name": need_str(item, "name", "shell")?,
+        "thickness": need_num(item, "thickness_mm", "shell")?,
+        "direction": need_str(item, "direction", "shell")?,
+        "faces": faces,
+        "tangent_chain": false,
+    });
+    match str_of(item, "body") {
+        Some(body) => params["body"] = json!(body),
+        // No picked point says which body becomes a closed hollow one.
+        None if !alone && faces.as_array().map_or(true, |f| f.is_empty()) => {
+            return Err("shell: without an opened face it has to name its body".into());
+        }
+        None => {}
+    }
+    out.push(cmd("solid.shell", params));
     Ok(())
 }
 
@@ -899,14 +1834,28 @@ fn emit_extrude(
     p.insert("operation".into(), json!(operation_of(item)));
     if let Some(thin) = item.get("thin") {
         let thickness = need_num(thin, "thickness_mm", &what)?;
-        if thickness <= 0.0 || str_of(thin, "side") != Some("center") {
-            return Err(format!(
-                "{what}: thin wall requires positive thickness and verified centered side"
-            ));
-        }
+        let side = str_of(thin, "side")
+            .filter(|side| thickness > 0.0 && ["center", "inside", "outside"].contains(side))
+            .ok_or_else(|| {
+                format!("{what}: a thin wall needs a positive thickness and a proven side")
+            })?;
         p.insert("thin".into(), json!(true));
         p.insert("thickness".into(), json!(thickness));
-        p.insert("side".into(), json!("center"));
+        p.insert("side".into(), json!(side));
+    }
+    // The curves of an open wall. SolidCraft takes them only with `thin`, and never beside regions.
+    if let Some(curves) = item.get("curves") {
+        let ids = arr_of(item, "curves");
+        if item.get("thin").is_none()
+            || !arr_of(item, "profiles").is_empty()
+            || ids.is_empty()
+            || ids.iter().any(|id| id.as_str().is_none())
+        {
+            return Err(format!(
+                "{what}: only a thin wall can follow curves, and only without regions"
+            ));
+        }
+        p.insert("curves".into(), curves.clone());
     }
 
     for (source, target) in [("taper_deg", "taper"), ("start_offset_mm", "start_offset")] {
@@ -916,7 +1865,7 @@ fn emit_extrude(
     }
     // Zero is significant: the engine otherwise inherits the first side's taper.
     if let Some(value) = num_of(item, "taper2_deg") {
-        if str_of(extent, "type") != Some("two_sides") {
+        if str_of(extent, "type") != Some("two_sides") && extent.get("distance2_mm").is_none() {
             return Err(format!("{what}: taper2 requires two distance extents"));
         }
         p.insert("taper2".into(), json!(value));
@@ -966,6 +1915,16 @@ fn emit_extrude(
                     json!(need_num(extent, "to_offset", &what)?),
                 );
             }
+            // The second side is a distance and runs the other way from the object.
+            if extent.get("distance2_mm").is_some() {
+                let distance2 = need_num(extent, "distance2_mm", &what)?;
+                if distance2 <= 0.0 {
+                    return Err(format!(
+                        "{what}: the side away from the object needs a positive distance"
+                    ));
+                }
+                p.insert("distance2".into(), json!(distance2));
+            }
             p.insert("to".into(), need_val(extent, "point_mm", &what)?.clone());
             p.insert(
                 "extend_to_face".into(),
@@ -986,7 +1945,7 @@ fn emit_extrude(
     }
     if let Some(profiles) = profiles_param(item) {
         p.insert("profiles".into(), profiles);
-        if uses_points(item) {
+        if picks_points(item) {
             p.insert("exact_regions".into(), json!(true));
         }
     }
@@ -1035,11 +1994,237 @@ fn emit_revolve(
     p.insert("operation".into(), json!(operation_of(item)));
     if let Some(profiles) = profiles_param(item) {
         p.insert("profiles".into(), profiles);
-        if uses_points(item) {
+        if picks_points(item) {
             p.insert("exact_regions".into(), json!(true));
         }
     }
     out.push(cmd("solid.revolve", Value::Object(p)));
+    Ok(())
+}
+
+/// The ids of the sketch curves a surface step uses.
+fn surface_curves<'a>(item: &'a Value, what: &str) -> Result<&'a [Value], String> {
+    let curves = arr_of(item, "curves");
+    if curves.is_empty()
+        || curves
+            .iter()
+            .any(|c| c.as_str().unwrap_or_default().is_empty())
+    {
+        return Err(format!("{what}: sketch curve ids required"));
+    }
+    Ok(curves)
+}
+
+/// A point or direction of three finite numbers.
+fn is_triple(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|p| p.len() == 3 && p.iter().all(|v| v.as_f64().is_some_and(f64::is_finite)))
+}
+
+/// A list of points, with at least one.
+fn surface_points<'a>(item: &'a Value, key: &str, what: &str) -> Result<&'a [Value], String> {
+    let points = arr_of(item, key);
+    if points.is_empty() || !points.iter().all(is_triple) {
+        return Err(format!("{what}: explicit numeric {key} points required"));
+    }
+    Ok(points)
+}
+
+/// An extrude or a revolve of open or closed sketch curves, as a surface.
+fn emit_surface_sweep(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "surface")?;
+    let sketch_id = need_str(item, "sketch", name)?;
+    let sketch = sketches
+        .get(sketch_id)
+        .ok_or_else(|| format!("{name}: sketch {sketch_id} is not in the timeline before it"))?;
+    let mut params = json!({"sketch": sketch, "curves": surface_curves(item, name)?, "name": name});
+    if let Some(body) = str_of(item, "body_name") {
+        params["body_name"] = json!(body);
+    }
+    if str_of(item, "kind") == Some("surface_revolve") {
+        let axis = need_val(item, "axis", name)?;
+        params["axis"] = json!(need_str(axis, "entity", name)?);
+        params["angle"] = json!(need_num(item, "angle_deg", name)?);
+        if let Some(angle) = num_of(item, "angle2_deg").filter(|v| *v != 0.0) {
+            params["angle2"] = json!(angle);
+        }
+        if item.get("symmetric").and_then(Value::as_bool) == Some(true) {
+            params["symmetric"] = json!(true);
+        }
+        out.push(cmd("surface.revolve", params));
+        return Ok(());
+    }
+    let extent = need_val(item, "extent", name)?;
+    params["distance"] = json!(need_num(extent, "distance_mm", name)?);
+    match str_of(extent, "type") {
+        Some("distance") => {
+            params["direction"] = json!(str_of(extent, "direction").unwrap_or("positive"));
+        }
+        Some("two_sides") => {
+            params["distance2"] = json!(need_num(extent, "distance2_mm", name)?);
+        }
+        other => return Err(format!("{name}: a surface extrude can't end at {other:?}")),
+    }
+    if let Some(offset) = num_of(item, "start_offset_mm").filter(|v| *v != 0.0) {
+        params["start_offset"] = json!(offset);
+    }
+    out.push(cmd("surface.extrude", params));
+    Ok(())
+}
+
+/// Patch, Stitch, Trim, Extend, and Offset. They find the bodies they work on by name.
+fn emit_surface_step(
+    item: &Value,
+    sketches: &HashMap<String, String>,
+    named_bodies: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let name = need_str(item, "name", "surface")?;
+    let body = str_of(item, "body");
+    let used = body
+        .into_iter()
+        .chain(arr_of(item, "bodies").iter().filter_map(Value::as_str));
+    for used in used {
+        if !named_bodies.contains(used) {
+            return Err(format!("{name}: no exported step names its body {used}"));
+        }
+    }
+    let sketch_curves = |from: &Value| -> Result<(String, Vec<Value>), String> {
+        let id = need_str(from, "sketch", name)?;
+        let sketch = sketches
+            .get(id)
+            .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
+        Ok((sketch.clone(), surface_curves(from, name)?.to_vec()))
+    };
+    match need_str(item, "kind", name)? {
+        "surface_patch" => {
+            let mut params = json!({"name": name});
+            if let Some(body) = body {
+                params["body"] = json!(body);
+                params["edges"] = json!(surface_points(item, "edges", name)?);
+            } else {
+                let (sketch, curves) = sketch_curves(item)?;
+                params["sketch"] = json!(sketch);
+                params["profiles"] = json!([{"curves": curves}]);
+            }
+            if let Some(made) = str_of(item, "body_name") {
+                params["body_name"] = json!(made);
+            }
+            out.push(cmd("surface.patch", params));
+        }
+        "surface_stitch" => {
+            let bodies: Vec<&str> = arr_of(item, "bodies")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            if bodies.len() < 2 {
+                return Err(format!("{name}: at least two surface bodies required"));
+            }
+            let tolerance = need_num(item, "tolerance_mm", name)?;
+            out.push(cmd(
+                "surface.stitch",
+                json!({"name": name, "bodies": bodies, "tolerance": tolerance}),
+            ));
+            for used in &bodies {
+                named_bodies.remove(*used);
+            }
+            // The others are sewn into the first body, which keeps its name.
+            let made = str_of(item, "body_name").unwrap_or(bodies[0]);
+            if named_bodies.contains(made) {
+                return Err(format!("{name}: another body already has the name {made}"));
+            }
+            if made != bodies[0] {
+                out.push(cmd("body.rename", json!({"body": bodies[0], "name": made})));
+            }
+            named_bodies.insert(made.to_string());
+        }
+        "surface_trim" => {
+            let mut params = json!({"name": name, "body": need_str(item, "body", name)?,
+                "keep": surface_points(item, "keep", name)?});
+            match (item.get("plane"), item.get("curves"), item.get("tool")) {
+                (Some(plane), None, None) => {
+                    if !["origin", "normal"]
+                        .iter()
+                        .all(|key| plane.get(*key).is_some_and(is_triple))
+                    {
+                        return Err(format!("{name}: the plane needs an origin and a normal"));
+                    }
+                    params["plane"] = plane.clone();
+                }
+                (None, Some(tool), None) => {
+                    let (sketch, curves) = sketch_curves(tool)?;
+                    params["curves"] = json!({"sketch": sketch, "curves": curves});
+                }
+                // Another surface body. With a point, the face there cuts, extended. Without one, the
+                // whole body cuts as it is and never past its end.
+                (None, None, Some(tool)) => {
+                    let sheet = need_str(tool, "body", name)?;
+                    if Some(sheet) == body || !named_bodies.contains(sheet) {
+                        return Err(format!("{name}: no exported step names its tool {sheet}"));
+                    }
+                    params["tool"] = json!({"body": sheet});
+                    if let Some(point) = tool.get("point") {
+                        if !is_triple(point) {
+                            return Err(format!("{name}: the tool needs a numeric point"));
+                        }
+                        params["tool"]["point"] = point.clone();
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "{name}: a trim needs one tool: a plane, sketch curves, or a surface body"
+                    ))
+                }
+            }
+            out.push(cmd("surface.trim", params));
+        }
+        "surface_offset" => {
+            let distance = need_num(item, "distance_mm", name)?;
+            let made = need_str(item, "body_name", name)?;
+            if !distance.is_finite() || made.is_empty() {
+                return Err(format!(
+                    "{name}: a finite distance and the name of its surface required"
+                ));
+            }
+            // Every face is listed, so SolidCraft has no tangent ones to look for.
+            out.push(cmd(
+                "surface.offset",
+                json!({"name": name, "body": need_str(item, "body", name)?,
+                    "faces": surface_points(item, "faces", name)?, "distance": distance,
+                    "chain": false, "body_name": made}),
+            ));
+        }
+        _ => {
+            let distance = need_num(item, "distance_mm", name)?;
+            if distance <= 0.0 {
+                return Err(format!("{name}: a positive distance required"));
+            }
+            let neighbours = item
+                .get("neighbours")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| format!("{name}: missing neighbours"))?;
+            let mut params = json!({"name": name, "body": need_str(item, "body", name)?,
+                "edges": surface_points(item, "edges", name)?, "distance": distance});
+            match str_of(item, "mode").unwrap_or("natural") {
+                "natural" => {
+                    params["mode"] = json!("natural");
+                    params["neighbours"] = json!(neighbours);
+                }
+                // A strip of its own that leaves the edge straight on, square to it.
+                "tangent" => {
+                    params["mode"] = json!("law");
+                    params["angle"] = json!(0);
+                }
+                other => return Err(format!("{name}: unknown extension {other}")),
+            }
+            out.push(cmd("surface.extend", params));
+        }
+    }
     Ok(())
 }
 
@@ -1105,6 +2290,35 @@ fn emit_coil(
     Ok(())
 }
 
+/// A pattern along curves of one sketch. SolidCraft measures it from `start`, so its copies don't
+/// depend on where it finds the original on the path.
+fn path_pattern(
+    item: &Value,
+    name: &str,
+    sketches: &HashMap<String, String>,
+) -> Result<Value, String> {
+    let id = need_str(item, "sketch", name)?;
+    let sketch = sketches
+        .get(id)
+        .ok_or_else(|| format!("{name}: unknown path sketch {id}"))?;
+    let path = arr_of(item, "path");
+    if path.is_empty() || !path.iter().all(Value::is_string) {
+        return Err(format!("{name}: the path needs the ids of its curves"));
+    }
+    let mut params = need_val(item, "parameters", name)?
+        .as_object()
+        .ok_or_else(|| format!("pattern {name}: parameters must be an object"))?
+        .clone();
+    for key in ["count", "spacing", "start", "flip", "orientation"] {
+        if !params.contains_key(key) {
+            return Err(format!("{name}: missing {key}"));
+        }
+    }
+    params.insert("path_sketch".into(), json!(sketch));
+    params.insert("path".into(), json!(path));
+    Ok(cmd("solid.pattern.path", Value::Object(params)))
+}
+
 fn emit_sweep(
     item: &Value,
     sketches: &HashMap<String, String>,
@@ -1139,6 +2353,40 @@ fn emit_sweep(
             .ok_or_else(|| {
                 format!("{name}: unsupported sweep twist_deg (expected +/-1440 degrees)")
             })?,
+    };
+    // The profile's size at the end of the path, from 1 at its start.
+    let end_scale = match item.get("end_scale") {
+        None => 1.0,
+        Some(value) => value
+            .as_f64()
+            .filter(|v| (0.01..=100.0).contains(v))
+            .ok_or_else(|| format!("{name}: the size at the sweep's end has to be 0.01 to 100 times the one at its start"))?,
+    };
+    let guide_rail = match item.get("guide_rail") {
+        None => None,
+        Some(rail) => {
+            // SolidCraft's rail sets the turn and the size of the profile itself.
+            if twist != 0.0 || end_scale != 1.0 || orientation != "perpendicular" {
+                return Err(format!(
+                    "{name}: a sweep's guide_rail takes no twist, end scale, or orientation"
+                ));
+            }
+            let sid = need_str(rail, "sketch", name)?;
+            let sketch = sketches
+                .get(sid)
+                .ok_or_else(|| format!("{name}: unknown guide_rail sketch"))?;
+            let curves = arr_of(rail, "curves");
+            if curves.is_empty() || !curves.iter().all(Value::is_string) {
+                return Err(format!("{name}: guide_rail lists no curves"));
+            }
+            let fit = need_str(item, "rail_fit", name)?;
+            if !matches!(fit, "scale" | "stretch") {
+                return Err(format!(
+                    "{name}: the model doesn't say how the sweep follows its rail"
+                ));
+            }
+            Some((json!([{"sketch": sketch, "curves": curves}]), fit))
+        }
     };
     let inventor_path = item.get("path_sketch").is_some();
     if inventor_path && (profiles_param(item).is_none() || uses_points(item)) {
@@ -1183,12 +2431,23 @@ fn emit_sweep(
     }
     if let Some(profiles) = profiles_param(item) {
         params["profiles"] = profiles;
-        if uses_points(item) {
+        if picks_points(item) {
             params["exact_regions"] = json!(true);
         }
     }
     if twist != 0.0 {
         params["twist"] = json!(twist);
+    }
+    if end_scale != 1.0 {
+        params["scale"] = json!(end_scale);
+    }
+    if let Some((rails, fit)) = guide_rail {
+        params["rails"] = rails;
+        params["rail_fit"] = json!(fit);
+        // With rails, SolidCraft refuses an orientation, even the default one.
+        if let Some(p) = params.as_object_mut() {
+            p.remove("orientation");
+        }
     }
     out.push(cmd("solid.sweep", params));
     Ok(())
@@ -1291,8 +2550,40 @@ fn emit_loft_wall(
     Ok(())
 }
 
+/// A full round: a side, the flat face that becomes the round, and the parallel side. The sides give the
+/// radius, and SolidCraft refuses any size beside them.
+fn emit_full_round(item: &Value, name: &str, out: &mut Vec<Value>) -> Result<(), String> {
+    let what = format!("fillet {name}");
+    let faces = arr_of(item, "faces");
+    let is_point = |point: &Value| {
+        point
+            .as_array()
+            .is_some_and(|p| p.len() == 3 && p.iter().all(|v| v.as_f64().is_some()))
+    };
+    if faces.len() != 3 || !faces.iter().all(is_point) {
+        return Err(format!(
+            "{what}: a full round needs a point on each of its three faces"
+        ));
+    }
+    if ["edge_sets", "corner", "setbacks", "tangent_chain"]
+        .iter()
+        .any(|key| item.get(*key).is_some())
+    {
+        return Err(format!("{what}: a full round takes only its three faces"));
+    }
+    let mut params = json!({"name": name, "type": "full_round", "faces": faces});
+    if let Some(body) = str_of(item, "body") {
+        params["body"] = json!(body);
+    }
+    out.push(cmd("solid.fillet", params));
+    Ok(())
+}
+
 fn emit_fillet(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let name = need_str(item, "name", "fillet")?;
+    if str_of(item, "fillet_type") == Some("full_round") {
+        return emit_full_round(item, name, out);
+    }
     let what = format!("fillet {name}");
     let sets = arr_of(item, "edge_sets");
     if sets.is_empty() {
@@ -1337,7 +2628,7 @@ fn emit_fillet(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     if let Some(kind) = str_of(item, "fillet_type") {
         if !["chord", "variable"].contains(&kind) || sets.len() != 1 {
             return Err(format!(
-                "{what}: unsupported fillet_type or multiple chord edge sets"
+                "{what}: a fillet by chord length or with a changing radius can only have one set of edges"
             ));
         }
         params["type"] = json!(kind);
@@ -1384,12 +2675,64 @@ fn emit_fillet(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     Ok(())
 }
 
-fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
+/// The Unified threads that are named by a number instead of a size in inches. SolidCraft writes
+/// them with a "#": without it, "1-64" would be a size in inches.
+const NUMBER_SIZES: [&str; 21] = [
+    "0-80", "1-64", "1-72", "2-56", "2-64", "3-48", "3-56", "4-40", "4-48", "5-40", "5-44", "6-32",
+    "6-40", "8-32", "8-36", "10-24", "10-32", "12-24", "12-28", "12-32", "10-28",
+];
+
+/// SolidCraft's name for the size of a cosmetic thread, or None for a standard whose sizes it may
+/// not know by Fusion's name for them.
+fn thread_size(thread: &Value) -> Option<String> {
+    let standard = str_of(thread, "standard")?;
+    if !["ISO Metric profile", "ANSI Unified Screw Threads"].contains(&standard) {
+        return None;
+    }
+    let designation = str_of(thread, "designation")?;
+    let numbered = standard == "ANSI Unified Screw Threads"
+        && NUMBER_SIZES.contains(&designation.split(' ').next().unwrap_or(""));
+    let sign = if numbered { "#" } else { "" };
+    Some(format!("{sign}{designation}"))
+}
+
+/// Whether a step only labels cylinders that already have their size: a cosmetic thread that states
+/// its standard. The shape doesn't depend on it, so it never costs a part its steps.
+fn is_thread_label(item: &Value) -> bool {
+    let params = &item["parameters"];
+    str_of(item, "kind") == Some("thread")
+        && params["modeled"].as_bool() == Some(false)
+        && params["standard"].is_string()
+}
+
+/// The parameters for a hole's cosmetic thread, or None when SolidCraft may not know its size.
+/// SolidCraft then only lists the thread; the hole keeps the diameter it is given.
+fn cosmetic_thread(thread: &Value) -> Option<Map<String, Value>> {
+    let mut p = Map::new();
+    p.insert("thread".into(), json!(thread_size(thread)?));
+    if let Some(class) = str_of(thread, "class").filter(|class| !class.is_empty()) {
+        p.insert("thread_class".into(), json!(class));
+    }
+    if thread.get("right_handed").and_then(Value::as_bool) == Some(false) {
+        p.insert("hand".into(), json!("left"));
+    }
+    Some(p)
+}
+
+fn emit_hole(item: &Value, out: &mut Vec<Value>, warnings: &mut Vec<String>) -> Result<(), String> {
     let name = need_str(item, "name", "hole")?;
     let what = format!("hole {name}");
+    let mut tapped = Map::new();
     if let Some(thread) = item.get("thread") {
         if thread.get("modeled").and_then(Value::as_bool) != Some(false) {
             return Err(format!("{what}: modeled or unknown tapped thread geometry"));
+        }
+        match cosmetic_thread(thread) {
+            Some(params) => tapped = params,
+            None => warnings.push(format!(
+                "Info: {name}: its cosmetic thread {} isn't carried over; the hole has the diameter Fusion cut",
+                str_of(thread, "designation").unwrap_or("")
+            )),
         }
     }
     let positions = arr_of(item, "positions");
@@ -1413,12 +2756,7 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             if !angle.is_finite() || angle <= 0.0 || angle > 180.0 {
                 return Err(format!("{what}: invalid tip_angle_deg {angle}"));
             }
-            // Countersinks preserve drill tips; counterbores require flat bottoms.
-            if hole_type == "counterbore" && angle < 180.0 {
-                return Err(format!(
-                    "{what}: conical bottom for {hole_type} is unsupported"
-                ));
-            }
+            // Under a counterbore or countersink the drill point ends the narrow hole.
             p.insert("tip_angle".into(), json!(angle));
             if hole_type == "simple" && angle < 180.0 {
                 p.insert("type".into(), json!("drilled"));
@@ -1462,6 +2800,7 @@ fn emit_hole(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
             format!("{name}_{}", i + 1)
         };
         p.insert("name".into(), json!(hole_name));
+        p.extend(tapped.clone());
         out.push(cmd("solid.hole", Value::Object(p)));
     }
     Ok(())
@@ -1505,9 +2844,146 @@ fn assembly_volume(assembly: &Value, items: &[Value], depth: usize) -> Result<f6
     Ok(total)
 }
 
+/// The determinant of a placement's rotation: negative when it shows the mirror image.
+fn handedness(m: &[f64; 12]) -> f64 {
+    m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8])
+        + m[2] * (m[4] * m[9] - m[5] * m[8])
+}
+
+/// The key of the script's component for a placed part. A mirrored placement can't be moved
+/// there, so it places a second component that holds the mirror image.
+fn part_key(leaf: &Value) -> Option<String> {
+    let doc = leaf["document"].as_str()?;
+    Some(if leaf["mirrored"] == true {
+        format!("{doc}\0mirrored")
+    } else {
+        doc.to_string()
+    })
+}
+
+/// Whether every body the part's steps end with has a name, so that all of them can be
+/// mirrored in SolidCraft and none is left as it was.
+fn steps_can_be_mirrored(emitted: &Emitted) -> bool {
+    let mut names = HashSet::new();
+    emitted.sidecars.is_empty()
+        && emitted.all_bodies_named
+        && !emitted.named_bodies.is_empty()
+        && emitted.named_bodies.iter().all(|name| names.insert(name))
+        && emitted
+            .warnings
+            .iter()
+            .all(|note| note.starts_with("Info:"))
+        && !arr_of(&emitted.script, "commands").iter().any(|command| {
+            command["command"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("surface."))
+        })
+}
+
+/// The script for a part that is placed mirrored, and the names of the bodies to mirror at its
+/// end. The steps are kept when they name every body; else the stored shape is mirrored.
+fn mirrorable(
+    model: &Value,
+    emitted: Emitted,
+    kept: Option<Kept>,
+) -> Result<(Emitted, Option<Kept>, Vec<String>), String> {
+    let has_mesh = |emitted: &Emitted| emitted.sidecars.iter().any(|s| s.path.ends_with(".obj"));
+    let pieces = |emitted: &Emitted| -> Vec<String> {
+        emitted
+            .sidecars
+            .iter()
+            .flat_map(|sidecar| sidecar.pieces.iter().cloned())
+            .collect()
+    };
+    if has_mesh(&emitted) {
+        return Err("it has a mesh body, which can't be mirrored".into());
+    }
+    // Stored geometry names every body it brings.
+    let stored_only = arr_of(model, "timeline").iter().all(|item| {
+        matches!(
+            str_of(item, "kind"),
+            Some("base_step" | "empty_base" | "base_wire")
+        )
+    });
+    // Kept steps come before a stored shape of the same names, which a mirror can't tell apart.
+    let (emitted, kept) = match kept {
+        Some(Kept {
+            reason,
+            history: true,
+            ..
+        }) => {
+            let mut plain = model.clone();
+            if let Some(fields) = plain.as_object_mut() {
+                fields.remove(KEEP_BEFORE);
+            }
+            let (emitted, kept) = stored_part(&plain, &reason)?;
+            (emitted, Some(kept))
+        }
+        kept => (emitted, kept),
+    };
+    if kept.is_some() || stored_only {
+        let bodies = pieces(&emitted);
+        return Ok((emitted, kept, bodies));
+    }
+    if steps_can_be_mirrored(&emitted) {
+        let bodies = emitted.named_bodies.clone();
+        return Ok((emitted, kept, bodies));
+    }
+    let makes_bodies = !emitted.sidecars.is_empty()
+        || arr_of(&emitted.script, "commands")
+            .iter()
+            .any(is_body_feature);
+    if !makes_bodies && arr_of(model, "bodies").is_empty() {
+        return Ok((emitted, kept, Vec::new()));
+    }
+    let (stored, kept) = stored_part(model, "its steps can't be mirrored safely")
+        .map_err(|why| format!("its steps can't be mirrored safely, and {why}"))?;
+    if has_mesh(&stored) {
+        return Err("it has a mesh body, which can't be mirrored".into());
+    }
+    let bodies = pieces(&stored);
+    Ok((stored, Some(kept), bodies))
+}
+
+/// The commands that turn `bodies` of the active component into their mirror image, under the
+/// same names. The plane is the part's own YZ plane, which the placement allows for.
+fn mirror_commands(bodies: &[String]) -> Vec<Value> {
+    if bodies.is_empty() {
+        return Vec::new();
+    }
+    let mut images: Vec<String> = Vec::new();
+    for body in bodies {
+        let mut image = format!("{body} mirrored");
+        while bodies.contains(&image) || images.contains(&image) {
+            image.push_str(" mirrored");
+        }
+        images.push(image);
+    }
+    let mut commands = vec![
+        cmd(
+            "solid.mirror",
+            json!({"bodies":bodies,"plane":"YZ","combine":false,"body_names":images}),
+        ),
+        cmd("solid.remove", json!({"bodies":bodies})),
+    ];
+    commands.extend(
+        images
+            .iter()
+            .zip(bodies)
+            .map(|(image, body)| cmd("body.rename", json!({"body":image,"name":body}))),
+    );
+    commands
+}
+
 /// A name for a part in the assembly's tree: the part's own name, made unique.
-/// SolidCraft finds components by name, and `root` is the design itself.
-fn component_name(document: &str, occurrence: &str, used: &mut HashSet<String>) -> String {
+/// SolidCraft finds components by name, and `root` is the design itself. It takes a plain number for
+/// the id of a component, so the bodies of a part called `0` landed in the design instead.
+fn component_name(
+    document: &str,
+    occurrence: &str,
+    suffix: &str,
+    used: &mut HashSet<String>,
+) -> String {
     let file = document.trim();
     let stem = match file.rsplit_once('.') {
         Some((stem, end)) if end.eq_ignore_ascii_case("ipt") => stem.trim(),
@@ -1519,9 +2995,11 @@ fn component_name(document: &str, occurrence: &str, used: &mut HashSet<String>) 
         stem
     };
     let base = if base.is_empty() { "Part" } else { base };
-    let mut name = base.to_string();
+    let base = format!("{base}{suffix}");
+    let mut name = base.clone();
     let mut number = 1;
-    while name.eq_ignore_ascii_case("root") || !used.insert(name.to_lowercase()) {
+    let is_id = |name: &str| name.parse::<u64>().is_ok_and(|id| id.to_string() == name);
+    while name.eq_ignore_ascii_case("root") || is_id(&name) || !used.insert(name.to_lowercase()) {
         number += 1;
         name = format!("{base} ({number})");
     }
@@ -1530,27 +3008,43 @@ fn component_name(document: &str, occurrence: &str, used: &mut HashSet<String>) 
 
 // SolidCraft owns geometry in the active component, but name lookup can still
 // encounter another component's sketch. Qualify definitions and all name references.
-// Parameters are identifiers in expressions, so they (and anything that shares a
-// parameter's name) get an identifier suffix; everything else names its component.
-fn qualify_commands(commands: &[Value], id: u64, component: &str) -> Vec<Value> {
-    let mut names = HashMap::new();
-    let mut parameters = HashMap::new();
-    for command in commands {
-        if command["command"] == "parameters.add" {
-            if let Some(name) = command["params"]["name"].as_str() {
-                parameters.insert(name.to_string(), format!("{name}__component_{id}"));
-            }
+// Parameters belong to the whole design and get the names in `shared`. Anything else that shares a
+// parameter's name gets an identifier suffix; everything else names its component.
+fn qualify_commands(
+    commands: &[Value],
+    id: u64,
+    component: &str,
+    shared: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    let is_parameter = |command: &&Value| command["command"] == "parameters.add";
+    let own = |name: &str| format!("{name}__component_{id}");
+    let parameters: HashMap<String, String> = commands
+        .iter()
+        .filter(is_parameter)
+        .filter_map(|command| command["params"]["name"].as_str())
+        .map(|name| {
+            let written = shared.get(name).cloned().unwrap_or_else(|| own(name));
+            (name.to_string(), written)
+        })
+        .collect();
+    let qualified = |name: &str| {
+        if parameters.contains_key(name) {
+            own(name)
+        } else {
+            format!("{name} ({component})")
         }
-    }
-    for command in commands {
-        for key in ["name", "body_name"] {
-            if let Some(name) = command["params"][key].as_str() {
-                let qualified = parameters
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| format!("{name} ({component})"));
-                names.insert(name.to_string(), qualified);
-            }
+    };
+    let mut names = HashMap::new();
+    for command in commands.iter().filter(|command| !is_parameter(command)) {
+        // The name of a skipped copy is empty, and stays empty.
+        let listed = command["params"]["body_names"].as_array();
+        for name in ["name", "body_name"]
+            .iter()
+            .filter_map(|key| command["params"][*key].as_str())
+            .chain(listed.into_iter().flatten().filter_map(Value::as_str))
+            .filter(|name| !name.is_empty())
+        {
+            names.insert(name.to_string(), qualified(name));
         }
     }
     // STEP imports name their solids in the payload, not in a body_name
@@ -1562,60 +3056,146 @@ fn qualify_commands(commands: &[Value], id: u64, component: &str) -> Vec<Value> 
                 .map_or(&[][..], |p| arr_of(p, "bodies"))
             {
                 if let Some(name) = body.as_str() {
-                    let qualified = parameters
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{name} ({component})"));
-                    names.insert(name.into(), qualified);
+                    names.insert(name.into(), qualified(name));
                 }
             }
         }
     }
-    fn rewrite(
-        value: &mut Value,
-        names: &HashMap<String, String>,
-        parameters: &HashMap<String, String>,
-    ) {
+    // In a text that isn't a size, a word that a parameter shares with a sketch, step, or body means
+    // the latter.
+    let mut words = parameters.clone();
+    for (name, word) in &mut words {
+        if let Some(qualified) = names.get(name) {
+            word.clone_from(qualified);
+        }
+    }
+    // Parameter expressions use identifiers, not substring replacement
+    // (L must not rewrite Length or the mm unit).
+    fn with_words(text: &str, words: &HashMap<String, String>) -> String {
+        text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .fold(String::new(), |mut out, part| {
+                let end = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+                out.push_str(words.get(end).map(String::as_str).unwrap_or(end));
+                out.push_str(&part[end.len()..]);
+                out
+            })
+    }
+    struct Renamed<'a> {
+        names: &'a HashMap<String, String>,
+        words: &'a HashMap<String, String>,
+        parameters: &'a HashMap<String, String>,
+    }
+    /// `size` says that the value is a size, whose text is a formula and never the name of a thing.
+    fn rewrite(value: &mut Value, size: bool, to: &Renamed) {
         match value {
+            Value::String(text) if size => *text = with_words(text, to.parameters),
             Value::String(text) => {
-                if let Some(name) = names.get(text) {
-                    *text = name.clone();
-                } else {
-                    // Parameter expressions use identifiers, not substring replacement
-                    // (L must not rewrite Length or the mm unit).
-                    *text = text
-                        .split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .fold(String::new(), |mut out, part| {
-                            let end =
-                                part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-                            out.push_str(parameters.get(end).map(String::as_str).unwrap_or(end));
-                            out.push_str(&part[end.len()..]);
-                            out
-                        });
+                *text = match to.names.get(text) {
+                    Some(name) => name.clone(),
+                    None => with_words(text, to.words),
                 }
             }
             Value::Array(values) => {
                 for value in values {
-                    rewrite(value, names, parameters);
+                    rewrite(value, size, to);
                 }
             }
             Value::Object(values) => {
                 for (key, value) in values {
-                    if !["command", "operation", "type", "unit", "quantity", "path"]
+                    // A thread's size and the words that pick a way are no names either: a design can
+                    // have a parameter that is called M6, scale, or inside. A flange's position is such a
+                    // word too, and a hole's is a point.
+                    let word = key == "position" && value.is_string();
+                    if !word
+                        && ![
+                            "command",
+                            "operation",
+                            "type",
+                            "unit",
+                            "quantity",
+                            "path",
+                            "designation",
+                            "class",
+                            "thread",
+                            "thread_class",
+                            "hand",
+                            "extent",
+                            "mode",
+                            "orientation",
+                            "rail_fit",
+                            "alignment",
+                            "alignment2",
+                            "height_from",
+                            "bend_relief_shape",
+                            "corner_relief_shape",
+                            "unfold_method",
+                        ]
                         .contains(&key.as_str())
                     {
-                        rewrite(value, names, parameters);
+                        rewrite(value, formulas::SIZES.contains(&key.as_str()), to);
                     }
                 }
             }
             _ => {}
         }
     }
+    // A split that states no name for its second piece leaves the naming to SolidCraft, which goes by
+    // the qualified body. Until that piece is renamed, `Body1 (1)` means it, even when a final name
+    // is spelled the same. The exporter's own splits state the name, so nothing is replaced there.
+    let mut pieces: HashMap<String, String> = HashMap::new();
     commands
         .iter()
         .cloned()
         .map(|mut command| {
-            rewrite(&mut command, &names, &parameters);
+            if command["command"] == "parameters.add" {
+                for key in ["name", "expression"] {
+                    let text = command["params"][key].as_str();
+                    if let Some(text) = text.map(|text| with_words(text, &parameters)) {
+                        command["params"][key] = json!(text);
+                    }
+                }
+                return command;
+            }
+            let extended;
+            let known = if pieces.is_empty() {
+                &names
+            } else {
+                let mut all = names.clone();
+                all.extend(pieces.clone());
+                extended = all;
+                &extended
+            };
+            let is = |kind: &str| command["command"] == kind;
+            let split = is("solid.split_body") && stated_names(&command["params"]).is_empty();
+            let rename = is("body.rename");
+            let body = command["params"]["body"].as_str().map(str::to_string);
+            let removed = if is("solid.remove") {
+                arr_of(&command["params"], "bodies").to_vec()
+            } else {
+                Vec::new()
+            };
+            let new_name = command["params"].get("name").cloned();
+            let to = |names| Renamed {
+                names,
+                words: &words,
+                parameters: &parameters,
+            };
+            rewrite(&mut command, false, &to(known));
+            if let Some(mut name) = new_name {
+                rewrite(&mut name, false, &to(&names));
+                command["params"]["name"] = name;
+            }
+            for gone in removed.iter().filter_map(Value::as_str) {
+                pieces.remove(gone);
+            }
+            if let Some(body) = body {
+                if split {
+                    let whole = command["params"]["body"].as_str().unwrap_or(&body);
+                    pieces.insert(unstated_piece(&body), unstated_piece(whole));
+                } else if rename {
+                    pieces.remove(&body);
+                }
+            }
             command
         })
         .collect()
@@ -1681,7 +3261,17 @@ fn flatten_placements_recover(
             if item["document"].as_str().is_some() {
                 let mut leaf = item.clone();
                 leaf["name"] = json!(name);
-                leaf["matrix_mm"] = json!(world);
+                // A reflected placement is a mirror of the part's own X axis, which the
+                // mirrored part holds, followed by a rigid placement. Two cancel out.
+                let mut rigid = world;
+                let mirrored = handedness(&world) < 0.0;
+                if mirrored {
+                    for row in 0..3 {
+                        rigid[row * 4] = -rigid[row * 4] + 0.0;
+                    }
+                }
+                leaf["mirrored"] = json!(mirrored);
+                leaf["matrix_mm"] = json!(rigid);
                 // Propagate ancestor visibility through every nesting level, including
                 // visible children of a hidden assembly occurrence.
                 leaf["visible"] = json!(shown);
@@ -1724,6 +3314,8 @@ fn is_body_feature(command: &Value) -> bool {
         .iter()
         .any(|group| kind.starts_with(group))
         && kind != "sheet.manage_rules"
+        // A cosmetic thread is only a label, which can still be taken out of the script.
+        && !(kind == "solid.thread" && command["params"]["modeled"] == false)
 }
 
 /// The names of a part's features, which together hide all its bodies. A feature
@@ -1765,18 +3357,77 @@ fn name_body_features(commands: &mut [Value], suffix: &str) -> Vec<String> {
     features
 }
 
-/// The documents with a placement that shows in the design.
+/// The parts, by [`part_key`], with a placement that shows in the design.
 fn shown_documents(leaves: &[Value], documents: &Value) -> HashSet<String> {
     leaves
         .iter()
         .filter(|leaf| leaf["visible"].as_bool() != Some(false))
-        .filter_map(|leaf| leaf["document"].as_str())
-        .filter(|doc| !documents.get(doc).is_some_and(all_hidden))
-        .map(str::to_string)
+        .filter(|leaf| {
+            leaf["document"]
+                .as_str()
+                .is_some_and(|doc| !documents.get(doc).is_some_and(all_hidden))
+        })
+        .filter_map(part_key)
         .collect()
 }
 
-fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
+/// The command for a motion link between two joints that were written, each named once.
+///
+/// SolidCraft sets the following joint from the other one when it opens the design. A link that says
+/// something else than where that joint stands would move its part, so it is refused.
+fn motion_link(
+    link: &Value,
+    standing: &HashMap<String, Vec<f64>>,
+    shared_names: &HashSet<String>,
+) -> Result<Value, String> {
+    let number = |key: &str| {
+        link[key]
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("missing {key}"))
+    };
+    let side = |name: &str, channel: &str| -> Result<(String, u64, f64), String> {
+        let joint = need_str(link, name, "motion link")?;
+        if shared_names.contains(joint) {
+            return Err(format!("two joints have the name {joint}"));
+        }
+        let values = standing
+            .get(joint)
+            .ok_or_else(|| format!("the joint {joint} isn't exported"))?;
+        let index = link[channel]
+            .as_u64()
+            .ok_or_else(|| format!("missing {channel}"))?;
+        let value = usize::try_from(index)
+            .ok()
+            .and_then(|index| values.get(index))
+            .ok_or_else(|| format!("the joint {joint} has no motion {index}"))?;
+        Ok((joint.to_string(), index, *value))
+    };
+    let (a, ia, from) = side("a", "ia")?;
+    let (b, ib, stands) = side("b", "ib")?;
+    if a == b {
+        return Err("it links a joint with itself".to_string());
+    }
+    let (ratio, offset) = (number("ratio")?, number("offset")?);
+    if (ratio * from + offset - stands).abs() > 1e-4 {
+        return Err(format!("it would move {b} from where it stands"));
+    }
+    Ok(cmd(
+        "joint.motion_link",
+        json!({"a": a, "ia": ia, "b": b, "ib": ib, "ratio": ratio, "offset": offset}),
+    ))
+}
+
+/// `only` is the key of the one part to write. The others then only take their names and numbers, so
+/// the part has the same commands as in the whole design.
+///
+/// `names` are the parameters' names, worked out from the whole design.
+fn emit_assembly(
+    assembly: &Value,
+    names: &ParameterNames,
+    forced: &BTreeMap<String, String>,
+    only: Option<&str>,
+) -> Result<Emitted, String> {
     let refusals = arr_of(assembly, "refusals");
     #[derive(Clone)]
     struct PartBodies {
@@ -1789,24 +3440,36 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     #[derive(Clone)]
     struct Builder<'a> {
         documents: &'a Value,
+        names: &'a ParameterNames,
+        /// Documents to write as their stored shape, each with the reason.
+        forced: &'a BTreeMap<String, String>,
+        stored: Vec<StoredPart>,
+        /// Documents with a placement that isn't mirrored.
+        upright: HashSet<String>,
         definitions: HashMap<String, String>,
-        /// Per document: the definition's id and the part's body names, for
+        /// Per [`part_key`]: the definition's id and the part's body names, for
         /// naming bodies in each placement.
         parts: HashMap<String, PartBodies>,
-        parameters: HashMap<String, Value>,
+        /// The parameters that are written, by their names in the script.
+        parameters: HashSet<String>,
         copies: HashMap<String, u64>,
         commands: Vec<Value>,
         warnings: Vec<String>,
         sidecars: Vec<Sidecar>,
         infos: Vec<String>,
         next: u64,
-        /// Documents with a visible placement.
+        /// Parts, by [`part_key`], with a visible placement and a visible body.
         shown: HashSet<String>,
-        /// Documents to hide by their features.
+        /// Parts, by [`part_key`], with a visible placement.
+        placed_in_view: HashSet<String>,
+        /// Parts to hide by their features.
         hidden_parts: BTreeSet<String>,
         /// Commands that hide bodies. They run after every placement, because a
         /// copy takes over what is hidden in the part it copies.
         hides: Vec<Value>,
+        /// Sketches are hidden by name, which the build already knows, so these stay out of the
+        /// commands that `occurrence_visibility` replaces.
+        sketch_hides: Vec<Value>,
         hidden_placements: Vec<usize>,
         body_hides: Vec<Value>,
         /// Component names taken so far, in lower case.
@@ -1814,13 +3477,39 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         occurrences: HashMap<String, String>,
     }
     impl Builder<'_> {
+        /// Count a placement of a part that isn't written, and take the name of its component, as
+        /// `walk` does.
+        fn pass(&mut self, leaf: &Value) {
+            self.next += 1;
+            let Some(key) = part_key(leaf) else {
+                return;
+            };
+            if self.definitions.contains_key(&key) {
+                return;
+            }
+            let documents = self.documents;
+            let document = leaf["document"]
+                .as_str()
+                .and_then(|doc| documents.get(doc))
+                .and_then(|source| source["source"]["document"].as_str())
+                .unwrap_or("");
+            let suffix = if leaf["mirrored"] == true {
+                " (mirrored)"
+            } else {
+                ""
+            };
+            let name = leaf["name"].as_str().unwrap_or("");
+            let component = component_name(document, name, suffix, &mut self.used);
+            self.definitions.insert(key, component);
+        }
+
         /// Hide a placement's bodies: the part's hidden bodies, or all of them when
         /// the placement or every body of the part is hidden. SolidCraft finds a body
         /// by its name, or by the feature that made it. A feature name covers every
         /// placement of the part, so it only serves a part with no visible placement;
         /// stored geometry is hidden by the recorded occurrence path.
-        fn hide(&mut self, _name: &str, doc: &str, occurrence: &str, visible: bool) {
-            let Some(part) = self.parts.get(doc) else {
+        fn hide(&mut self, key: &str, doc: &str, occurrence: &str, visible: bool) {
+            let Some(part) = self.parts.get(key) else {
                 return;
             };
             let visible = visible && !self.documents.get(doc).is_some_and(all_hidden);
@@ -1828,7 +3517,7 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
             if !visible && !part.all_named {
                 if !part.features.is_empty() {
                     // Once for the part, after its last placement.
-                    self.hidden_parts.insert(doc.into());
+                    self.hidden_parts.insert(key.into());
                     return;
                 }
                 // The placement is recorded in occurrence_visibility even when
@@ -1893,18 +3582,31 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                     .and_then(|doc| documents.get(doc))
                     .and_then(|source| source["source"]["document"].as_str())
                     .unwrap_or("");
-                let known = item["document"]
-                    .as_str()
-                    .is_some_and(|doc| self.definitions.contains_key(doc));
+                let key = part_key(item);
+                let mirrored = item["mirrored"] == true;
+                let known = key
+                    .as_ref()
+                    .is_some_and(|key| self.definitions.contains_key(key));
                 let component = if known {
                     String::new()
                 } else {
-                    component_name(document, name, &mut self.used)
+                    let suffix = if mirrored { " (mirrored)" } else { "" };
+                    component_name(document, name, suffix, &mut self.used)
                 };
                 let mut occurrence = format!("{component}:1");
-                if let Some(doc) = item["document"].as_str() {
-                    if let Some(first) = self.definitions.get(doc) {
-                        let count = self.copies.entry(doc.into()).or_insert(1);
+                if let (Some(doc), Some(key)) = (item["document"].as_str(), key.as_deref()) {
+                    let below: Vec<&str> = arr_of(item, "children")
+                        .iter()
+                        .map(|child| str_of(child, "name").unwrap_or("?"))
+                        .collect();
+                    if !below.is_empty() {
+                        self.warnings.push(format!(
+                            "{name}: it is a part, so what is placed under it is left out: {}",
+                            below.join(", ")
+                        ));
+                    }
+                    if let Some(first) = self.definitions.get(key) {
+                        let count = self.copies.entry(key.into()).or_insert(1);
                         *count += 1;
                         occurrence = format!("{first}:{count}");
                         self.commands.push(cmd(
@@ -1923,46 +3625,85 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                             }
                         };
                         let linked = source["source"]["linked"].as_bool() == Some(true);
-                        let result = emit(source);
-                        let refused = result.as_ref().map_or(true, |part| {
-                            !part.sidecars.is_empty()
-                                || part.warnings.iter().any(|note| !note.starts_with("Info:"))
+                        let result = emit_part(source, self.forced.get(doc).map(String::as_str));
+                        let refused = result.as_ref().map_or(true, |(part, kept)| {
+                            kept.is_none()
+                                && (!part.sidecars.is_empty()
+                                    || part.warnings.iter().any(|note| !note.starts_with("Info:")))
                         });
-                        let emitted = if linked && refused {
-                            self.warnings.push(format!("{document} is linked from another design and one of its features could not be read; it is left empty"));
-                            emit(&json!({"schema": MODEL_SCHEMA, "timeline": [], "bodies": []}))?
+                        let (emitted, kept) = if linked && refused {
+                            let reason = match &result {
+                                Ok((part, _)) => part
+                                    .warnings
+                                    .iter()
+                                    .find(|note| !note.starts_with("Info:"))
+                                    .cloned()
+                                    .unwrap_or_else(|| "it needs stored files".into()),
+                                Err(reason) => reason.clone(),
+                            };
+                            match stored_part(source, &reason) {
+                                Ok((emitted, kept)) => (emitted, Some(kept)),
+                                Err(_) => {
+                                    self.warnings.push(format!("{document} is linked from another design and one of its features could not be read; it is left empty"));
+                                    let empty = json!({"schema": MODEL_SCHEMA, "timeline": [], "bodies": []});
+                                    (emit(&empty)?, None)
+                                }
+                            }
                         } else {
                             match result {
-                                Ok(emitted) => emitted,
+                                Ok(part) => part,
                                 Err(reason) => {
                                     self.warnings
                                         .push(format!("{name}: {reason}; document left empty"));
-                                    emit(
-                                        &json!({"schema": MODEL_SCHEMA, "timeline": [], "bodies": []}),
-                                    )?
+                                    let empty = json!({"schema": MODEL_SCHEMA, "timeline": [], "bodies": []});
+                                    (emit(&empty)?, None)
                                 }
                             }
                         };
+                        let (emitted, kept, mirror) = if mirrored {
+                            mirrorable(source, emitted, kept)
+                                .map_err(|why| format!("mirrored placement: {why}"))?
+                        } else {
+                            (emitted, kept, Vec::new())
+                        };
+                        // A stored mirror image says nothing about the steps of the part itself.
+                        if let Some(kept) = kept
+                            .as_ref()
+                            .filter(|_| !mirrored || !self.upright.contains(doc))
+                        {
+                            if !self.stored.iter().any(|part| part.key == doc) {
+                                self.stored.push(StoredPart {
+                                    key: doc.into(),
+                                    reason: kept.reason.clone(),
+                                });
+                            }
+                        }
+                        let no_names = BTreeMap::new();
+                        let names = self.names.get(doc).unwrap_or(&no_names);
                         for note in &emitted.warnings {
                             if note.starts_with("Info:") {
                                 self.infos.push(note.clone());
+                            } else if let Some(note) = parameters::shared_note(note, names) {
+                                // It is about the design, and every part of it says so.
+                                if !self.warnings.contains(&note) {
+                                    self.warnings.push(note);
+                                }
+                            } else if kept.as_ref().is_some_and(|kept| &kept.note == note) {
+                                // It names the part already.
+                                self.warnings.push(note.clone());
                             } else {
                                 self.warnings.push(format!("{name}: {note}"));
                             }
                         }
                         self.infos
                             .extend(emitted.infos.iter().map(|note| format!("{name}: {note}")));
+                        let start = self.commands.len();
                         self.commands.push(cmd(
                             "component.create",
                             json!({"name":component,"parent":parent,"grounded":false}),
                         ));
                         let source_commands = arr_of(&emitted.script, "commands");
-                        let mut commands = qualify_commands(source_commands, id, &component);
-                        let features = if self.shown.contains(doc) || emitted.all_bodies_named {
-                            Vec::new()
-                        } else {
-                            name_body_features(&mut commands, &format!(" ({component})"))
-                        };
+                        let mut commands = qualify_commands(source_commands, id, &component, names);
                         // Bodies are hidden by the names the commands gave them.
                         let qualified = |body: &String| {
                             let shares_parameter = source_commands.iter().any(|command| {
@@ -1975,12 +3716,24 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                                 format!("{body} ({component})")
                             }
                         };
+                        let bodies: Vec<String> = mirror.iter().map(qualified).collect();
+                        let face_colors = mirrored_face_colors(&mut commands, &bodies);
+                        commands.extend(mirror_commands(&bodies));
+                        commands.extend(face_colors);
+                        let features = if self.shown.contains(key) || emitted.all_bodies_named {
+                            Vec::new()
+                        } else {
+                            name_body_features(&mut commands, &format!(" ({component})"))
+                        };
                         // Imported solids take their names from STEP, rather than a
                         // command parameter. Match the qualified references without
                         // changing any of the stored geometry.
+                        let first_file = self.sidecars.len();
                         for sidecar in &emitted.sidecars {
                             let path = format!("document-{id}/{}", sidecar.path);
                             let body_name = qualified(&sidecar.body_name);
+                            let pieces: Vec<String> =
+                                sidecar.pieces.iter().map(qualified).collect();
                             let text = if sidecar.path.ends_with(".obj") {
                                 let (_, geometry) = sidecar
                                     .text
@@ -1988,17 +3741,14 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                                     .ok_or("mesh missing object label")?;
                                 format!("o {body_name}\n{geometry}")
                             } else {
-                                let (head, solid) = single_solid(&sidecar.text)
-                                    .map(|start| sidecar.text.split_at(start))
-                                    .ok_or("sidecar missing certified solid")?;
-                                let old = format!("'{}',", sidecar.body_name.replace('\'', "''"));
-                                let new = format!("'{}',", body_name.replace('\'', "''"));
-                                format!("{head}{}", solid.replacen(&old, &new, 1))
+                                relabel(&sidecar.text, &sidecar.pieces, &pieces)
+                                    .ok_or("sidecar missing certified solid")?
                             };
                             self.sidecars.push(Sidecar {
                                 path: path.clone(),
                                 text,
                                 body_name,
+                                pieces,
                             });
                             for (source, command) in source_commands.iter().zip(commands.iter_mut())
                             {
@@ -2038,29 +3788,56 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                                 }
                             }
                         }
-                        for command in &commands {
-                            // Hiding is written per placement below.
+                        // Before anything counts the commands.
+                        move_surface_files(&mut commands, &self.sidecars[first_file..]);
+                        // A sketch belongs to the component, which its copies share, so
+                        // one command hides it in every placement. A part that shows in no
+                        // placement shows none of its sketches either.
+                        let sketches: Vec<String> = if self.placed_in_view.contains(key) {
+                            emitted.hidden_sketches.iter().map(qualified).collect()
+                        } else {
+                            source_commands
+                                .iter()
+                                .filter(|command| command["command"] == "sketch.create")
+                                .filter_map(|command| command["params"]["name"].as_str())
+                                .map(|name| qualified(&name.to_owned()))
+                                .collect()
+                        };
+                        if !sketches.is_empty() {
+                            self.sketch_hides.push(cmd(
+                                "browser.visibility",
+                                json!({"items": sketches, "visible": false}),
+                            ));
+                        }
+                        // One name is one parameter, whichever part brings it. The first part that
+                        // does has it before its component, so that the commands of a part are the
+                        // same whether or not another one came first.
+                        let mut parameters = Vec::new();
+                        for command in commands {
+                            // Hiding bodies is written per placement below.
                             if command["command"] == "browser.visibility" {
                                 continue;
                             }
                             if command["command"] == "parameters.add" {
-                                let key = command["params"]["name"]
+                                let name = command["params"]["name"]
                                     .as_str()
                                     .ok_or("parameter missing name")?;
-                                if let Some(previous) = self.parameters.get(key) {
-                                    if previous != &command["params"] {
-                                        self.infos.push(format!("{name}: conflicting assembly parameter {key}; kept first value"));
-                                    }
-                                    continue;
+                                if self.parameters.insert(name.into()) {
+                                    parameters.push(command);
                                 }
-                                self.parameters
-                                    .insert(key.into(), command["params"].clone());
+                                continue;
                             }
-                            self.commands.push(command.clone());
+                            self.commands.push(command);
                         }
-                        self.definitions.insert(doc.into(), component.clone());
+                        self.commands.splice(start..start, parameters);
+                        if mirrored {
+                            self.infos.push(format!(
+                                "{name}: mirrored placement; placed as the mirrored part {component}"
+                            ));
+                        }
+                        self.definitions.insert(key.into(), component.clone());
                         self.parts.insert(
-                            doc.into(),
+                            key.into(),
                             PartBodies {
                                 named: emitted.named_bodies.iter().map(qualified).collect(),
                                 hidden: emitted.hidden_bodies.iter().map(qualified).collect(),
@@ -2100,23 +3877,37 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                             self.documents.get(doc).is_some_and(all_hidden)
                                 && self
                                     .parts
-                                    .get(doc)
+                                    .get(key.as_deref().unwrap_or(doc))
                                     .is_some_and(|part| !part.all_named && part.features.is_empty())
                         });
+                // The placement command returns the actual occurrence id.
+                let placement = self.commands.iter().rposition(|command| {
+                    command["command"] == "component.create"
+                        || command["command"] == "occurrence.copy"
+                });
                 if !visible || hidden_stored_part {
-                    // The placement command returns the actual occurrence id.
-                    if let Some(index) = self.commands.iter().rposition(|command| {
-                        command["command"] == "component.create"
-                            || command["command"] == "occurrence.copy"
-                    }) {
-                        self.hidden_placements.push(index);
-                    }
+                    self.hidden_placements.extend(placement);
                 }
-                if let Some(doc) = item["document"].as_str() {
+                if let (Some(doc), Some(key)) = (item["document"].as_str(), key.as_deref()) {
                     let start = self.hides.len();
-                    self.hide(name, doc, &occurrence, visible);
-                    if visible {
-                        self.body_hides.extend_from_slice(&self.hides[start..]);
+                    self.hide(key, doc, &occurrence, visible);
+                    if visible && self.hides.len() > start {
+                        let part = &self.parts[key];
+                        let bodies = if self.documents.get(doc).is_some_and(all_hidden) {
+                            &part.named
+                        } else {
+                            &part.hidden
+                        };
+                        let mut hide = cmd(
+                            "browser.visibility",
+                            json!({"items": bodies, "visible": false}),
+                        );
+                        if known {
+                            // Which name a copy's body has is known once every part is.
+                            hide["placement"] = json!(placement);
+                            hide["occurrence"] = json!(occurrence);
+                        }
+                        self.body_hides.push(hide);
                     }
                 }
             }
@@ -2150,9 +3941,17 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     }
     let mut builder = Builder {
         documents: &assembly["documents"],
+        names,
+        forced,
+        stored: Vec::new(),
+        upright: leaves
+            .iter()
+            .filter(|leaf| leaf["mirrored"] != true)
+            .filter_map(|leaf| leaf["document"].as_str().map(str::to_string))
+            .collect(),
         definitions: HashMap::new(),
         parts: HashMap::new(),
-        parameters: HashMap::new(),
+        parameters: HashSet::new(),
         copies: HashMap::new(),
         commands: Vec::new(),
         warnings: refusals
@@ -2164,8 +3963,14 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         infos: Vec::new(),
         next: 0,
         shown: shown_documents(&leaves, &assembly["documents"]),
+        placed_in_view: leaves
+            .iter()
+            .filter(|leaf| leaf["visible"].as_bool() != Some(false))
+            .filter_map(part_key)
+            .collect(),
         hidden_parts: BTreeSet::new(),
         hides: Vec::new(),
+        sketch_hides: Vec::new(),
         hidden_placements: Vec::new(),
         body_hides: Vec::new(),
         used: HashSet::new(),
@@ -2174,25 +3979,50 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     builder.warnings.extend(placement_warnings);
     builder.infos.extend(rename_notes);
     for leaf in &leaves {
+        if only.is_some_and(|only| leaf["document"].as_str() != Some(only)) {
+            builder.pass(leaf);
+            continue;
+        }
+        // The commands and the stored files only grow. Copying all of them for every placement
+        // took most of the time of a large assembly, so they are cut back instead.
+        let commands = std::mem::take(&mut builder.commands);
+        let sidecars = std::mem::take(&mut builder.sidecars);
+        let (command_count, sidecar_count) = (commands.len(), sidecars.len());
         let checkpoint = builder.clone();
+        builder.commands = commands;
+        builder.sidecars = sidecars;
         if let Err(reason) = builder.walk(std::slice::from_ref(leaf), "root", 0) {
+            let mut commands = std::mem::take(&mut builder.commands);
+            let mut sidecars = std::mem::take(&mut builder.sidecars);
+            commands.truncate(command_count);
+            sidecars.truncate(sidecar_count);
             builder = checkpoint;
+            builder.commands = commands;
+            builder.sidecars = sidecars;
             builder
                 .warnings
                 .push(format!("{}: {reason}; skipped", leaf["name"]));
         }
     }
+    if only.is_some() {
+        // What is hidden changes no shape, and these commands name their items by the whole design.
+        builder.sketch_hides.clear();
+        builder.hides.clear();
+        builder.hidden_parts.clear();
+        builder.hidden_placements.clear();
+        builder.body_hides.clear();
+    }
+    builder.commands.append(&mut builder.sketch_hides);
     let fallback_start = builder.commands.len();
     builder.commands.append(&mut builder.hides);
-    for doc in &builder.hidden_parts {
-        if let Some(part) = builder.parts.get(doc) {
+    for key in &builder.hidden_parts {
+        if let Some(part) = builder.parts.get(key) {
             let hide = cmd(
                 "browser.visibility",
                 json!({"features": part.features, "visible": false}),
             );
             if leaves.iter().any(|leaf| {
-                leaf["document"].as_str() == Some(doc.as_str())
-                    && leaf["visible"].as_bool() == Some(true)
+                part_key(leaf).as_ref() == Some(key) && leaf["visible"].as_bool() == Some(true)
             }) {
                 builder.body_hides.push(hide.clone());
             }
@@ -2203,7 +4033,14 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
     builder
         .commands
         .push(cmd("component.activate", json!({"component":"root"})));
-    for joint in arr_of(assembly, "joints") {
+    // The values each joint stands at, for the motion links: name, then one value for each motion.
+    let mut standing: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut shared_names: HashSet<String> = HashSet::new();
+    let joints = match only {
+        Some(_) => &[][..],
+        None => arr_of(assembly, "joints"),
+    };
+    for joint in joints {
         let result = (|| -> Result<(), String> {
             let name = need_str(joint, "name", "joint")?;
             let kind = need_str(joint, "type", name)?;
@@ -2259,6 +4096,13 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 }
                 origin["occurrence"] = json!(target);
                 origins.push(origin);
+            }
+            // Fusion allows it, SolidCraft refuses the whole design for it.
+            if origins[0]["occurrence"] == origins[1]["occurrence"] {
+                return Err(format!(
+                    "both of its sides are on {}, which can't move against itself",
+                    origins[0]["occurrence"]
+                ));
             }
             let as_built = joint["as_built"]
                 .as_bool()
@@ -2317,6 +4161,18 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 },
                 params,
             ));
+            let motions: usize = match kind {
+                "rigid" => 0,
+                "revolute" | "slider" => 1,
+                "cylindrical" | "pin_slot" => 2,
+                _ => 3,
+            };
+            let values = (0..motions)
+                .map(|i| joint["values"][i].as_f64().unwrap_or(0.0))
+                .collect();
+            if standing.insert(name.to_string(), values).is_some() {
+                shared_names.insert(name.to_string());
+            }
             Ok(())
         })();
         if let Err(reason) = result {
@@ -2325,8 +4181,48 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
                 .push(format!("Info: joint {}: {reason}; skipped", joint["name"]));
         }
     }
+    for link in arr_of(assembly, "motion_links") {
+        match motion_link(link, &standing, &shared_names) {
+            Ok(command) => builder.commands.push(command),
+            Err(reason) => builder.warnings.push(format!(
+                "motion link of {} and {}: {reason}; the joints move independently",
+                link["a"], link["b"]
+            )),
+        }
+    }
+    // SolidCraft names a copy's body after the body and the placement. When a part's name holds a
+    // slash, or another body has that name, it uses the placement's id, which the copy returns.
+    let bodies: HashSet<&String> = builder
+        .parts
+        .values()
+        .flat_map(|part| &part.named)
+        .collect();
+    let marked = |name: &str| name.contains("@occ[");
+    let by_id = builder
+        .definitions
+        .values()
+        .any(|part| part.contains('/') || marked(part.as_str()))
+        || bodies.iter().any(|body| marked(body.as_str()));
+    for hide in &mut builder.body_hides {
+        let Some(fields) = hide.as_object_mut() else {
+            continue;
+        };
+        let Some(occurrence) = fields.remove("occurrence") else {
+            continue;
+        };
+        let names: Vec<String> = arr_of(&fields["params"], "items")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|body| format!("{body} ({})", occurrence.as_str().unwrap_or("")))
+            .collect();
+        if !by_id && !names.iter().any(|name| bodies.contains(name)) {
+            fields["params"]["items"] = json!(names);
+            fields.remove("placement");
+        }
+    }
     let mut script = json!({"commands":builder.commands});
-    if !builder.hidden_placements.is_empty() {
+    let copied = |hide: &Value| hide.get("placement").is_some();
+    if !builder.hidden_placements.is_empty() || builder.body_hides.iter().any(copied) {
         script["occurrence_visibility"] = json!({
             "placements": builder.hidden_placements,
             "body_hides": builder.body_hides,
@@ -2341,6 +4237,14 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         .map(|(_, component)| component.clone())
         .collect();
     single_body_parts.sort();
+    let part_of_component = builder
+        .definitions
+        .iter()
+        .map(|(key, component)| {
+            let part = key.split_once('\0').map_or(key.as_str(), |(part, _)| part);
+            (component.clone(), part.to_string())
+        })
+        .collect();
     Ok(Emitted {
         script,
         warnings: builder.warnings,
@@ -2348,52 +4252,62 @@ fn emit_assembly(assembly: &Value) -> Result<Emitted, String> {
         sidecars: builder.sidecars,
         named_bodies: Vec::new(),
         hidden_bodies: Vec::new(),
+        hidden_sketches: Vec::new(),
         all_bodies_named: false,
+        stored: builder.stored,
         single_body_parts,
+        part_of_component,
     })
 }
 
 /// Timeline items with a sketch whose name is already taken, with a free one in its place. That
 /// includes the sketches inside a stored wire. SolidCraft refuses the whole script at a second
-/// feature of the same name, and features address a sketch by its id.
-fn renamed_sketches(timeline: &[Value]) -> HashMap<usize, Value> {
-    fn sketch_names(item: &mut Value) -> Vec<&mut Value> {
+/// feature of the same name, and features address a sketch by its id. Only the items that change
+/// are copied: the others can hold hundreds of megabytes of stored geometry.
+/// A hidden sketch also gives up the name of a body: SolidCraft takes that name for the body.
+fn renamed_sketches(timeline: &[Value], bodies: &[Value]) -> HashMap<usize, Value> {
+    /// The sketch names in an item, each with its JSON pointer.
+    fn sketch_names(item: &Value) -> Vec<(String, &str)> {
         match str_of(item, "kind") {
-            Some("sketch") => item.get_mut("name").into_iter().collect(),
-            Some("base_wire") => item
-                .get_mut("sketches")
-                .and_then(Value::as_array_mut)
+            Some("sketch") => str_of(item, "name")
+                .map(|name| ("/name".to_owned(), name))
                 .into_iter()
-                .flatten()
-                .filter_map(|sketch| sketch.get_mut("name"))
+                .collect(),
+            Some("base_wire") => arr_of(item, "sketches")
+                .iter()
+                .enumerate()
+                .filter_map(|(at, sketch)| {
+                    Some((format!("/sketches/{at}/name"), str_of(sketch, "name")?))
+                })
                 .collect(),
             _ => Vec::new(),
         }
     }
-    let mut items = timeline.to_vec();
     // Names given so far. The other features keep theirs, so those come first.
-    let mut given: HashSet<String> = items
+    let mut given: HashSet<&str> = timeline
         .iter()
         .filter(|item| !matches!(str_of(item, "kind"), Some("sketch" | "base_wire")))
-        .filter_map(|item| str_of(item, "name").map(str::to_owned))
+        .filter_map(|item| str_of(item, "name"))
         .collect();
     // A new name must not be one that a later sketch has of its own either.
-    let mut reserved = given.clone();
-    for item in &mut items {
+    let mut reserved: HashSet<String> = given.iter().map(|&name| name.to_owned()).collect();
+    for item in timeline {
         reserved.extend(
             sketch_names(item)
-                .iter()
-                .filter_map(|name| name.as_str().map(str::to_owned)),
+                .into_iter()
+                .map(|(_, name)| name.to_owned()),
         );
     }
-    let mut renamed = HashMap::new();
-    for (index, mut item) in items.into_iter().enumerate() {
-        let mut changed = false;
-        for slot in sketch_names(&mut item) {
-            let Some(base) = slot.as_str().map(str::to_owned) else {
-                continue;
-            };
-            if given.insert(base.clone()) {
+    let bodies: HashSet<&str> = bodies
+        .iter()
+        .filter_map(|body| str_of(body, "name"))
+        .collect();
+    reserved.extend(bodies.iter().map(|&name| name.to_owned()));
+    let mut renamed: HashMap<usize, Value> = HashMap::new();
+    for (index, item) in timeline.iter().enumerate() {
+        let hidden = item["visible"].as_bool() == Some(false);
+        for (pointer, base) in sketch_names(item) {
+            if given.insert(base) && !(hidden && bodies.contains(base)) {
                 continue;
             }
             let mut number = 2;
@@ -2402,17 +4316,276 @@ fn renamed_sketches(timeline: &[Value]) -> HashMap<usize, Value> {
                 number += 1;
                 name = format!("{base} {number}");
             }
-            *slot = json!(name);
-            changed = true;
-        }
-        if changed {
-            renamed.insert(index, item);
+            let copy = renamed.entry(index).or_insert_with(|| item.clone());
+            if let Some(slot) = copy.pointer_mut(&pointer) {
+                *slot = json!(name);
+            }
         }
     }
     renamed
 }
 
-pub fn emit(model: &Value) -> Result<Emitted, String> {
+/// The names of the sketches that the design hides, of those that `commands` create. A step
+/// that was left out took its sketch with it.
+fn hidden_sketches(
+    timeline: &[Value],
+    renamed: &HashMap<usize, Value>,
+    commands: &[Value],
+) -> Vec<String> {
+    let created: HashSet<&str> = commands
+        .iter()
+        .filter(|command| command["command"] == "sketch.create")
+        .filter_map(|command| command["params"]["name"].as_str())
+        .collect();
+    timeline
+        .iter()
+        .enumerate()
+        .map(|(index, item)| renamed.get(&index).unwrap_or(item))
+        .filter(|item| str_of(item, "kind") == Some("sketch"))
+        .filter(|item| item["visible"].as_bool() == Some(false))
+        .filter_map(|item| str_of(item, "name"))
+        .filter(|name| created.contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The parts of a model with their documents: every placed document of an assembly by its
+/// key, else the model itself as [`SINGLE_PART`].
+pub fn parts(model: &Value) -> Vec<(&str, &Value)> {
+    fn placed<'a>(items: &'a [Value], depth: usize, keys: &mut BTreeSet<&'a str>) {
+        if depth > 60 {
+            return;
+        }
+        for item in items {
+            if item["suppressed"].as_bool() == Some(true) {
+                continue;
+            }
+            if let Some(key) = item["document"].as_str() {
+                keys.insert(key);
+            }
+            placed(arr_of(item, "children"), depth + 1, keys);
+        }
+    }
+    let Some(assembly) = model.get("assembly") else {
+        return vec![(SINGLE_PART, model)];
+    };
+    let mut keys = BTreeSet::new();
+    placed(arr_of(assembly, "occurrences"), 0, &mut keys);
+    keys.into_iter()
+        .filter_map(|key| {
+            assembly["documents"]
+                .get(key)
+                .map(|document| (key, document))
+        })
+        .collect()
+}
+
+/// The name of a part, as its document states it.
+pub fn part_name(document: &Value) -> &str {
+    document["source"]["document"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(SINGLE_PART)
+}
+
+/// The key of the part `selector` names: a document key, or a part name that only one
+/// part has.
+pub fn resolve_part(model: &Value, selector: &str) -> Result<String, String> {
+    let parts = parts(model);
+    if parts.iter().any(|(key, _)| *key == selector) {
+        return Ok(selector.to_string());
+    }
+    let named: Vec<&str> = parts
+        .iter()
+        .filter(|(_, document)| part_name(document) == selector)
+        .map(|(key, _)| *key)
+        .collect();
+    match named.as_slice() {
+        [key] => Ok((*key).to_string()),
+        [] => Err(format!("no part has the key or name {selector:?}")),
+        keys => Err(format!(
+            "several parts are named {selector:?}; give one of their keys: {}",
+            keys.join(", ")
+        )),
+    }
+}
+
+/// Why a part was written as its stored shape, and the warning that says so.
+struct Kept {
+    reason: String,
+    note: String,
+    /// Whether sketches or steps of the part are kept before the stored shape.
+    history: bool,
+}
+
+/// A document's key for keeping its sketches, and its steps before the one of this name, ahead of
+/// its stored shape. An empty name keeps the sketches only. Set it where the whole design is
+/// compared with its source afterwards: a kept step isn't checked on its own.
+pub const KEEP_BEFORE: &str = "keep_before";
+
+/// The sketches of `timeline`, and its steps before the one that the command name `step` stands
+/// for. Empty where there is nothing to keep. The names are those of the kept steps.
+fn history_before(timeline: &[Value], step: &str) -> (Vec<Value>, Vec<String>) {
+    let sketch = |item: &Value| matches!(str_of(item, "kind"), Some("sketch" | "base_wire"));
+    // A part's commands carry its component's name, as in `Fillet1 (Block)`.
+    let stop = timeline
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !sketch(item))
+        .filter_map(|(at, item)| Some((at, str_of(item, "name")?)))
+        .filter(|(_, name)| {
+            step.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+        })
+        .max_by_key(|(_, name)| name.len())
+        .map_or(0, |(at, _)| at);
+    let mut kept = Vec::new();
+    let mut steps = Vec::new();
+    let mut open = true;
+    for (at, item) in timeline.iter().enumerate() {
+        if item.get("suppressed").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if sketch(item) {
+            kept.push(item.clone());
+            continue;
+        }
+        let kind = str_of(item, "kind").unwrap_or("");
+        // Extra surfaces aren't compared, and a thicken can leave some. Nothing after an
+        // unreadable step can be built.
+        open &= at < stop
+            && !matches!(kind, "unsupported" | "thicken")
+            && !kind.starts_with("surface_");
+        if !open || matches!(kind, "base_mesh" | "empty_base") {
+            continue;
+        }
+        if kind != "base_step" {
+            steps.push(str_of(item, "name").unwrap_or("?").to_string());
+        }
+        kept.push(item.clone());
+    }
+    if steps.is_empty() {
+        // A start shape that no step works on is of no use.
+        kept.retain(sketch);
+    }
+    (kept, steps)
+}
+
+/// A part's `stored` shape in place of its steps, after what can be kept of them (see
+/// [`KEEP_BEFORE`]). Meshes are not in the stored shape, so they stay.
+fn stored_part(model: &Value, reason: &str) -> Result<(Emitted, Kept), String> {
+    let mut item = model.get("stored").ok_or("no stored shape")?.clone();
+    if str_of(&item, "kind") != Some("base_step") {
+        return Err("the stored shape is not a base_step item".into());
+    }
+    let shapes: Vec<Value> = arr_of(&item, "step_bodies")
+        .iter()
+        .filter(|body| {
+            str_of(body, "step_text").map_or(true, |text| !shape_labels(text).is_empty())
+        })
+        .cloned()
+        .collect();
+    item["step_bodies"] = Value::Array(shapes);
+    let timeline = arr_of(model, "timeline");
+    let build = |mut history: Vec<Value>| -> Result<Emitted, String> {
+        if !history.is_empty() {
+            history.push(json!({"kind": "replace_bodies"}));
+        }
+        history.push(item.clone());
+        history.extend(
+            timeline
+                .iter()
+                .filter(|step| str_of(step, "kind") == Some("base_mesh"))
+                .cloned(),
+        );
+        let mut part = model.clone();
+        part["timeline"] = Value::Array(history);
+        let (emitted, loss) = emit_steps(&part)?;
+        loss.map_or(Ok(emitted), Err)
+    };
+    // First with the steps before the one that stopped, then with the sketches alone.
+    let mut kept = None;
+    if let Some(step) = str_of(model, KEEP_BEFORE) {
+        for step in [step, ""] {
+            let (history, steps) = history_before(timeline, step);
+            let sketches = history
+                .iter()
+                .filter(|item| str_of(item, "kind") == Some("sketch"))
+                .count();
+            if history.is_empty() {
+                continue;
+            }
+            if let Ok(emitted) = build(history) {
+                kept = Some((emitted, sketches, steps));
+                break;
+            }
+        }
+    }
+    let mut note = format!("{}: kept as stored shape: {reason}", part_name(model));
+    let history = kept.is_some();
+    let mut emitted = match kept {
+        Some((emitted, sketches, steps)) => {
+            note.push_str(&format!(
+                ". Its sketches ({sketches}) are still in the timeline, before the stored shape"
+            ));
+            if !steps.is_empty() {
+                note.push_str(&format!(
+                    ", and so are these steps: {}. The stored shape replaces what they made, so changing them doesn't change the part",
+                    steps.join(", ")
+                ));
+            }
+            emitted
+        }
+        None => build(Vec::new())?,
+    };
+    emitted.warnings.push(note.clone());
+    Ok((
+        emitted,
+        Kept {
+            reason: reason.to_string(),
+            note,
+            history,
+        },
+    ))
+}
+
+/// One part: its steps, or its stored shape when that is asked for (`forced`, the reason) or
+/// when the steps are refused or leave a body missing or incomplete.
+fn emit_part(model: &Value, forced: Option<&str>) -> Result<(Emitted, Option<Kept>), String> {
+    check_record(model)?;
+    let mut unusable = None;
+    if let Some(reason) = forced {
+        match stored_part(model, reason) {
+            Ok((emitted, kept)) => return Ok((emitted, Some(kept))),
+            Err(why) => unusable = Some(why),
+        }
+    }
+    match emit_steps(model) {
+        Ok((mut emitted, loss)) => {
+            let untried = unusable.is_none() && model.get("stored").is_some();
+            if let (Some(reason), true) = (&loss, untried) {
+                match stored_part(model, reason) {
+                    Ok((emitted, kept)) => return Ok((emitted, Some(kept))),
+                    Err(why) => unusable = Some(why),
+                }
+            }
+            if let Some(why) = unusable {
+                emitted.warnings.push(format!(
+                    "{}: its stored shape can't be used, so its steps are kept: {why}",
+                    part_name(model)
+                ));
+            }
+            Ok((emitted, None))
+        }
+        Err(reason) => match stored_part(model, &reason) {
+            Ok((emitted, kept)) => Ok((emitted, Some(kept))),
+            Err(_) => Err(reason),
+        },
+    }
+}
+
+/// Refuse an error record and a model of another schema.
+fn check_record(model: &Value) -> Result<(), String> {
     if let Some(error) = str_of(model, "error") {
         return Err(error.to_string());
     }
@@ -2422,6 +4595,17 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             "unsupported model schema {schema:?}; expected {MODEL_SCHEMA:?}"
         ));
     }
+    Ok(())
+}
+
+/// The script for a model.
+pub fn emit(model: &Value) -> Result<Emitted, String> {
+    emit_with(model, &BTreeMap::new())
+}
+
+/// [`emit`], writing the parts in `forced` (key to reason) as their stored shape.
+pub fn emit_with(model: &Value, forced: &BTreeMap<String, String>) -> Result<Emitted, String> {
+    check_record(model)?;
     if let Some(assembly) = model.get("assembly") {
         let metadata_result = (|| -> Result<(), String> {
             // Older synthetic models have no assembly mass record.
@@ -2476,12 +4660,12 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     || expected < 0.0
                     || (actual - expected).abs() > 1e-4 * expected.abs().max(1e-12)
                 {
-                    return Err(format!("assembly volume mismatch: exported {actual:.6} mm3, Inventor {expected:.6} mm3 (relative tolerance 0.0001)"));
+                    return Err(format!("assembly volume mismatch: exported {actual:.6} mm3, the source {expected:.6} mm3 (relative tolerance 0.0001)"));
                 }
             }
             Ok(())
         })();
-        let mut emitted = emit_assembly(assembly)?;
+        let mut emitted = emit_assembly(assembly, &parameter_names(model), forced, None)?;
         if let Err(reason) = metadata_result {
             emitted
                 .warnings
@@ -2495,6 +4679,44 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
         );
         return Ok(emitted);
     }
+    let (mut emitted, kept) = emit_part(model, forced.get(SINGLE_PART).map(String::as_str))?;
+    if let Some(kept) = kept {
+        emitted.stored.push(StoredPart {
+            key: SINGLE_PART.into(),
+            reason: kept.reason,
+        });
+    }
+    if let Some(commands) = emitted.script["commands"].as_array_mut() {
+        move_surface_files(commands, &emitted.sidecars);
+    }
+    Ok(emitted)
+}
+
+/// The script that builds only the part `key` of an assembly, at each of its places. Its components,
+/// bodies, steps, and files have the names they have in the whole design. So do its parameters where
+/// `model` still has all parts, or states them (see [`with_parameter_names`]). Joints, and commands
+/// that hide something, are left out. The warnings are those of this part.
+pub fn emit_alone(
+    model: &Value,
+    forced: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Emitted, String> {
+    check_record(model)?;
+    let assembly = model.get("assembly").ok_or("the model is no assembly")?;
+    emit_assembly(assembly, &parameter_names(model), forced, Some(key))
+}
+
+/// The script for one part's steps, and the first reason when a body is missing or incomplete
+/// because a step was left out.
+fn emit_steps(model: &Value) -> Result<(Emitted, Option<String>), String> {
+    if model
+        .get("timeline")
+        .is_some_and(|steps| !steps.is_array() && !steps.is_null())
+    {
+        return Err("the model's timeline isn't a list of steps".into());
+    }
+    let mut first_skip: Option<String> = None;
+    let mut body_lost = false;
     let mut commands: Vec<Value> = Vec::new();
     // Extractor diagnostics describe losses not necessarily encoded in timeline items.
     // Preserve them in the CLI report instead of reporting a silent conversion.
@@ -2506,13 +4728,26 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
     let mut sketches: HashMap<String, String> = HashMap::new();
     // Bodies a command named itself, so a later move or removal resolves to the same body in
     // SolidCraft. A split without result geometry invalidates its input identity.
+    let mut names = BodyNames::default();
     let mut named_bodies: HashSet<String> = HashSet::new();
+    let mut infos = Vec::new();
+    // The chamfers with a command of their own for their flat corners.
+    let mut corner_cuts: HashSet<String> = HashSet::new();
 
     emit_parameters(arr_of(model, "parameters"), &mut commands, &mut warnings);
+    let mut formulas = formulas::Formulas::new(arr_of(model, "parameters"), &commands);
 
     let mut sidecars = Vec::new();
+    let mut stored_files = Vec::new();
+    // The stored files that a later `replace_bodies` doesn't take away again.
+    let mut replaced = 0;
+    let see_through: HashSet<&str> = arr_of(model, "bodies")
+        .iter()
+        .filter(|body| opacity_of(body).is_some())
+        .filter_map(|body| str_of(body, "name"))
+        .collect();
     let timeline = arr_of(model, "timeline");
-    let renamed = renamed_sketches(timeline);
+    let renamed = renamed_sketches(timeline, arr_of(model, "bodies"));
     for (index, item) in timeline.iter().enumerate() {
         let item = renamed.get(&index).unwrap_or(item);
         let kind = str_of(item, "kind").unwrap_or("");
@@ -2521,13 +4756,16 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             warnings.push(format!("{kind} {name}: suppressed, skipped"));
             continue;
         }
+        let alone = names.at_most_one();
+        let all_stated = names.all_stated();
         let checkpoint = commands.len();
-        let body_checkpoint = named_bodies.clone();
+        let sidecar_checkpoint = sidecars.len();
+        let info_checkpoint = infos.len();
         let result = (|| -> Result<(), String> {
             validate_region_selection(item)?;
             match kind {
                 "sketch" => {
-                    emit_sketch(item, &mut commands)?;
+                    emit_sketch(item, arr_of(model, "parameters"), &mut commands, &mut infos)?;
                     if let Some(id) = str_of(item, "id") {
                         sketches.insert(id.to_string(), name.to_string());
                     }
@@ -2561,17 +4799,22 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }
                     }
                     for source in arr_of(item, "source_faces") {
-                        let point = need_val(source, "point", "thicken source face")?;
-                        if point.as_array().map_or(true, |p| {
-                            p.len() != 3 || p.iter().any(|v| v.as_f64().is_none())
-                        }) {
+                        // The copy is one sheet of all these faces.
+                        let mut points = vec![need_val(source, "point", "thicken source face")?];
+                        points.extend(arr_of(source, "other_points"));
+                        if !points.iter().all(|point| is_triple(point)) {
                             return Err(format!("thicken {name}: source face point required"));
+                        }
+                        // Thickened to one side from here, it covers both sides of the faces.
+                        let distance = source.get("distance_mm").cloned().unwrap_or(json!(0));
+                        if !distance.is_number() {
+                            return Err(format!("thicken {name}: source face distance required"));
                         }
                         commands.push(cmd(
                             "surface.offset",
                             json!({
                                 "body": need_str(source, "body", "thicken source face")?,
-                                "faces": [point], "distance": 0, "chain": false,
+                                "faces": points, "distance": distance, "chain": false,
                                 "body_name": need_str(source, "body_name", "thicken source face")?
                             }),
                         ));
@@ -2620,18 +4863,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     ));
                 }
                 "sheet_hem" => emit_sheet_hem(item, &mut commands)?,
-                "shell" => {
-                    commands.push(cmd(
-                        "solid.shell",
-                        json!({
-                            "name": name,
-                            "thickness": need_num(item, "thickness_mm", "shell")?,
-                            "direction": need_str(item, "direction", "shell")?,
-                            "faces": need_val(item, "faces", "shell")?,
-                            "tangent_chain": false,
-                        }),
-                    ));
-                }
+                "shell" => emit_shell(item, alone, &mut commands)?,
                 "combine" => {
                     let target = need_str(item, "target", "combine")?;
                     let tools = arr_of(item, "tools");
@@ -2650,13 +4882,6 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         .ok_or("combine: keep_tools must be explicit")?;
                     commands.push(cmd("solid.combine", json!({"name": name,
                         "target": target, "tools": tools, "operation": operation, "keep_tools": keep})));
-                    if !keep {
-                        for tool in tools {
-                            if let Some(tool) = tool.as_str() {
-                                named_bodies.remove(tool);
-                            }
-                        }
-                    }
                 }
                 "delete_faces" => {
                     let faces = arr_of(item, "faces");
@@ -2678,11 +4903,11 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         .get("heal")
                         .and_then(Value::as_bool)
                         .ok_or("delete_faces: heal must be explicit")?;
-                    commands.push(cmd(
-                        "face.delete",
-                        json!({"name": name,
-                        "faces": faces, "heal": heal}),
-                    ));
+                    let mut params = json!({"name": name, "faces": faces, "heal": heal});
+                    if let Some(body) = item.get("body").and_then(Value::as_str) {
+                        params["body"] = body.into();
+                    }
+                    commands.push(cmd("face.delete", params));
                 }
                 "offset_faces" => {
                     let faces = arr_of(item, "faces");
@@ -2695,25 +4920,50 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     {
                         return Err("offset_faces: explicit numeric face points required".into());
                     }
-                    commands.push(cmd("solid.offset_face", json!({"name": name,
-                        "faces": faces, "distance": need_num(item, "distance_mm", "offset_faces")?})));
+                    let mut params = json!({"name": name,
+                        "faces": faces, "distance": need_num(item, "distance_mm", "offset_faces")?});
+                    if let Some(body) = item.get("body").and_then(Value::as_str) {
+                        params["body"] = body.into();
+                    }
+                    commands.push(cmd("solid.offset_face", params));
                 }
-                "chamfer" => emit_chamfer(item, &mut commands)?,
-                "extrude" => emit_extrude(item, &sketches, &mut commands, &mut warnings)?,
+                "move_face" => commands.push(cmd("solid.transform_face", move_face(item, name)?)),
+                "chamfer" => {
+                    emit_chamfer(item, &mut commands)?;
+                    if item.get("flat_corners").is_some() {
+                        corner_cuts.insert(name.to_string());
+                    }
+                }
+                "extrude" => {
+                    // SolidCraft finds the object by the point. The name only shows that the
+                    // surface it is on was exported.
+                    let extent = item.get("extent");
+                    let end = extent.and_then(|extent| str_of(extent, "body"));
+                    if let Some(end) = end.filter(|end| !named_bodies.contains(*end)) {
+                        return Err(format!(
+                            "extrude {name}: no exported step names {end}, the surface it ends at"
+                        ));
+                    }
+                    emit_extrude(item, &sketches, &mut commands, &mut warnings)?
+                }
                 "rectangular_pattern" | "circular_pattern" => {
                     let params = need_val(item, "parameters", "pattern")?;
                     if !params.is_object() {
                         return Err(format!("pattern {name}: parameters must be an object"));
                     }
-                    commands.push(cmd(
-                        if kind == "rectangular_pattern" {
-                            "solid.pattern.rectangular"
-                        } else {
-                            "solid.pattern.circular"
-                        },
-                        params.clone(),
-                    ));
+                    let mut params = params.clone();
+                    if let Some(features) = params.get_mut("features") {
+                        *features = with_corner_cuts(features, &corner_cuts);
+                    }
+                    commands.push(if kind == "circular_pattern" {
+                        cmd("solid.pattern.circular", params)
+                    } else if let Some(copy) = copy_in_place(&params) {
+                        copy
+                    } else {
+                        cmd("solid.pattern.rectangular", params)
+                    });
                 }
+                "path_pattern" => commands.push(path_pattern(item, name, &sketches)?),
                 "mirror" => {
                     let selection = if item.get("bodies").is_some() {
                         "bodies"
@@ -2721,9 +4971,14 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         "features"
                     };
                     let mut params = Map::new();
+                    let selected = need_val(item, selection, "mirror")?;
                     params.insert(
                         selection.into(),
-                        need_val(item, selection, "mirror")?.clone(),
+                        if selection == "features" {
+                            with_corner_cuts(selected, &corner_cuts)
+                        } else {
+                            selected.clone()
+                        },
                     );
                     params.insert("plane".into(), need_val(item, "plane", "mirror")?.clone());
                     if let Some(combine) = item.get("combine") {
@@ -2734,7 +4989,16 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }
                         params.insert("combine".into(), combine.clone());
                     }
+                    if let Some(names) = item.get("body_names") {
+                        params.insert("body_names".into(), names.clone());
+                    }
                     commands.push(cmd("solid.mirror", Value::Object(params)));
+                }
+                "split" if item.get("curve_tool").is_some() || item.get("cylinder").is_some() => {
+                    emit_curve_split(item, index, &sketches, &mut named_bodies, &mut commands)?;
+                }
+                "split" if item.get("keep_name_at").is_some() => {
+                    emit_named_split(item, &mut named_bodies, &mut commands)?;
                 }
                 "split" => {
                     let body = need_str(item, "body", "split")?;
@@ -2751,24 +5015,31 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                     let names = split_names(item)?;
                     if !names.is_empty()
                         && (!named_bodies.contains(body)
-                            || named_bodies.contains(&format!("{body} (1)"))
                             || names.iter().any(|n| n != body && named_bodies.contains(n)))
                     {
                         return Err("split: input or result body identity collision".into());
                     }
-                    commands.push(cmd(
-                        "solid.split_body",
-                        json!({
-                            "body": body,
-                            "plane": need_val(item, "plane", "split")?,
-                        }),
-                    ));
-                    named_bodies.remove(body);
+                    if keep.is_some() && !alone {
+                        return Err("Split_trim: replay requires a single input body".into());
+                    }
+                    // Explicit temporary names prevent swaps from colliding.
+                    let temporary = [format!("__split_{index}_0"), format!("__split_{index}_1")];
+                    if temporary
+                        .iter()
+                        .any(|n| named_bodies.contains(n) || names.contains(n))
+                    {
+                        return Err("split: temporary name collision".into());
+                    }
+                    let mut params = json!({
+                        "body": body,
+                        "plane": need_val(item, "plane", "split")?,
+                    });
+                    if keep.is_some() || !names.is_empty() {
+                        params["body_name"] = json!(temporary[1]);
+                    }
+                    commands.push(cmd("solid.split_body", params));
                     if let Some(side) = keep {
-                        let second = format!("{body} (1)");
-                        if !named_bodies.is_empty() {
-                            return Err("Split_trim: replay requires a single input body".into());
-                        }
+                        let [_, second] = &temporary;
                         let removed = if side == "positive" {
                             second.as_str()
                         } else {
@@ -2779,31 +5050,15 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                             commands
                                 .push(cmd("body.rename", json!({"body": second, "name": body})));
                         }
-                        named_bodies.insert(body.to_string());
+                        infos.push(format!("{name}: one piece of this split is removed. If the plane cuts the body into more than two pieces, the others stay in the design; remove them there by hand"));
                     }
                     if !names.is_empty() {
-                        // Explicit temporary names prevent swaps from colliding.
-                        let temporary =
-                            [format!("__split_{index}_0"), format!("__split_{index}_1")];
-                        let sources = [body.to_string(), format!("{body} (1)")];
-                        if temporary
-                            .iter()
-                            .any(|n| named_bodies.contains(n) || names.contains(n))
-                        {
-                            return Err("split: temporary name collision".into());
-                        }
-                        for i in 0..2 {
-                            commands.push(cmd(
-                                "body.rename",
-                                json!({"body":sources[i], "name":temporary[i]}),
-                            ));
-                        }
-                        for i in 0..2 {
-                            commands.push(cmd(
-                                "body.rename",
-                                json!({"body":temporary[i], "name":names[i]}),
-                            ));
-                            named_bodies.insert(names[i].clone());
+                        commands.push(cmd(
+                            "body.rename",
+                            json!({"body": body, "name": temporary[0]}),
+                        ));
+                        for (piece, name) in temporary.iter().zip(&names) {
+                            commands.push(cmd("body.rename", json!({"body": piece, "name": name})));
                         }
                     }
                 }
@@ -2833,6 +5088,10 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                                 .get(id)
                                 .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
                             params.insert("sketch".into(), json!(sketch));
+                            if item.get("loops").and_then(Value::as_bool) == Some(true) {
+                                // Curves that meet cut as one run instead of each on its own.
+                                params.insert("loops".into(), json!(true));
+                            }
                         }
                         _ => {
                             return Err(
@@ -2842,6 +5101,106 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         }
                     }
                     commands.push(cmd("solid.split_face", Value::Object(params)));
+                }
+                "scale" => {
+                    let p = need_val(item, "parameters", "scale")?;
+                    let bodies = arr_of(p, "bodies");
+                    if bodies.is_empty()
+                        || bodies
+                            .iter()
+                            .any(|b| b.as_str().map_or(true, |n| !named_bodies.contains(n)))
+                    {
+                        return Err(format!(
+                            "{name}: every scaled body needs the name an exported step gave it"
+                        ));
+                    }
+                    need_val(p, "origin", "scale")?;
+                    if p.get("factor").is_none() && p.get("factors").is_none() {
+                        return Err(format!("{name}: missing factor"));
+                    }
+                    commands.push(cmd("solid.scale", p.clone()));
+                }
+                "boundary_fill" => {
+                    let p = need_val(item, "parameters", "boundary_fill")?;
+                    let tools = arr_of(p, "tools");
+                    if tools.is_empty()
+                        || tools
+                            .iter()
+                            .any(|t| t.as_str().map_or(true, |n| !named_bodies.contains(n)))
+                    {
+                        return Err(format!(
+                            "{name}: every tool body needs the name an exported step gave it"
+                        ));
+                    }
+                    let operation = str_of(p, "operation").unwrap_or("new");
+                    let participants = arr_of(p, "participants");
+                    let fits = match operation {
+                        "new" => participants.is_empty(),
+                        "join" | "cut" => !participants.is_empty(),
+                        _ => false,
+                    };
+                    if !fits {
+                        let why = "a fill makes a new body, or names the bodies it joins or cuts";
+                        return Err(format!("{name}: {why}"));
+                    }
+                    if participants
+                        .iter()
+                        .any(|b| b.as_str().map_or(true, |n| !named_bodies.contains(n)))
+                    {
+                        return Err(format!(
+                            "{name}: every body it changes needs the name an exported step gave it"
+                        ));
+                    }
+                    let mut planes = Vec::new();
+                    for (number, plane) in arr_of(p, "planes").iter().enumerate() {
+                        let made = format!("{name} plane {}", number + 1);
+                        if plane.get("base").is_none() {
+                            // A plane that isn't square to an axis is stated by a point and its normal.
+                            if !["origin", "normal"]
+                                .iter()
+                                .all(|key| plane.get(*key).is_some_and(is_triple))
+                            {
+                                return Err(format!(
+                                    "{name}: a plane needs an origin and a normal"
+                                ));
+                            }
+                            commands.push(cmd(
+                                "construct.plane.offset",
+                                json!({"base": {"origin": plane["origin"], "normal": plane["normal"]},
+                                    "offset": 0, "name": made}),
+                            ));
+                            planes.push(made);
+                            continue;
+                        }
+                        let base = need_str(plane, "base", "boundary_fill plane")?;
+                        let offset = need_num(plane, "offset_mm", "boundary_fill plane")?;
+                        if offset == 0.0 {
+                            planes.push(base.to_string());
+                            continue;
+                        }
+                        commands.push(cmd(
+                            "construct.plane.offset",
+                            json!({"base": base, "offset": offset, "name": made}),
+                        ));
+                        planes.push(made);
+                    }
+                    let mut params = json!({"name": name, "tools": tools, "planes": planes,
+                        "cells": need_val(p, "cells", "boundary_fill")?, "operation": operation,
+                        "remove_tools": p.get("remove_tools").and_then(Value::as_bool).unwrap_or(false)});
+                    if !participants.is_empty() {
+                        params["participants"] = json!(participants);
+                    }
+                    if let Some(body) = str_of(item, "body_name") {
+                        params["body_name"] = json!(body);
+                    }
+                    commands.push(cmd("solid.boundary_fill", params));
+                }
+                "surface_extrude" | "surface_revolve" => {
+                    emit_surface_sweep(item, &sketches, &mut commands)?
+                }
+                "surface_patch" | "surface_stitch" | "surface_trim" | "surface_extend"
+                | "surface_offset" => {
+                    emit_surface_step(item, &sketches, &mut named_bodies, &mut commands)?
                 }
                 "revolve" => emit_revolve(item, &sketches, &mut commands)?,
                 "coil" => emit_coil(item, &sketches, &mut commands)?,
@@ -2879,6 +5238,24 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                             .get(id)
                             .ok_or_else(|| format!("{name}: unknown sketch {id}"))?;
                         p.insert("sketch".into(), json!(sketch));
+                        // Loop picks, as a sketch text has, are written as an extrude writes them.
+                        let view = Value::Object(p.clone());
+                        let profiles = arr_of(&view, "profiles");
+                        let has = |key: &str| profiles.iter().any(|p| p.get(key).is_some());
+                        if has("pick_point") || (has("loops") && !uses_points(&view)) {
+                            validate_region_selection(&view)?;
+                            if let Some(profiles) = profiles_param(&view) {
+                                p.insert("profiles".into(), profiles);
+                            }
+                        }
+                    }
+                    if is_thread_label(item) {
+                        let size = thread_size(&item["parameters"]).ok_or_else(|| {
+                            "SolidCraft may not know a size of this standard".to_string()
+                        })?;
+                        p.insert("name".into(), json!(name));
+                        p.insert("designation".into(), json!(size));
+                        p.remove("standard");
                     }
                     let command = if kind == "coil_native" { "coil" } else { kind };
                     commands.push(cmd(&format!("solid.{command}"), Value::Object(p)));
@@ -2887,7 +5264,7 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                 "loft" | "rib" | "web" => emit_loft_wall(item, &sketches, &mut commands)?,
                 "sweep" => emit_sweep(item, &sketches, &mut commands)?,
                 "fillet" => emit_fillet(item, &mut commands)?,
-                "hole" => emit_hole(item, &mut commands)?,
+                "hole" => emit_hole(item, &mut commands, &mut warnings)?,
                 // Sketches carry evaluated frames; no standalone plane command is needed.
                 "construction_plane" => {
                     need_val(item, "plane", "construction plane")?;
@@ -2910,16 +5287,12 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                             "{name}: body {unknown:?} was not named by an exported creating feature or exact split-piece correspondence, so it has no exact exported body identity: naming the input from the Fusion body alone cannot establish correspondence; exporting its creating feature or split-piece correspondence is not supported yet"
                         ));
                     }
-                    if kind == "remove" {
-                        for b in bodies.iter().filter_map(Value::as_str) {
-                            named_bodies.remove(b);
-                        }
-                    }
                     let mut params = Map::new();
                     params.insert("bodies".into(), json!(bodies));
                     if kind == "move" {
                         params.insert("matrix".into(), need_val(item, "matrix", name)?.clone());
                         params.insert("name".into(), json!(name));
+                        copy_names(item, name, bodies.len(), &mut params)?;
                     }
                     commands.push(cmd(
                         if kind == "move" {
@@ -2930,9 +5303,25 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         Value::Object(params),
                     ));
                 }
+                // A body that the design renamed when it moved it to another component.
+                "rename_body" => {
+                    let body = need_str(item, "body", name)?;
+                    let made = need_str(item, "body_name", name)?;
+                    if !named_bodies.contains(body) || named_bodies.contains(made) {
+                        return Err(format!(
+                            "{name}: body {body:?} can't be renamed to {made:?}"
+                        ));
+                    }
+                    commands.push(cmd("body.rename", json!({"body": body, "name": made})));
+                }
                 "base_wire" => {
                     for sketch in arr_of(item, "sketches") {
-                        emit_sketch(sketch, &mut commands)?;
+                        emit_sketch(
+                            sketch,
+                            arr_of(model, "parameters"),
+                            &mut commands,
+                            &mut infos,
+                        )?;
                         sketches.insert(
                             need_str(sketch, "id", name)?.into(),
                             need_str(sketch, "name", name)?.into(),
@@ -2964,18 +5353,36 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
                         path,
                         text: format!("o {body}\n{geometry}"),
                         body_name: body.into(),
+                        pieces: vec![body.into()],
                     });
-                    named_bodies.insert(body.into());
                 }
                 "base_step" => {
-                    let (steps, files) = base_steps(item, index)?;
-                    for file in &files {
-                        named_bodies.insert(file.body_name.clone());
-                    }
+                    let (steps, files) = base_steps(item, index, &named_bodies)?;
                     commands.extend(steps);
+                    let start = sidecars.len();
                     sidecars.extend(files);
+                    let own = arr_of(item, "step_bodies")
+                        .iter()
+                        .map(|body| body[OWN_FILE] == json!(true))
+                        .collect();
+                    stored_files.push((start..sidecars.len(), own));
                 }
                 "empty_base" => {}
+                // What the steps so far made gives way to the stored shape that follows.
+                "replace_bodies" => {
+                    if !all_stated {
+                        return Err(
+                            "a body from the steps before has no stated name, so it can't be removed"
+                                .into(),
+                        );
+                    }
+                    let mut bodies: Vec<String> = named_bodies.drain().collect();
+                    bodies.sort();
+                    if !bodies.is_empty() {
+                        commands.push(cmd("solid.remove", json!({ "bodies": bodies })));
+                    }
+                    replaced = sidecars.len();
+                }
                 "unsupported" => {
                     let ty = str_of(item, "source_type")
                         .or_else(|| str_of(item, "fusion_type"))
@@ -2993,18 +5400,34 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             }
             Ok(())
         })();
+        let result = result.and_then(|()| names.follow(&mut commands, checkpoint, name));
         if let Err(reason) = result {
             commands.truncate(checkpoint);
-            named_bodies = body_checkpoint;
-            warnings.push(format!("{kind} {name}: {reason}; skipped"));
-        } else {
-            for c in &commands[checkpoint..] {
-                if let Some(body) = c.get("params").and_then(|p| str_of(p, "body_name")) {
-                    named_bodies.insert(body.to_string());
-                }
+            sidecars.truncate(sidecar_checkpoint);
+            stored_files.retain(|(files, _): &StepFiles| files.end <= sidecar_checkpoint);
+            infos.truncate(info_checkpoint);
+            if is_thread_label(item) {
+                warnings.push(format!(
+                    "Info: {name}: the label of its cosmetic thread {} isn't carried over; the cylinder has the diameter Fusion gave it: {reason}",
+                    str_of(&item["parameters"], "designation").unwrap_or("")
+                ));
+                continue;
             }
+            let skip = format!("{kind} {name}: {reason}");
+            warnings.push(format!("{skip}; skipped"));
+            // These make no solid; a feature that needed one of them is refused itself.
+            body_lost |= !matches!(
+                kind,
+                "sketch" | "construction_plane" | "base_wire" | "base_mesh"
+            );
+            first_skip.get_or_insert(skip);
+        } else {
+            formulas.write(item, &mut commands[checkpoint..]);
         }
+        named_bodies.clone_from(&names.known);
     }
+
+    infos.extend(formulas.note());
 
     // Hidden solids are written like visible ones and then hidden, so geometry and
     // mass match. SolidCraft finds a body by name, and only bodies that a command
@@ -3028,7 +5451,6 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             }
         }
     }
-    let mut infos = Vec::new();
     let features = if !unnamed_hidden.is_empty() && all_hidden(model) {
         name_body_features(&mut commands, "")
     } else {
@@ -3051,18 +5473,512 @@ pub fn emit(model: &Value) -> Result<Emitted, String> {
             json!({"items": hidden_bodies, "visible": false}),
         ));
     }
+    let hidden_sketches = hidden_sketches(timeline, &renamed, &commands);
+    if !hidden_sketches.is_empty() {
+        commands.push(cmd(
+            "browser.visibility",
+            json!({"items": hidden_sketches, "visible": false}),
+        ));
+    }
     let all_bodies_named = named.len() == solids.len();
+    let shown = sidecars.get_mut(replaced..).unwrap_or_default();
+    paint_bodies(model, shown, &named_bodies, &mut commands);
+    paint_faces(model, shown, &named_bodies, &mut commands, &mut infos);
+    share_files(&mut commands, &mut sidecars, &stored_files, &see_through);
 
-    Ok(Emitted {
+    let emitted = Emitted {
         script: json!({ "commands": commands }),
         warnings,
         infos,
         sidecars,
         named_bodies: named,
         hidden_bodies,
+        hidden_sketches,
         all_bodies_named,
+        stored: Vec::new(),
         single_body_parts: Vec::new(),
-    })
+        part_of_component: BTreeMap::new(),
+    };
+    Ok((emitted, first_skip.filter(|_| body_lost)))
+}
+
+/// The color of a body without any that has to be see-through.
+const PLAIN_COLOR: [u8; 3] = [160, 160, 160];
+
+/// How see-through a body is: `None` for a solid look.
+fn opacity_of(body: &Value) -> Option<f64> {
+    body["opacity"]
+        .as_f64()
+        .filter(|opacity| (0.0..1.0).contains(opacity))
+}
+
+/// Color and see-through bodies. The design states the color it shows each body with, which
+/// can differ from the one in a stored shape's STEP text: that is the material's, also where an
+/// appearance on a component or an occurrence covers it. The STEP text brings no transparency,
+/// and a body rebuilt from steps brings neither, so it takes the color of its stored shape when
+/// the design states none. An assigned body appearance replaces the colors of single faces in
+/// an imported shape, so where there are some, the color and the transparency go into the STEP
+/// text instead.
+fn paint_bodies(
+    model: &Value,
+    sidecars: &mut [Sidecar],
+    named_bodies: &HashSet<String>,
+    commands: &mut Vec<Value>,
+) {
+    let stored = arr_of(&model["stored"], "step_bodies");
+    // A part can be left without body rows, as a linked one with a step that can't be read.
+    // Its stored shape then says itself how it looks. A body's own row wins.
+    let shapes = arr_of(model, "timeline")
+        .iter()
+        .filter(|item| str_of(item, "kind") == Some("base_step"))
+        .flat_map(|item| arr_of(item, "step_bodies"))
+        .filter(|shape| shape.get("color").is_some() || shape.get("opacity").is_some());
+    let mut painted = HashSet::new();
+    for body in arr_of(model, "bodies").iter().chain(shapes) {
+        let Some(name) = str_of(body, "name") else {
+            continue;
+        };
+        if str_of(body, "kind") == Some("mesh") || !painted.insert(name) {
+            continue;
+        }
+        let opacity = opacity_of(body);
+        let shown = shown_color(body);
+        let imported = sidecars
+            .iter_mut()
+            .find(|sidecar| sidecar.body_name == name);
+        let (bodies, color) = if let Some(sidecar) = imported {
+            let stated = step_color(&sidecar.text);
+            let color = match opacity {
+                None => {
+                    let Some(color) = shown.filter(|color| Some(*color) != stated) else {
+                        continue;
+                    };
+                    color
+                }
+                Some(_) => shown.or(stated).unwrap_or(PLAIN_COLOR),
+            };
+            if let Some(text) = recolor_solids(&sidecar.text, color, opacity) {
+                sidecar.text = text;
+                continue;
+            }
+            (sidecar.pieces.clone(), shown.or(stated))
+        } else if named_bodies.contains(name) {
+            let color = shown.or_else(|| {
+                stored
+                    .iter()
+                    .find(|shape| str_of(shape, "name") == Some(name))
+                    .and_then(|shape| str_of(shape, "step_text"))
+                    .and_then(step_color)
+            });
+            if color.is_none() && opacity.is_none() {
+                continue;
+            }
+            (vec![name.to_string()], color)
+        } else {
+            continue;
+        };
+        let mut params = json!({"bodies": bodies, "color": color.unwrap_or(PLAIN_COLOR)});
+        if let Some(opacity) = opacity {
+            params["opacity"] = json!(opacity);
+        }
+        commands.push(cmd("appearance.assign", params));
+    }
+}
+
+/// Color the faces that look other than their body, each picked by a point on it. A face's
+/// appearance wins over its body's, in an imported shape too, so this follows the body's color.
+fn paint_faces(
+    model: &Value,
+    sidecars: &[Sidecar],
+    named_bodies: &HashSet<String>,
+    commands: &mut Vec<Value>,
+    infos: &mut Vec<String>,
+) {
+    for body in arr_of(model, "bodies") {
+        let entries = arr_of(body, "face_colors");
+        let Some(name) = str_of(body, "name") else {
+            continue;
+        };
+        if entries.is_empty() || str_of(body, "kind") == Some("mesh") {
+            continue;
+        }
+        let target = match sidecars.iter().find(|sidecar| sidecar.body_name == name) {
+            Some(sidecar) => match sidecar.pieces.as_slice() {
+                [piece] => Ok(piece.as_str()),
+                _ => Err("it comes over as several bodies"),
+            },
+            None if named_bodies.contains(name) => Ok(name),
+            None => Err("the script has no name for it"),
+        };
+        let target = match target {
+            Ok(target) => target,
+            Err(why) => {
+                infos.push(format!(
+                    "{name}: the colors of single faces are not exported: {why}"
+                ));
+                continue;
+            }
+        };
+        for entry in entries {
+            let points: Vec<&Value> = arr_of(entry, "points_mm")
+                .iter()
+                .filter(|point| is_triple(point))
+                .collect();
+            let Some(color) = shown_color(entry).filter(|_| !points.is_empty()) else {
+                infos.push(format!(
+                    "{name}: a color of single faces has no usable color or point and is not exported"
+                ));
+                continue;
+            };
+            let mut params = json!({"body": target, "faces": points, "color": color});
+            if let Some(opacity) = entry["opacity"]
+                .as_f64()
+                .filter(|opacity| (0.0..1.0).contains(opacity))
+            {
+                params["opacity"] = json!(opacity);
+            }
+            commands.push(cmd("appearance.assign", params));
+        }
+    }
+}
+
+/// Take the face colors of `bodies` out of `commands`, with their points mirrored as
+/// [`mirror_commands`] mirrors the bodies. They belong after it: before it the points don't lie
+/// on the faces.
+fn mirrored_face_colors(commands: &mut Vec<Value>, bodies: &[String]) -> Vec<Value> {
+    let (mut moved, kept): (Vec<Value>, Vec<Value>) =
+        std::mem::take(commands).into_iter().partition(|command| {
+            command["command"] == "appearance.assign"
+                && command["params"]["faces"].is_array()
+                && bodies
+                    .iter()
+                    .any(|body| command["params"]["body"].as_str() == Some(body.as_str()))
+        });
+    *commands = kept;
+    for command in &mut moved {
+        let points = command
+            .pointer_mut("/params/faces")
+            .and_then(Value::as_array_mut);
+        for x in points
+            .into_iter()
+            .flatten()
+            .filter_map(|point| point.get_mut(0))
+        {
+            if let Some(value) = x.as_f64() {
+                *x = json!(-value);
+            }
+        }
+    }
+    moved
+}
+
+/// The color that the design shows a body with, when it states one.
+fn shown_color(body: &Value) -> Option<[u8; 3]> {
+    let channels: Vec<u8> = arr_of(body, "color")
+        .iter()
+        .filter_map(Value::as_f64)
+        .filter(|value| (0.0..=255.0).contains(value) && value.fract() == 0.0)
+        .map(|value| value as u8)
+        .collect();
+    <[u8; 3]>::try_from(channels).ok()
+}
+
+/// One record of a STEP file.
+struct StepRecord {
+    /// Where it stands in the text, from its `#` through its semicolon.
+    at: std::ops::Range<usize>,
+    number: String,
+    /// What follows `=`, without spaces and quoted names.
+    body: String,
+}
+
+/// The numbered records of a STEP file, in the order of the text.
+fn step_records(text: &str) -> Vec<StepRecord> {
+    // Records end at a semicolon outside quotes; quoted names are dropped on the way.
+    let mut records = Vec::new();
+    let mut record = String::new();
+    let mut start = None;
+    let mut quoted = false;
+    for (index, c) in text.char_indices() {
+        if start.is_none() && !c.is_whitespace() {
+            start = Some(index);
+        }
+        match c {
+            '\'' => quoted = !quoted,
+            _ if quoted || c.is_whitespace() => {}
+            ';' => {
+                if let Some((number, body)) = record
+                    .strip_prefix('#')
+                    .and_then(|record| record.split_once('='))
+                {
+                    records.push(StepRecord {
+                        at: start.unwrap_or(index)..index + 1,
+                        number: number.to_string(),
+                        body: body.to_string(),
+                    });
+                }
+                record.clear();
+                start = None;
+            }
+            _ => record.push(c),
+        }
+    }
+    records
+}
+
+/// The numbers of the records that a record refers to, in order.
+fn references(record: &str) -> Vec<String> {
+    record
+        .split('#')
+        .skip(1)
+        .map(|part| part.chars().take_while(char::is_ascii_digit).collect())
+        .collect()
+}
+
+fn is_solid(record: &str) -> bool {
+    record.starts_with("MANIFOLD_SOLID_BREP(") || record.starts_with("BREP_WITH_VOIDS(")
+}
+
+/// The item that a styled item gives its styles to, and how many references follow the styles:
+/// an overriding item names the item it styles before the styled item that it overrides.
+fn styled_target(record: &str) -> Option<(String, usize)> {
+    let after = if record.starts_with("STYLED_ITEM(") {
+        1
+    } else if record.starts_with("OVER_RIDING_STYLED_ITEM(") {
+        2
+    } else {
+        return None;
+    };
+    let mut named = references(record);
+    named.truncate(named.len().checked_sub(after - 1)?);
+    Some((named.pop()?, after))
+}
+
+/// The number of the first color record behind the styles of a styled item.
+fn style_color(records: &HashMap<&str, &str>, record: &str, after: usize) -> Option<String> {
+    let mut queue = references(record);
+    queue.truncate(queue.len().checked_sub(after)?);
+    let mut seen = HashSet::new();
+    while let Some(number) = queue.pop() {
+        let Some(inside) = records.get(number.as_str()) else {
+            continue;
+        };
+        if inside.starts_with("COLOUR_RGB(") {
+            return Some(number);
+        }
+        if seen.insert(number) {
+            queue.extend(references(inside));
+        }
+    }
+    None
+}
+
+/// Add the records of a surface style that has the color of record `rgb`, see-through when an
+/// opacity is given. They are numbered from `next`; the number of the assignment that a styled
+/// item names is returned.
+fn surface_style(added: &mut String, next: &mut u64, rgb: &str, opacity: Option<f64>) -> u64 {
+    let mut number = || {
+        *next += 1;
+        *next - 1
+    };
+    let [fill_color, fill, surface_fill] = [number(), number(), number()];
+    added.push_str(&format!(
+        "#{fill_color}=FILL_AREA_STYLE_COLOUR('',#{rgb});\n\
+         #{fill}=FILL_AREA_STYLE('',(#{fill_color}));\n\
+         #{surface_fill}=SURFACE_STYLE_FILL_AREA(#{fill});\n"
+    ));
+    let mut elements = format!("#{surface_fill}");
+    if let Some(opacity) = opacity {
+        let [transparent, rendering] = [number(), number()];
+        let transparency = format!("{:.15}", 1.0 - opacity);
+        added.push_str(&format!(
+            "#{transparent}=SURFACE_STYLE_TRANSPARENT({transparency});\n\
+             #{rendering}=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#{rgb},(#{transparent}));\n"
+        ));
+        elements.push_str(&format!(",#{rendering}"));
+    }
+    let [side, usage, style] = [number(), number(), number()];
+    added.push_str(&format!(
+        "#{side}=SURFACE_SIDE_STYLE('',({elements}));\n\
+         #{usage}=SURFACE_STYLE_USAGE(.BOTH.,#{side});\n\
+         #{style}=PRESENTATION_STYLE_ASSIGNMENT((#{usage}));\n"
+    ));
+    style
+}
+
+/// The STEP text with `color` on its solids and the colors of single faces left as they are.
+/// With an opacity, the solids and the colored faces get it too. None for a file without
+/// colored faces or without a solid.
+fn recolor_solids(text: &str, color: [u8; 3], opacity: Option<f64>) -> Option<String> {
+    let records = step_records(text);
+    let bodies: HashMap<&str, &str> = records
+        .iter()
+        .map(|record| (record.number.as_str(), record.body.as_str()))
+        .collect();
+    let is_face = |number: &str| {
+        bodies
+            .get(number)
+            .is_some_and(|body| body.starts_with("ADVANCED_FACE("))
+    };
+    let has_colored_faces = records
+        .iter()
+        .filter_map(|record| styled_target(&record.body))
+        .any(|(number, _)| is_face(&number));
+    let mut unstyled: Vec<&str> = records
+        .iter()
+        .filter(|record| is_solid(&record.body))
+        .map(|record| record.number.as_str())
+        .collect();
+    if !has_colored_faces || unstyled.is_empty() {
+        return None;
+    }
+    // Half the range is left free, so numbering the new records can't overflow.
+    let last = records
+        .iter()
+        .filter_map(|record| record.number.parse::<u64>().ok())
+        .max()
+        .filter(|last| *last < u64::MAX / 2)?;
+    let rgb = last + 1;
+    let [r, g, b] = color.map(|channel| format!("{:.15}", f64::from(channel) / 255.0));
+    let mut added = format!("#{rgb}=COLOUR_RGB('',{r},{g},{b});\n");
+    let mut next = rgb + 1;
+    let style = surface_style(&mut added, &mut next, &rgb.to_string(), opacity);
+    let mut edits = Vec::new();
+    // One see-through style for each color of a face, under the face's own color record.
+    let mut face_styles: HashMap<String, u64> = HashMap::new();
+    for record in &records {
+        let Some((target, after)) = styled_target(&record.body) else {
+            continue;
+        };
+        if bodies
+            .get(target.as_str())
+            .is_some_and(|body| is_solid(body))
+        {
+            // An overriding item of a solid keeps its style.
+            if after != 1 {
+                continue;
+            }
+            unstyled.retain(|number| *number != target);
+            edits.push((
+                record.at.clone(),
+                format!("#{}=STYLED_ITEM('',(#{style}),#{target});", record.number),
+            ));
+        } else if opacity.is_some() && is_face(&target) {
+            let Some(own) = style_color(&bodies, &record.body, after) else {
+                continue;
+            };
+            let style = *face_styles
+                .entry(own)
+                .or_insert_with_key(|own| surface_style(&mut added, &mut next, own, opacity));
+            let number = &record.number;
+            let line = match references(&record.body).pop().filter(|_| after == 2) {
+                Some(over) => {
+                    format!("#{number}=OVER_RIDING_STYLED_ITEM('',(#{style}),#{target},#{over});")
+                }
+                None => format!("#{number}=STYLED_ITEM('',(#{style}),#{target});"),
+            };
+            edits.push((record.at.clone(), line));
+        }
+    }
+    let mut new_items = String::new();
+    for solid in &unstyled {
+        let item = next;
+        next += 1;
+        added.push_str(&format!("#{item}=STYLED_ITEM('',(#{style}),#{solid});\n"));
+        new_items.push_str(&format!("#{item},"));
+    }
+    // The file lists its styled items in one presentation record.
+    let list = records.iter().find(|record| {
+        record
+            .body
+            .starts_with("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(")
+    });
+    if let Some(list) = list.filter(|_| !new_items.is_empty()) {
+        // The list is the first parenthesis that opens on a reference.
+        if let Some(found) = text
+            .get(list.at.clone())
+            .and_then(|record| record.find("(#"))
+        {
+            let first = list.at.start + found + 1;
+            edits.push((first..first, new_items));
+        }
+    }
+    let end = text.rfind("ENDSEC;").unwrap_or(text.len());
+    edits.push((end..end, added));
+    edits.sort_by_key(|(at, _)| at.start);
+    let mut out = String::with_capacity(text.len() + 1024);
+    let mut done = 0;
+    for (at, new) in edits {
+        out.push_str(text.get(done..at.start)?);
+        out.push_str(&new);
+        done = at.end;
+    }
+    out.push_str(text.get(done..)?);
+    Some(out)
+}
+
+/// The one color that a STEP file gives its solids, or none when it states none or several.
+/// A color of some faces only is left out.
+fn step_color(text: &str) -> Option<[u8; 3]> {
+    let records: HashMap<String, String> = step_records(text)
+        .into_iter()
+        .map(|record| (record.number, record.body))
+        .collect();
+    let mut solid_colors = BTreeSet::new();
+    let mut face_colors = BTreeSet::new();
+    let mut styled_faces = HashSet::new();
+    for record in records.values() {
+        if !record.starts_with("STYLED_ITEM(") {
+            continue;
+        }
+        let mut queue = references(record);
+        // The styled shape comes last, after the styles.
+        let Some(number) = queue.pop() else {
+            continue;
+        };
+        let item = records.get(&number).map_or("", String::as_str);
+        let colors = if is_solid(item) {
+            &mut solid_colors
+        } else if item.starts_with("ADVANCED_FACE(") {
+            styled_faces.insert(number);
+            &mut face_colors
+        } else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        while let Some(number) = queue.pop() {
+            let Some(inside) = records.get(&number) else {
+                continue;
+            };
+            if !seen.insert(number) {
+                continue;
+            }
+            if let Some(values) = inside.strip_prefix("COLOUR_RGB(") {
+                let channels: Vec<u8> = values
+                    .trim_end_matches(')')
+                    .split(',')
+                    .skip(1)
+                    .filter_map(|value| value.parse::<f64>().ok())
+                    .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+                    .collect();
+                if let Ok(color) = <[u8; 3]>::try_from(channels) {
+                    colors.insert(color);
+                }
+            }
+            queue.extend(references(inside));
+        }
+    }
+    // Face by face, the color is the body's only when every face has it.
+    let faces = records
+        .values()
+        .filter(|record| record.starts_with("ADVANCED_FACE("))
+        .count();
+    let mut colors = if solid_colors.is_empty() && styled_faces.len() == faces {
+        face_colors
+    } else {
+        solid_colors
+    };
+    colors.pop_first().filter(|_| colors.is_empty())
 }
 
 /// Turn every number in `v` into a float, so `40` and `40.0` compare equal.
@@ -3107,6 +6023,95 @@ mod refusal_tests {
         assert!(arr_of(&emitted.script, "commands")
             .iter()
             .any(|c| c["command"] == "file.insert_mesh"));
+    }
+
+    #[test]
+    fn a_split_in_a_component_renames_the_piece_that_solidcraft_made() {
+        let rename =
+            |body: &str, name: &str| cmd("body.rename", json!({"body": body, "name": name}));
+        let split = |body: &str| cmd("solid.split_body", json!({"body": body}));
+        let commands = [
+            cmd(
+                "solid.extrude",
+                json!({"name": "Extrude1", "body_name": "Block"}),
+            ),
+            split("Block"),
+            rename("Block", "__split_1_0"),
+            rename("Block (1)", "__split_1_1"),
+            rename("__split_1_0", "Block"),
+            rename("__split_1_1", "Block (1)"),
+            cmd("solid.remove", json!({"bodies": ["Block (1)"]})),
+        ];
+        let got = qualify_commands(&commands, 2, "Part", &BTreeMap::new());
+        assert_eq!(got[1]["params"]["body"], "Block (Part)");
+        // The piece as SolidCraft named it, then the final name, qualified like any other.
+        assert_eq!(got[3]["params"]["body"], "Block (Part) (1)");
+        assert_eq!(got[5]["params"]["name"], "Block (1) (Part)");
+        assert_eq!(got[6]["params"]["bodies"], json!(["Block (1) (Part)"]));
+
+        // Without a rename, a later step still finds the second piece.
+        let kept = [commands[0].clone(), split("Block"), commands[6].clone()];
+        let got = qualify_commands(&kept, 2, "Part", &BTreeMap::new());
+        assert_eq!(got[2]["params"]["bodies"], json!(["Block (Part) (1)"]));
+
+        // Once that piece is removed, a later body with its name is that later body.
+        let mut later = kept.to_vec();
+        later.push(cmd(
+            "solid.extrude",
+            json!({"name": "Extrude2", "body_name": "Block (1)"}),
+        ));
+        later.push(commands[6].clone());
+        let got = qualify_commands(&later, 2, "Part", &BTreeMap::new());
+        assert_eq!(got[2]["params"]["bodies"], json!(["Block (Part) (1)"]));
+        assert_eq!(got[3]["params"]["body_name"], "Block (1) (Part)");
+        assert_eq!(got[4]["params"]["bodies"], json!(["Block (1) (Part)"]));
+    }
+
+    #[test]
+    fn a_name_that_a_parameter_shares_means_the_parameter_only_in_a_size() {
+        let commands = [
+            cmd(
+                "parameters.add",
+                json!({"name": "wall", "expression": "4 mm"}),
+            ),
+            cmd(
+                "parameters.add",
+                json!({"name": "rim", "expression": "wall / 2"}),
+            ),
+            cmd("sketch.create", json!({"name": "wall", "offset": "wall"})),
+            cmd(
+                "solid.extrude",
+                json!({"name": "Raise", "sketch": "wall", "distance": "wall", "distance2": "rim + wall",
+                    "body_name": "rim"}),
+            ),
+            cmd(
+                "solid.fillet",
+                json!({"name": "Round", "body": "rim", "edge_radii": ["rim", 1.0]}),
+            ),
+        ];
+        let shared = BTreeMap::from(
+            [("wall", "wall"), ("rim", "rim_Lid")].map(|(a, b)| (a.to_string(), b.to_string())),
+        );
+        let got = qualify_commands(&commands, 7, "Part", &shared);
+        let params: Vec<&Value> = got.iter().map(|command| &command["params"]).collect();
+        assert_eq!(*params[0], json!({"name": "wall", "expression": "4 mm"}));
+        assert_eq!(
+            *params[1],
+            json!({"name": "rim_Lid", "expression": "wall / 2"})
+        );
+        assert_eq!(
+            *params[2],
+            json!({"name": "wall__component_7", "offset": "wall"})
+        );
+        assert_eq!(
+            *params[3],
+            json!({"name": "Raise (Part)", "sketch": "wall__component_7", "distance": "wall",
+                "distance2": "rim_Lid + wall", "body_name": "rim__component_7"})
+        );
+        assert_eq!(
+            *params[4],
+            json!({"name": "Round (Part)", "body": "rim__component_7", "edge_radii": ["rim_Lid", 1.0]})
+        );
     }
 
     #[test]
@@ -3199,7 +6204,12 @@ mod refusal_tests {
             .unwrap()["params"]["name"]
             .as_str()
             .unwrap();
-        let mut expected = qualify_commands(arr_of(&standalone.script, "commands"), 2, component);
+        let mut expected = qualify_commands(
+            arr_of(&standalone.script, "commands"),
+            2,
+            component,
+            &BTreeMap::new(),
+        );
         for command in &mut expected {
             match command["command"].as_str().unwrap() {
                 "file.insert_step" => command["params"]["path"] = json!("document-2/base-0-0.step"),
@@ -3218,6 +6228,404 @@ mod refusal_tests {
                 .filter(|c| c["command"] == "occurrence.copy")
                 .count(),
             1
+        );
+    }
+
+    /// The stored shape of the base STEP model, as the exporter adds it to a part.
+    fn stored_shape() -> Value {
+        let base: Value =
+            serde_json::from_str(include_str!("../../../tests/models/base_step.json")).unwrap();
+        base["timeline"][0].clone()
+    }
+
+    fn refused_part(document: &str, linked: bool) -> Value {
+        json!({"schema": MODEL_SCHEMA, "source":{"document":document,"linked":linked},
+            "stored": stored_shape(), "bodies":[{"name":"Seed"}], "timeline":[
+                {"kind":"unsupported","name":"A","fusion_type":"LoftFeature","reason":"no loft"},
+                {"kind":"unsupported","name":"B","reason":"no other"}]})
+    }
+
+    #[test]
+    fn a_refused_step_gives_the_stored_shape_with_one_warning() {
+        let emitted = emit(&refused_part("Block", false)).unwrap();
+        assert_eq!(emitted.sidecars.len(), 1);
+        assert_eq!(emitted.sidecars[0].body_name, "Seed");
+        assert_eq!(emitted.named_bodies, ["Seed"]);
+        assert_eq!(
+            emitted.warnings,
+            ["Block: kept as stored shape: unsupported A: A: LoftFeature: no loft"]
+        );
+        assert_eq!(emitted.stored.len(), 1);
+        assert_eq!(emitted.stored[0].key, SINGLE_PART);
+        let mut without = refused_part("Block", false);
+        without.as_object_mut().unwrap().remove("stored");
+        let emitted = emit(&without).unwrap();
+        assert!(emitted.sidecars.is_empty() && emitted.stored.is_empty());
+        assert_eq!(emitted.warnings.len(), 2);
+    }
+
+    #[test]
+    fn a_stored_shape_without_body_rows_shows_the_look_it_carries() {
+        let mut part = json!({"schema": MODEL_SCHEMA, "source":{"document":"Block"},
+            "stored": stored_shape(), "bodies":[], "timeline":[]});
+        part["stored"]["step_bodies"][0]["color"] = json!([0, 200, 0]);
+        part["stored"]["step_bodies"][0]["opacity"] = json!(0.3);
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let looks = |part: &Value| {
+            let emitted = emit_with(part, &forced).unwrap();
+            appearances(arr_of(&emitted.script, "commands"))
+        };
+        assert_eq!(
+            looks(&part),
+            [json!({"bodies":["Seed"],"color":[0, 200, 0],"opacity":0.3})]
+        );
+        // The body's own row wins over what the stored shape carries.
+        part["bodies"] = json!([{"name":"Seed","color":[10, 10, 10]}]);
+        assert_eq!(
+            looks(&part),
+            [json!({"bodies":["Seed"],"color":[10, 10, 10]})]
+        );
+    }
+
+    #[test]
+    fn a_stored_shape_waits_until_it_is_needed_or_asked_for() {
+        let part = json!({"schema": MODEL_SCHEMA, "source":{"document":"Block"},
+            "stored": stored_shape(), "bodies":[], "timeline":[]});
+        assert!(emit(&part).unwrap().sidecars.is_empty());
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let emitted = emit_with(&part, &forced).unwrap();
+        assert_eq!(emitted.sidecars.len(), 1);
+        assert_eq!(emitted.warnings, ["Block: kept as stored shape: asked for"]);
+    }
+
+    #[test]
+    fn a_linked_part_in_an_assembly_keeps_its_stored_shape() {
+        let place = |name: &str| json!({"name":name,"document":"c1","suppressed":false,"grounded":false,"visible":true,"matrix_mm":[1,0,0,0,0,1,0,0,0,0,1,0]});
+        let model = json!({"schema": MODEL_SCHEMA, "bodies":[], "timeline":[], "assembly":{
+            "documents":{"c1": refused_part("Block", true)},
+            "occurrences":[place("Block:1"), place("Block:2")], "refusals":[]}});
+        let emitted = emit(&model).unwrap();
+        assert_eq!(
+            emitted.warnings,
+            ["Block: kept as stored shape: unsupported A: A: LoftFeature: no loft"]
+        );
+        assert_eq!(emitted.sidecars.len(), 1);
+        assert_eq!(emitted.sidecars[0].path, "document-1/base-0-0.step");
+        assert_eq!(emitted.sidecars[0].body_name, "Seed (Block)");
+        assert_eq!(emitted.stored[0].key, "c1");
+        assert_eq!(resolve_part(&model, "c1").unwrap(), "c1");
+        assert_eq!(resolve_part(&model, "Block").unwrap(), "c1");
+        assert!(resolve_part(&model, "Other").is_err());
+    }
+
+    /// A STEP file in the shape Fusion writes: one styled solid with a second style that no
+    /// styled item uses, and a color of one face.
+    fn styled_step(name: &str) -> String {
+        format!(
+            "#1=MANIFOLD_SOLID_BREP('{name}',#9);\n\
+             #2=STYLED_ITEM('',(#3),#1);\n\
+             #3=PRESENTATION_STYLE_ASSIGNMENT((#4));\n\
+             #4=SURFACE_STYLE_FILL_AREA(#5);\n\
+             #5=COLOUR_RGB('Opaque(40,80,120); #1',0.156862745098039,0.313725490196078,\n0.470588235294118);\n\
+             #6=COLOUR_RGB('Steel',0.5,0.5,0.5);\n\
+             #7=OVER_RIDING_STYLED_ITEM('',(#6),#8,#2);\n"
+        )
+    }
+
+    /// [`styled_step`] with the face that it colors, listed as Fusion writes a STEP file.
+    fn faced_step(name: &str) -> String {
+        format!(
+            "{}#8=ADVANCED_FACE('',(),#9,.T.);\nENDSEC;\n",
+            styled_step(name)
+        )
+    }
+
+    fn painted_part_of(opacity: Option<f64>, text: String) -> Value {
+        let mut part = painted_part(opacity);
+        part["stored"]["step_bodies"] = json!([{"name":"Body1","step_text":text}]);
+        part
+    }
+
+    #[test]
+    fn a_see_through_stored_shape_keeps_the_colors_of_its_faces() {
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let part = painted_part_of(Some(0.3), faced_step("Body1"));
+        let emitted = emit_with(&part, &forced).unwrap();
+        // An assigned appearance would replace the face's color.
+        assert!(appearances(arr_of(&emitted.script, "commands")).is_empty());
+        let text = &emitted.sidecars[0].text;
+        // Records 9 to 17 are the color and see-through style of the solid, 18 to 25 that of
+        // the face, under the face's own color record.
+        assert!(text.contains("#2=STYLED_ITEM('',(#17),#1);"));
+        assert!(text.contains("#7=OVER_RIDING_STYLED_ITEM('',(#25),#8,#2);"));
+        assert!(text.contains("#18=FILL_AREA_STYLE_COLOUR('',#6);"));
+        assert!(text.contains("#13=SURFACE_STYLE_TRANSPARENT(0.700000000000000);"));
+        assert!(text.contains("#21=SURFACE_STYLE_TRANSPARENT(0.700000000000000);"));
+        assert!(text
+            .contains("#14=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#9,(#13));"));
+        assert!(text.contains("#15=SURFACE_SIDE_STYLE('',(#12,#14));"));
+        assert_eq!(step_color(text), Some([40, 80, 120]));
+        // An opaque one needs nothing: its STEP text already has that color.
+        let part = painted_part_of(None, faced_step("Body1"));
+        let emitted = emit_with(&part, &forced).unwrap();
+        assert!(appearances(arr_of(&emitted.script, "commands")).is_empty());
+        assert!(!emitted.sidecars[0].text.contains("TRANSPARENT"));
+    }
+
+    #[test]
+    fn an_opaque_stored_shape_keeps_overriding_face_colors_under_another_color() {
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let mut part = painted_part_of(None, faced_step("Body1"));
+        part["bodies"][0]["color"] = json!([10, 10, 10]);
+        let emitted = emit_with(&part, &forced).unwrap();
+        assert!(appearances(arr_of(&emitted.script, "commands")).is_empty());
+        let text = &emitted.sidecars[0].text;
+        assert_eq!(step_color(text), Some([10, 10, 10]));
+        assert!(text.contains("#7=OVER_RIDING_STYLED_ITEM('',(#6),#8,#2);"));
+    }
+
+    fn appearances(commands: &[Value]) -> Vec<Value> {
+        commands
+            .iter()
+            .filter(|command| command["command"] == "appearance.assign")
+            .map(|command| command["params"].clone())
+            .collect()
+    }
+
+    fn painted_part(opacity: Option<f64>) -> Value {
+        let mut part: Value =
+            serde_json::from_str(include_str!("../../../tests/models/box.json")).unwrap();
+        part["timeline"][1]["body_name"] = json!("Body1");
+        part["stored"] = stored_shape();
+        part["stored"]["step_bodies"] = json!([{"name":"Body1","step_text":styled_step("Body1")}]);
+        if let Some(opacity) = opacity {
+            part["bodies"][0]["opacity"] = json!(opacity);
+        }
+        part
+    }
+
+    #[test]
+    fn a_color_of_every_face_is_the_color_of_the_body() {
+        let text = "#1=ADVANCED_FACE('',(),#8,.T.);\n#2=STYLED_ITEM('',(#3),#1);\n\
+                    #3=COLOUR_RGB('a',1.,0.,0.);\n";
+        assert_eq!(step_color(text), Some([255, 0, 0]));
+        let partly = format!("{text}#4=ADVANCED_FACE('',(),#8,.T.);\n");
+        assert_eq!(step_color(&partly), None);
+    }
+
+    #[test]
+    fn a_rebuilt_body_takes_the_color_and_opacity_of_the_design() {
+        let commands = |part: &Value| appearances(arr_of(&emit(part).unwrap().script, "commands"));
+        assert_eq!(
+            commands(&painted_part(None)),
+            [json!({"bodies":["Body1"],"color":[40,80,120]})]
+        );
+        assert_eq!(
+            commands(&painted_part(Some(0.3))),
+            [json!({"bodies":["Body1"],"color":[40,80,120],"opacity":0.3})]
+        );
+        let mut plain = painted_part(Some(0.3));
+        plain.as_object_mut().unwrap().remove("stored");
+        assert_eq!(
+            commands(&plain),
+            [json!({"bodies":["Body1"],"color":PLAIN_COLOR,"opacity":0.3})]
+        );
+        plain["bodies"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("opacity");
+        assert!(commands(&plain).is_empty());
+    }
+
+    #[test]
+    fn the_color_the_design_shows_wins_over_the_one_in_the_step_text() {
+        let commands = |part: &Value| appearances(arr_of(&emit(part).unwrap().script, "commands"));
+        let mut part = painted_part(None);
+        part["bodies"][0]["color"] = json!([10, 10, 10]);
+        assert_eq!(
+            commands(&part),
+            [json!({"bodies":["Body1"],"color":[10,10,10]})]
+        );
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let stored = emit_with(&part, &forced).unwrap();
+        assert_eq!(
+            appearances(arr_of(&stored.script, "commands")),
+            [json!({"bodies":["Body1"],"color":[10,10,10]})]
+        );
+        // The color the STEP text already has needs no command.
+        part["bodies"][0]["color"] = json!([40, 80, 120]);
+        let stored = emit_with(&part, &forced).unwrap();
+        assert!(appearances(arr_of(&stored.script, "commands")).is_empty());
+    }
+
+    #[test]
+    fn colored_faces_stay_when_the_solid_gets_another_color() {
+        let text = "#1=MANIFOLD_SOLID_BREP('a',#9);\n#2=ADVANCED_FACE('',(),#9,.T.);\n\
+                    #3=STYLED_ITEM('',(#4),#1);\n#4=COLOUR_RGB('',0.5,0.5,0.5);\n\
+                    #5=STYLED_ITEM('',(#6),#2);\n#6=COLOUR_RGB('',1.,0.,0.);\nENDSEC;\n";
+        let painted = recolor_solids(text, [10, 20, 30], None).unwrap();
+        assert_eq!(step_color(&painted), Some([10, 20, 30]));
+        assert!(painted.contains("#5=STYLED_ITEM('',(#6),#2);"));
+        assert!(painted.ends_with("ENDSEC;\n"));
+        // A solid without a color of its own gets a styled item, listed with the others.
+        let bare = text.replace("#3=STYLED_ITEM('',(#4),#1);\n", "").replace(
+            "ENDSEC;",
+            "#8=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#5),#9);\nENDSEC;",
+        );
+        let painted = recolor_solids(&bare, [10, 20, 30], None).unwrap();
+        assert_eq!(step_color(&painted), Some([10, 20, 30]));
+        assert!(painted.contains("REPRESENTATION('',(#16,#5),#9);"));
+        // Without colored faces, the assigned appearance does it.
+        assert_eq!(recolor_solids(&styled_step("a"), [10, 20, 30], None), None);
+    }
+
+    #[test]
+    fn a_see_through_stored_shape_stays_see_through_wherever_it_is_placed() {
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let emitted = emit_with(&painted_part(None), &forced).unwrap();
+        // Its STEP text brings the color.
+        assert!(appearances(arr_of(&emitted.script, "commands")).is_empty());
+        let emitted = emit_with(&painted_part(Some(0.3)), &forced).unwrap();
+        assert_eq!(
+            appearances(arr_of(&emitted.script, "commands")),
+            [json!({"bodies":["Body1"],"color":[40,80,120],"opacity":0.3})]
+        );
+
+        let place = |name: &str, x: i32| json!({"name":name,"document":"c1","suppressed":false,"grounded":false,"visible":true,"matrix_mm":[x,0,0,0,0,1,0,0,0,0,1,0]});
+        let mut part = painted_part(Some(0.3));
+        part["source"]["document"] = json!("Door");
+        let model = json!({"schema": MODEL_SCHEMA, "bodies":[], "timeline":[], "assembly":{
+            "documents":{"c1": part},
+            "occurrences":[place("Door:1", 1), place("Door:2", 1), place("Door:3", -1)],
+            "refusals":[]}});
+        let Emitted {
+            script,
+            part_of_component,
+            ..
+        } = emit(&model).unwrap();
+        let both = [("Door", "c1"), ("Door (mirrored)", "c1")];
+        assert_eq!(
+            part_of_component,
+            both.map(|(component, part)| (component.to_string(), part.to_string()))
+                .into()
+        );
+        let commands = arr_of(&script, "commands");
+        // Once for the part and once for its mirrored copy, each before any mirroring.
+        assert_eq!(
+            appearances(commands),
+            [
+                json!({"bodies":["Body1 (Door)"],"color":[40,80,120],"opacity":0.3}),
+                json!({"bodies":["Body1 (Door (mirrored))"],"color":[40,80,120],"opacity":0.3}),
+            ]
+        );
+    }
+
+    fn face_colored(mut part: Value) -> Value {
+        part["bodies"][0]["face_colors"] = json!([
+            {"color":[250,250,250],"points_mm":[[5.0,6.0,7.0],[8.0,9.0,10.0]]},
+            {"color":[200,0,0],"opacity":0.3,"points_mm":[[1.0,2.0,3.0]]}
+        ]);
+        part
+    }
+
+    fn face_commands() -> [Value; 2] {
+        [
+            json!({"body":"Body1","faces":[[5.0,6.0,7.0],[8.0,9.0,10.0]],"color":[250,250,250]}),
+            json!({"body":"Body1","faces":[[1.0,2.0,3.0]],"color":[200,0,0],"opacity":0.3}),
+        ]
+    }
+
+    #[test]
+    fn face_colors_follow_the_color_of_the_body() {
+        let forced = BTreeMap::from([(SINGLE_PART.to_string(), "asked for".to_string())]);
+        let [white, red] = face_commands();
+        let part = face_colored(painted_part(None));
+        let rebuilt = emit(&part).unwrap();
+        assert!(rebuilt.stored.is_empty());
+        assert_eq!(
+            appearances(arr_of(&rebuilt.script, "commands")),
+            [
+                json!({"bodies":["Body1"],"color":[40,80,120]}),
+                white.clone(),
+                red.clone()
+            ]
+        );
+        // The STEP text of a stored shape already has the color of the body.
+        let stored = emit_with(&part, &forced).unwrap();
+        assert_eq!(
+            appearances(arr_of(&stored.script, "commands")),
+            [white, red]
+        );
+    }
+
+    #[test]
+    fn a_model_without_face_colors_is_written_as_before() {
+        let part = painted_part(Some(0.3));
+        let plain = emit(&part).unwrap();
+        assert_eq!(
+            appearances(arr_of(&plain.script, "commands")),
+            [json!({"bodies":["Body1"],"color":[40,80,120],"opacity":0.3})]
+        );
+        let mut empty = part.clone();
+        empty["bodies"][0]["face_colors"] = json!([]);
+        let empty = emit(&empty).unwrap();
+        assert_eq!(empty.script, plain.script);
+        assert_eq!(empty.infos, plain.infos);
+        // Face colors only add their own commands.
+        let colored = emit(&face_colored(part)).unwrap();
+        let others: Vec<&Value> = arr_of(&colored.script, "commands")
+            .iter()
+            .filter(|command| {
+                command["command"] != "appearance.assign"
+                    || command["params"].get("faces").is_none()
+            })
+            .collect();
+        assert_eq!(
+            others,
+            arr_of(&plain.script, "commands").iter().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn face_colors_of_a_body_without_a_name_are_noted() {
+        let mut part = face_colored(painted_part(None));
+        part["bodies"][0]["name"] = json!("Elsewhere");
+        let emitted = emit(&part).unwrap();
+        assert!(appearances(arr_of(&emitted.script, "commands"))
+            .iter()
+            .all(|params| params.get("faces").is_none()));
+        assert!(emitted.infos.contains(
+            &"Elsewhere: the colors of single faces are not exported: the script has no name for it"
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn face_colors_of_a_mirrored_part_are_mirrored_with_it() {
+        let place = json!({"name":"Door:1","document":"c1","suppressed":false,"grounded":false,"visible":true,"matrix_mm":[-1,0,0,0,0,1,0,0,0,0,1,0]});
+        let mut part = face_colored(painted_part(None));
+        part["source"]["document"] = json!("Door");
+        let model = json!({"schema": MODEL_SCHEMA, "bodies":[], "timeline":[], "assembly":{
+            "documents":{"c1": part}, "occurrences":[place], "refusals":[]}});
+        let script = emit(&model).unwrap().script;
+        let commands = arr_of(&script, "commands");
+        let mirror = commands
+            .iter()
+            .position(|command| command["command"] == "solid.mirror")
+            .unwrap();
+        let faces: Vec<(usize, &Value)> = commands
+            .iter()
+            .enumerate()
+            .filter(|(_, command)| {
+                command["params"].get("faces").is_some()
+                    && command["command"] == "appearance.assign"
+            })
+            .collect();
+        assert_eq!(faces.len(), 2);
+        assert!(faces.iter().all(|(at, _)| *at > mirror));
+        assert_eq!(
+            faces[1].1["params"],
+            json!({"body":"Body1 (Door (mirrored))","faces":[[-1.0,2.0,3.0]],"color":[200,0,0],"opacity":0.3})
         );
     }
 
@@ -3251,6 +6659,148 @@ mod refusal_tests {
     }
 
     #[test]
+    fn components_of_parts_with_the_same_name_state_their_part() {
+        let placement = |name: &str, document: &str| {
+            json!({
+                "name":name, "document":document, "matrix_mm":[1,0,0,0,0,1,0,0,0,0,1,0],
+                "grounded":false, "visible":true
+            })
+        };
+        let part = json!({"schema": MODEL_SCHEMA, "source":{"document":"Block"}, "timeline":[]});
+        let model = json!({"schema": MODEL_SCHEMA, "assembly":{
+            "documents":{"c1":part, "c2":part},
+            "occurrences":[placement("a:1","c2"),placement("b:1","c1"),placement("a:2","c2")],
+            "refusals":[]
+        }});
+        let stated = emit(&model).unwrap().part_of_component;
+        assert_eq!(stated.len(), 2);
+        assert_eq!(stated["Block"], "c2");
+        assert_eq!(stated["Block (2)"], "c1");
+    }
+
+    #[test]
+    fn a_copy_where_the_body_stands_is_a_move_that_copies() {
+        let row = json!({"bodies": ["Body1"], "body_name": "Body2", "count1": 2, "dir1": [1, 0, 0],
+            "distance1": "count_spacing", "join": false, "name": "Copy", "spacing1": 0.0});
+        let copy = copy_in_place(&row).unwrap();
+        assert_eq!(copy["command"], "solid.move");
+        assert_eq!(copy["params"]["copy"], true);
+        assert_eq!(copy["params"]["bodies"], json!(["Body1"]));
+        assert_eq!(copy["params"]["body_names"], json!(["Body2"]));
+        assert_eq!(copy["params"]["name"], "Copy");
+        for (key, other) in [
+            ("spacing1", json!(5)),
+            ("count1", json!(3)),
+            ("join", json!(true)),
+            ("count2", json!(2)),
+        ] {
+            let mut row = row.clone();
+            row[key] = other;
+            assert!(copy_in_place(&row).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_shell_without_an_opened_face_names_its_body() {
+        let mut item = json!({"name":"Shell1", "thickness_mm":2, "direction":"inside", "faces":[]});
+        assert!(emit_shell(&item, false, &mut Vec::new()).is_err());
+        assert!(emit_shell(&item, true, &mut Vec::new()).is_ok());
+        item["body"] = json!("Body1");
+        let mut commands = Vec::new();
+        emit_shell(&item, false, &mut commands).unwrap();
+        assert_eq!(
+            commands,
+            vec![cmd(
+                "solid.shell",
+                json!({
+                    "name":"Shell1", "thickness":2.0, "direction":"inside", "faces":[],
+                    "tangent_chain":false, "body":"Body1"
+                })
+            )]
+        );
+    }
+
+    #[test]
+    fn a_chamfer_names_its_body_when_the_model_does() {
+        let item = json!({"name":"Chamfer1", "distance_mm":2, "edges":[[1,2,3]], "body":"Body2"});
+        let mut commands = Vec::new();
+        emit_chamfer(&item, &mut commands).unwrap();
+        assert_eq!(commands[0]["params"]["body"], "Body2");
+    }
+
+    #[test]
+    fn chamfer_edges_with_opposite_first_faces_are_two_commands() {
+        let mut commands = Vec::new();
+        for (name, y, flip) in [("Chamfer1_s1", 30, false), ("Chamfer1_s2", 0, true)] {
+            let item = json!({"name":name, "distance_mm":3, "distance2_mm":1,
+                "reference_flip":flip, "edges":[[20,y,10]]});
+            emit_chamfer(&item, &mut commands).unwrap();
+        }
+        assert_eq!(
+            commands,
+            [
+                cmd(
+                    "solid.chamfer",
+                    json!({"name":"Chamfer1_s1", "edges":[[20,30,10]], "distance":3.0,
+                        "tangent_chain":false, "distance2":1.0, "flip":false})
+                ),
+                cmd(
+                    "solid.chamfer",
+                    json!({"name":"Chamfer1_s2", "edges":[[20,0,10]], "distance":3.0,
+                        "tangent_chain":false, "distance2":1.0, "flip":true})
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn flat_corners_are_cut_off_before_the_edges() {
+        let mut item = json!({"name":"Chamfer1", "distance_mm":3, "body":"Body1",
+            "edges":[[17,0,20], [40,18,20], [40,0,7]], "flat_corners":[[40,0,20]]});
+        let mut commands = Vec::new();
+        emit_chamfer(&item, &mut commands).unwrap();
+        assert_eq!(
+            commands[0],
+            cmd(
+                "solid.vertex_chamfer",
+                json!({"name":"Chamfer1 (corners)", "vertices":[[40,0,20]], "distance":6.0,
+                    "body":"Body1"})
+            )
+        );
+        assert_eq!(commands[1]["command"], "solid.chamfer");
+        assert_eq!(commands[1]["params"]["distance"], json!(3.0));
+        assert_eq!(commands.len(), 2);
+
+        for (key, value) in [
+            ("flat_corners", json!([])),
+            ("flat_corners", json!([[40, 0]])),
+            ("distance2_mm", json!(4)),
+            ("body", Value::Null),
+        ] {
+            let mut wrong = item.clone();
+            wrong[key] = value;
+            wrong["reference_flip"] = json!(false);
+            let mut commands = Vec::new();
+            assert!(emit_chamfer(&wrong, &mut commands).is_err(), "{key}");
+            assert!(commands.is_empty(), "{key}");
+        }
+        item.as_object_mut().unwrap().remove("flat_corners");
+        commands.clear();
+        emit_chamfer(&item, &mut commands).unwrap();
+        assert_eq!(commands.len(), 1);
+    }
+
+    #[test]
+    fn a_pattern_repeats_the_corner_cut_with_its_chamfer() {
+        let cut = HashSet::from(["Chamfer1".to_string()]);
+        assert_eq!(
+            with_corner_cuts(&json!(["Boss", "Chamfer1"]), &cut),
+            json!(["Boss", "Chamfer1 (corners)", "Chamfer1"])
+        );
+        assert_eq!(with_corner_cuts(&json!(["Boss"]), &cut), json!(["Boss"]));
+    }
+
+    #[test]
     fn fillet_refuses_partial_edge_sets_and_keeps_explicit_selection() {
         let mut item = json!({"name":"Round", "tangent_chain":false,
             "edge_sets":[{"radius_mm":2, "edges":[{"point":[1,2,3]}]}]});
@@ -3270,6 +6820,31 @@ mod refusal_tests {
         item["edge_sets"][0]["edges"] = json!([{"point":[1,2]}]);
         assert!(emit_fillet(&item, &mut Vec::new()).is_err());
         item["edge_sets"][0]["radius_mm"] = json!(-1);
+        assert!(emit_fillet(&item, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_full_round_is_written_as_its_three_faces_and_no_size() {
+        let mut item = json!({"name":"Round", "fillet_type":"full_round", "body":"Rib",
+            "faces":[[0,25,15], [5,25,30], [10,25,15]]});
+        let mut commands = Vec::new();
+        emit_fillet(&item, &mut commands).unwrap();
+        assert_eq!(
+            commands,
+            vec![cmd(
+                "solid.fillet",
+                json!({
+                    "name":"Round", "type":"full_round", "body":"Rib",
+                    "faces":[[0,25,15], [5,25,30], [10,25,15]]
+                })
+            )]
+        );
+        item["edge_sets"] = json!([{"radius_mm":5, "edges":[{"point":[0,25,30]}]}]);
+        assert!(emit_fillet(&item, &mut Vec::new()).is_err());
+        item.as_object_mut().unwrap().remove("edge_sets");
+        item["faces"] = json!([[0, 25, 15], [5, 25, 30]]);
+        assert!(emit_fillet(&item, &mut Vec::new()).is_err());
+        item["faces"] = json!([[0, 25, 15], [5, 25], [10, 25, 15]]);
         assert!(emit_fillet(&item, &mut Vec::new()).is_err());
     }
 
@@ -3328,6 +6903,592 @@ mod body_name_tests {
     }
 
     #[test]
+    fn a_split_by_a_face_names_the_piece_that_keeps_the_name() {
+        let item = json!({"name": "Split1", "body": "Body1", "keep_name_at": [1.0, 2.0, 3.0],
+            "tool": {"body": "Cutter", "point": [4.0, 5.0, 6.0]}, "tool_sheet": "faces",
+            "result_bodies": [{"name": "Body1"}, {"name": "Body4"}]});
+        let (mut named, mut out) = (HashSet::new(), Vec::new());
+        emit_named_split(&item, &mut named, &mut out).expect("split");
+        assert_eq!(
+            out,
+            [cmd(
+                "solid.split_body",
+                json!({"body": "Body1", "keep_name_at": [1.0, 2.0, 3.0], "body_name": "Body4",
+                        "tool": {"body": "Cutter", "point": [4.0, 5.0, 6.0]}, "tool_sheet": "faces"})
+            ),]
+        );
+        assert!(named.contains("Body1") && named.contains("Body4"));
+    }
+
+    #[test]
+    fn a_named_split_needs_one_tool_and_two_pieces() {
+        let plane = json!({"origin": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]});
+        let tool = json!({"body": "Cutter", "point": [4.0, 5.0, 6.0]});
+        let pieces = json!([{"name": "Body1"}, {"name": "Body1 (1)"}]);
+        let base = json!({"name": "Split1", "body": "Body1", "keep_name_at": [1.0, 2.0, 3.0],
+            "result_bodies": pieces});
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut item = base.clone();
+            edit(&mut item);
+            emit_named_split(&item, &mut HashSet::new(), &mut Vec::new()).is_err()
+        };
+        assert!(refused(&|_| {}));
+        assert!(refused(&|item| {
+            item["plane"] = plane.clone();
+            item["tool"] = tool.clone();
+        }));
+        assert!(refused(&|item| {
+            item["tool"] = tool.clone();
+            item["tool_sheet"] = json!("whole");
+        }));
+        assert!(refused(&|item| {
+            item["plane"] = plane.clone();
+            item["result_bodies"] = json!([{"name": "Body1"}]);
+        }));
+        // A plane alone is enough, and the second piece already has the right name.
+        let mut item = base.clone();
+        item["plane"] = plane.clone();
+        let mut out = Vec::new();
+        emit_named_split(&item, &mut HashSet::new(), &mut out).expect("split");
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn a_split_by_an_arc_cuts_with_a_surface_and_removes_it() {
+        let item = json!({"name": "Split1", "body": "Body1", "keep_name_at": [0.0, 0.0, 5.0],
+            "cylinder": {"sketch": "t3", "curve": "a1", "point": [10.0, 0.0, 0.0],
+                "distance_mm": 22.0},
+            "result_bodies": [{"name": "Body1"}, {"name": "Body2"}]});
+        let sketches = HashMap::from([("t3".to_string(), "Sketch2".to_string())]);
+        let (mut named, mut out) = (HashSet::new(), Vec::new());
+        emit_curve_split(&item, 4, &sketches, &mut named, &mut out).expect("split");
+        let commands: Vec<&str> = out.iter().filter_map(|c| str_of(c, "command")).collect();
+        assert_eq!(
+            commands,
+            ["surface.extrude", "solid.split_body", "solid.remove"]
+        );
+        assert_eq!(out[0]["params"]["curves"], json!(["a1"]));
+        assert_eq!(out[0]["params"]["distance"], json!(22.0));
+        assert_eq!(
+            out[1]["params"]["tool"],
+            json!({"body": "__split_tool_4", "point": [10.0, 0.0, 0.0]})
+        );
+        assert_eq!(out[1]["params"]["keep_name_at"], json!([0.0, 0.0, 5.0]));
+        assert_eq!(out[1]["params"]["body_name"], "Body2");
+        assert!(named.contains("Body1") && named.contains("Body2"));
+    }
+
+    /// A block 40 long that a step names `body`.
+    fn block(id: &str, body: Option<&str>) -> Value {
+        json!({"id": id, "name": format!("Extrude {id}"), "kind": "extrude", "sketch": "s",
+            "operation": "new", "body_name": body, "profiles": [{"point": [5.0, 5.0]}],
+            "extent": {"type": "distance", "distance_mm": 10.0, "direction": "positive"}})
+    }
+
+    /// A split at `x`. The piece below it keeps the name of `body`, and the other one is `other`.
+    fn split_at(x: f64, body: &str, other: &str) -> Value {
+        json!({"name": format!("Split {body} {x}"), "kind": "split", "body": body,
+            "keep_name_at": [x - 1.0, 5.0, 5.0],
+            "plane": {"origin": [x, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]},
+            "result_bodies": [{"name": body}, {"name": other}]})
+    }
+
+    fn move_of(body: &str) -> Value {
+        json!({"name": format!("Move {body}"), "kind": "move", "bodies": [body],
+            "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 50]})
+    }
+
+    fn cut_with(target: &str, tool: &str) -> Value {
+        json!({"name": format!("Cut {target}"), "kind": "combine", "target": target,
+            "tools": [tool], "operation": "cut", "keep_tools": true})
+    }
+
+    fn part(steps: &[Value]) -> Value {
+        let mut timeline = vec![json!({"id": "s", "name": "Sketch1", "kind": "sketch",
+            "plane": {"standard": "XY"}, "lines": [
+                {"id": "a", "start": [0, 0], "end": [40, 0]},
+                {"id": "b", "start": [40, 0], "end": [40, 10]},
+                {"id": "c", "start": [40, 10], "end": [0, 10]},
+                {"id": "d", "start": [0, 10], "end": [0, 0]}]})];
+        timeline.extend(steps.iter().cloned());
+        json!({"schema": MODEL_SCHEMA, "source": {"document": "Part"}, "timeline": timeline,
+            "bodies": []})
+    }
+
+    fn assembly(parts: &[(&str, Value)]) -> Value {
+        let mut documents = Map::new();
+        let mut occurrences = Vec::new();
+        for (name, part) in parts {
+            let mut part = part.clone();
+            part["source"]["document"] = json!(name);
+            documents.insert(name.to_string(), part);
+            occurrences.push(json!({"name": format!("{name}:1"), "document": name,
+                "suppressed": false, "grounded": false, "visible": true,
+                "matrix_mm": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}));
+        }
+        json!({"schema": MODEL_SCHEMA, "bodies": [], "timeline": [],
+            "assembly": {"documents": documents, "occurrences": occurrences}})
+    }
+
+    /// The commands of `model` that use or make a body. Checks as SolidCraft would that each body
+    /// a command names is there, by a name that a command before it stated.
+    fn followed(model: &Value) -> (Vec<Value>, Vec<String>) {
+        let emitted = emit(model).expect("emit");
+        let commands = arr_of(&emitted.script, "commands").to_vec();
+        let mut there: HashSet<String> = HashSet::new();
+        for command in &commands {
+            let mut used = Vec::new();
+            used_bodies(&command["params"], &mut used);
+            for body in &used {
+                assert!(
+                    there.contains(body),
+                    "{body} is not stated before {command}"
+                );
+            }
+            let params = &command["params"];
+            match command["command"].as_str().unwrap_or("") {
+                "solid.remove" => used.iter().for_each(|body| {
+                    there.remove(body);
+                }),
+                "body.rename" => {
+                    there.remove(&used[0]);
+                    let name = params["name"].as_str().expect("name").to_string();
+                    assert!(there.insert(name), "taken: {command}");
+                }
+                _ => {}
+            }
+            for name in stated_names(params).iter().filter(|name| !name.is_empty()) {
+                assert!(there.insert(name.to_string()), "taken: {command}");
+            }
+        }
+        (commands, emitted.warnings)
+    }
+
+    /// The parameters of the commands of one kind, for the part alone and as the component `Part`.
+    fn both_ways(steps: &[Value], kind: &str) -> [Vec<Value>; 2] {
+        let alone = part(steps);
+        let inside = assembly(&[("Part", alone.clone())]);
+        [alone, inside].map(|model| {
+            let (commands, warnings) = followed(&model);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            commands
+                .iter()
+                .filter(|command| command["command"] == kind)
+                .map(|command| command["params"].clone())
+                .collect()
+        })
+    }
+
+    /// The step that `why` refuses, for the part alone and as a component.
+    fn refused_both_ways(steps: &[Value], why: &str) {
+        let alone = part(steps);
+        for model in [assembly(&[("Part", alone.clone())]), alone] {
+            let (_, warnings) = followed(&model);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains(why), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn both_halves_of_a_split_are_found_by_the_names_the_split_states() {
+        for half in ["Block (1)", "Lid"] {
+            let steps = [
+                block("e", Some("Block")),
+                split_at(20.0, "Block", half),
+                move_of("Block"),
+                move_of(half),
+            ];
+            let [alone, inside] = both_ways(&steps, "solid.split_body");
+            assert_eq!(alone[0]["body_name"], half);
+            assert_eq!(inside[0]["body"], "Block (Part)");
+            assert_eq!(inside[0]["body_name"], format!("{half} (Part)"));
+            let [alone, inside] = both_ways(&steps, "solid.move");
+            assert_eq!(alone[1]["bodies"], json!([half]));
+            assert_eq!(inside[1]["bodies"], json!([format!("{half} (Part)")]));
+        }
+    }
+
+    #[test]
+    fn a_body_and_its_half_can_be_split_again() {
+        let steps = [
+            block("e", Some("Block")),
+            split_at(20.0, "Block", "Block (1)"),
+            split_at(10.0, "Block", "Block (2)"),
+            split_at(30.0, "Block (1)", "Block (1) (1)"),
+            move_of("Block (1) (1)"),
+            move_of("Block (2)"),
+        ];
+        let [_, inside] = both_ways(&steps, "solid.split_body");
+        let names: Vec<&Value> = inside.iter().map(|split| &split["body_name"]).collect();
+        assert_eq!(
+            names,
+            [
+                "Block (1) (Part)",
+                "Block (2) (Part)",
+                "Block (1) (1) (Part)"
+            ]
+        );
+        assert_eq!(inside[2]["body"], "Block (1) (Part)");
+    }
+
+    #[test]
+    fn a_body_that_already_has_the_name_of_a_half_stays_itself() {
+        let steps = [
+            block("e", Some("Block (1)")),
+            block("f", Some("Block")),
+            split_at(20.0, "Block", "Lid"),
+            split_at(20.0, "Block (1)", "Foot"),
+            cut_with("Block (1)", "Lid"),
+        ];
+        let [alone, inside] = both_ways(&steps, "solid.combine");
+        assert_eq!(alone[0]["target"], "Block (1)");
+        assert_eq!(inside[0]["target"], "Block (1) (Part)");
+        // A half can't take the name of a body that is still there.
+        refused_both_ways(
+            &[
+                block("e", Some("Lid")),
+                block("f", Some("Block")),
+                split_at(20.0, "Block", "Lid"),
+            ],
+            "identity collision",
+        );
+    }
+
+    #[test]
+    fn two_components_with_the_same_body_name_keep_their_own_halves() {
+        let steps = part(&[
+            block("e", Some("Block")),
+            split_at(20.0, "Block", "Block (1)"),
+            cut_with("Block (1)", "Block"),
+        ]);
+        let (commands, warnings) =
+            followed(&assembly(&[("Left", steps.clone()), ("Right", steps)]));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let targets: Vec<&Value> = commands
+            .iter()
+            .filter(|command| command["command"] == "solid.combine")
+            .map(|command| &command["params"]["target"])
+            .collect();
+        assert_eq!(targets, ["Block (1) (Left)", "Block (1) (Right)"]);
+    }
+
+    #[test]
+    fn the_pieces_of_a_split_by_side_get_their_names_from_the_split() {
+        let piece = |name: &str, low: f64, high: f64| {
+            json!({"name": name, "volume_mm3": 2000.0,
+                "center_of_mass_mm": [(low + high) / 2.0, 5.0, 5.0],
+                "bounds_mm": [[low, 0.0, 0.0], [high, 10.0, 10.0]]})
+        };
+        let split = json!({"name": "Split", "kind": "split", "body": "Block",
+            "plane": {"origin": [20.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]},
+            "result_bodies": [piece("Block", 0.0, 20.0), piece("Block (1)", 20.0, 40.0)]});
+        let steps = [block("e", Some("Block")), split, move_of("Block (1)")];
+        let [alone, inside] = both_ways(&steps, "solid.split_body");
+        assert_eq!(alone[0]["body_name"], "__split_2_1");
+        assert_eq!(inside[0]["body_name"], "__split_2_1 (Part)");
+        // The piece on the side of the normal keeps the name in SolidCraft, so the names change over.
+        let [_, renames] = both_ways(&steps, "body.rename");
+        assert_eq!(
+            renames[2],
+            json!({"body": "__split_2_1 (Part)", "name": "Block (Part)"})
+        );
+    }
+
+    #[test]
+    fn a_split_that_does_not_state_its_pieces_ends_what_is_known_of_the_body() {
+        let split = json!({"name": "Split", "kind": "split", "body": "Block",
+            "plane": {"origin": [20.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}});
+        for used in ["Block", "Block (1)"] {
+            refused_both_ways(
+                &[
+                    block("e", Some("Block")),
+                    block("f", Some("Tool")),
+                    split.clone(),
+                    cut_with(used, "Tool"),
+                ],
+                "no exported step states the name",
+            );
+        }
+    }
+
+    #[test]
+    fn copies_are_only_found_by_stated_names() {
+        let mirror = json!({"name": "Mirror", "kind": "mirror", "bodies": ["Block"],
+            "plane": "YZ", "combine": false});
+        let row = json!({"name": "Row", "kind": "rectangular_pattern", "parameters": {
+            "name": "Row", "bodies": ["Block"], "dir1": [1, 0, 0], "count1": 3,
+            "distance1": "count_spacing", "spacing1": 100, "join": false}});
+        let ring = json!({"name": "Ring", "kind": "circular_pattern", "parameters": {
+            "name": "Ring", "bodies": ["Block"], "axis": "Z", "count": 3, "angle": 360,
+            "join": false}});
+        for (step, names) in [
+            (mirror, json!(["Block (1)"])),
+            (row, json!(["Block (1)", "Block (2)"])),
+            (ring, json!(["Block (1)", "Block (2)"])),
+        ] {
+            let steps = |step: &Value| {
+                [
+                    block("e", Some("Block")),
+                    step.clone(),
+                    cut_with("Block (1)", "Block"),
+                ]
+            };
+            // SolidCraft numbers unnamed copies by its own rule, which isn't Fusion's.
+            refused_both_ways(&steps(&step), "no exported step states the name");
+            let mut stated = step.clone();
+            let holder = if step["kind"] == "mirror" {
+                &mut stated
+            } else {
+                &mut stated["parameters"]
+            };
+            holder["body_names"] = names;
+            let [alone, inside] = both_ways(&steps(&stated), "solid.combine");
+            assert_eq!(alone[0]["target"], "Block (1)");
+            assert_eq!(inside[0]["target"], "Block (1) (Part)");
+        }
+    }
+
+    #[test]
+    fn a_path_pattern_names_its_sketch_and_its_copies() {
+        let row = json!({"id": "t9", "name": "Along", "kind": "path_pattern", "suppressed": false,
+            "sketch": "s", "path": ["a"], "parameters": {
+            "name": "Along", "bodies": ["Block"], "count": 3, "spacing": 12.5, "start": 2.0,
+            "flip": true, "orientation": "path", "body_names": ["Block (1)", "Block (2)"]}});
+        let steps = [
+            block("e", Some("Block")),
+            row,
+            cut_with("Block (2)", "Block"),
+        ];
+        let [alone, inside] = both_ways(&steps, "solid.pattern.path");
+        assert_eq!(alone[0]["path"], json!(["a"]));
+        assert_eq!(inside[0]["path"], json!(["a"]));
+        assert_eq!(alone[0]["count"], 3);
+        assert_eq!(alone[0]["start"], 2.0);
+        assert_eq!(alone[0]["flip"], true);
+        assert_eq!(alone[0]["orientation"], "path");
+        assert!(alone[0]["path_sketch"].is_string());
+        assert_eq!(
+            inside[0]["body_names"],
+            json!(["Block (1) (Part)", "Block (2) (Part)"])
+        );
+    }
+
+    #[test]
+    fn copies_with_too_few_names_are_not_told_apart() {
+        let row = json!({"name": "Row", "kind": "rectangular_pattern", "parameters": {
+            "name": "Row", "bodies": ["Block"], "dir1": [1, 0, 0], "count1": 3,
+            "distance1": "count_spacing", "spacing1": 100, "join": false,
+            "body_names": ["Copy"]}});
+        refused_both_ways(
+            &[block("e", Some("Block")), row, cut_with("Copy", "Block")],
+            "no exported step states the name",
+        );
+    }
+
+    #[test]
+    fn a_repeated_step_that_makes_a_body_leaves_unnamed_copies() {
+        let row = json!({"name": "Row", "kind": "rectangular_pattern", "parameters": {
+            "name": "Row", "features": ["Extrude e"], "dir1": [1, 0, 0], "count1": 2,
+            "distance1": "count_spacing", "spacing1": 100, "join": false}});
+        // SolidCraft may have taken the name of the last body for a copy, so it isn't used either.
+        for used in ["Block (2)", "Block (3)"] {
+            refused_both_ways(
+                &[
+                    block("e", Some("Block")),
+                    row.clone(),
+                    block("f", Some("Block (3)")),
+                    cut_with("Block", used),
+                ],
+                "no exported step states the name",
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_with_several_regions_does_not_name_its_bodies() {
+        let mut two = block("e", None);
+        two["profiles"] = json!([{"point": [5.0, 5.0]}, {"point": [35.0, 5.0]}]);
+        refused_both_ways(
+            &[two, block("f", Some("Tool")), cut_with("Body2", "Tool")],
+            "no exported step states the name",
+        );
+    }
+
+    #[test]
+    fn the_only_body_gets_its_name_from_the_first_step_that_uses_it() {
+        let step = json!({"name": "Offset", "kind": "offset_faces", "body": "Body1",
+            "faces": [[40, 5, 5]], "distance_mm": 1});
+        let [alone, inside] = both_ways(&[block("e", None), step], "solid.extrude");
+        assert_eq!(alone[0]["body_name"], "Body1");
+        assert_eq!(inside[0]["body_name"], "Body1 (Part)");
+    }
+
+    #[test]
+    fn a_new_body_can_not_take_the_name_of_another() {
+        refused_both_ways(
+            &[block("e", Some("Block")), block("f", Some("Block"))],
+            "another body already has the name Block",
+        );
+    }
+
+    #[test]
+    fn a_used_up_tool_is_no_longer_known() {
+        let mut join = cut_with("Block", "Tool");
+        join["keep_tools"] = json!(false);
+        refused_both_ways(
+            &[
+                block("e", Some("Block")),
+                block("f", Some("Tool")),
+                join,
+                cut_with("Block", "Tool"),
+            ],
+            "no exported step states the name",
+        );
+    }
+
+    #[test]
+    fn a_trimmed_half_is_named_by_its_split() {
+        for (side, removed) in [("positive", "__split_2_1"), ("negative", "Block")] {
+            let trim = json!({"name": "Trim", "kind": "split", "body": "Block", "keep_side": side,
+                "plane": {"origin": [20.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}});
+            let steps = [block("e", Some("Block")), trim, move_of("Block")];
+            let [alone, inside] = both_ways(&steps, "solid.remove");
+            assert_eq!(alone[0]["bodies"], json!([removed]));
+            assert_eq!(inside[0]["bodies"], json!([format!("{removed} (Part)")]));
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_stored_body_keep_clear_of_the_other_names() {
+        let file = |name: &str, count: usize| {
+            let solids = (0..count)
+                .map(|n| format!("#{}=MANIFOLD_SOLID_BREP('{name}',#1);\n", n + 10))
+                .collect::<Vec<_>>()
+                .concat();
+            json!({"name": name, "step_text": format!("DATA;\n{solids}ENDSEC;")})
+        };
+        let item = json!({"step_bodies": [file("Block", 2), file("Block (2)", 1)]});
+        let (commands, files) = base_steps(&item, 0, &HashSet::new()).expect("stored bodies");
+        assert_eq!(files[0].pieces, ["Block", "Block (3)"]);
+        assert_eq!(files[1].pieces, ["Block (2)"]);
+
+        // A step that names the body would only take one of its pieces.
+        let mut names = BodyNames::default();
+        let mut commands = commands;
+        names.follow(&mut commands, 0, "Stored").expect("stored");
+        let step = |body: &str| {
+            let mut moved = [cmd("solid.move", json!({"bodies": [body]}))];
+            names.clone().follow(&mut moved, 0, "Move")
+        };
+        assert!(step("Block").unwrap_err().contains("more than one body"));
+        assert!(step("Block (2)").is_ok());
+    }
+
+    #[test]
+    fn bodies_without_a_stated_name_count_too() {
+        let extrude = |body: Option<&str>, regions: usize| {
+            let mut params = json!({"operation": "new", "profiles": vec![0; regions]});
+            if let Some(body) = body {
+                params["body_name"] = json!(body);
+            }
+            cmd("solid.extrude", params)
+        };
+        let split = cmd("solid.split_body", json!({"body": "Block"}));
+        let copy = cmd("solid.move", json!({"bodies": ["Block"], "copy": true}));
+        for (commands, at_most_one, all_stated) in [
+            (vec![], true, true),
+            (vec![extrude(Some("Block"), 1)], true, true),
+            (vec![extrude(None, 1)], true, false),
+            // One stated name, but each region can become a body of its own.
+            (vec![extrude(Some("Block"), 2)], false, true),
+            (
+                vec![extrude(None, 1), extrude(Some("Lid"), 1)],
+                false,
+                false,
+            ),
+            (
+                vec![extrude(Some("Lid"), 1), extrude(None, 1)],
+                false,
+                false,
+            ),
+            (vec![extrude(Some("Block"), 1), split], false, false),
+            (vec![extrude(Some("Block"), 1), copy], false, false),
+        ] {
+            let mut commands = commands;
+            let mut names = BodyNames::default();
+            names.follow(&mut commands, 0, "Step").expect("names");
+            assert_eq!(names.at_most_one(), at_most_one, "{commands:?}");
+            assert_eq!(names.all_stated(), all_stated, "{commands:?}");
+        }
+    }
+
+    #[test]
+    fn a_stored_shape_never_stands_beside_a_body_that_cannot_be_removed() {
+        let stored = json!({"id": "s", "name": "Stored", "kind": "base_step", "step_bodies": [
+            {"name": "Block", "step_text": "DATA;\n#10=MANIFOLD_SOLID_BREP('Block',#1);\nENDSEC;"}]});
+        let replace = json!({"kind": "replace_bodies"});
+        for (name, lost) in [(Some("Block"), false), (None, true)] {
+            let steps = [block("e", name), replace.clone(), stored.clone()];
+            let (_, loss) = emit_steps(&part(&steps)).expect("emit");
+            assert_eq!(loss.is_some(), lost, "{loss:?}");
+        }
+    }
+
+    #[test]
+    fn a_stored_tool_of_another_component_gets_its_name_in_this_part() {
+        let text = "DATA;\n#10=MANIFOLD_SOLID_BREP('Block',#1);\nENDSEC;";
+        let tool = json!({"id": "t", "name": "Combine tool 1", "kind": "base_step", "step_bodies": [
+            {"name": "Arm Block tool original", "label": "Block", "step_text": text}]});
+        let image = json!({"name": "Combine tool 1 image", "kind": "mirror", "combine": false,
+            "bodies": ["Arm Block tool original"], "body_names": ["Arm Block tool"],
+            "plane": {"origin": [0, 0, 0], "normal": [1, 0, 0]}});
+        let original = json!({"name": "Combine tool 1 original", "kind": "remove",
+            "bodies": ["Arm Block tool original"]});
+        let mut cut = cut_with("Block", "Arm Block tool");
+        cut["keep_tools"] = json!(false);
+        let steps = [
+            block("e", Some("Block")),
+            tool,
+            image,
+            original,
+            move_of("Arm Block tool"),
+            cut,
+        ];
+        let alone = part(&steps);
+        let inside = assembly(&[("Part", alone.clone())]);
+        for (model, end) in [(alone, ""), (inside, " (Part)")] {
+            let emitted = emit(&model).expect("emit");
+            assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+            let label = format!("MANIFOLD_SOLID_BREP('Arm Block tool original{end}',");
+            assert!(emitted.sidecars[0].text.contains(&label));
+            let combine = arr_of(&emitted.script, "commands")
+                .iter()
+                .find(|command| command["command"] == "solid.combine")
+                .expect("combine");
+            assert_eq!(combine["params"]["target"], format!("Block{end}"));
+            assert_eq!(
+                combine["params"]["tools"],
+                json!([format!("Arm Block tool{end}")])
+            );
+        }
+    }
+
+    #[test]
+    fn a_split_by_an_arc_and_its_tangents_cuts_with_the_surface_as_it_is() {
+        let item = json!({"name": "Split1", "body": "Body1", "keep_name_at": [0.0, 0.0, 5.0],
+            "curve_tool": {"sketch": "t4_tool", "curves": ["e1", "e2", "e3"],
+                "point": [10.0, 0.0, 0.0], "distance_mm": 22.0},
+            "result_bodies": [{"name": "Body1"}, {"name": "Body2"}]});
+        let sketches = HashMap::from([("t4_tool".to_string(), "Split1 tool".to_string())]);
+        let (mut named, mut out) = (HashSet::new(), Vec::new());
+        emit_curve_split(&item, 4, &sketches, &mut named, &mut out).expect("split");
+        assert_eq!(out[0]["params"]["sketch"], json!("Split1 tool"));
+        assert_eq!(out[0]["params"]["curves"], json!(["e1", "e2", "e3"]));
+        assert_eq!(out[1]["params"]["tool_sheet"], json!("body"));
+        assert_eq!(out[2]["command"], json!("solid.remove"));
+    }
+
+    #[test]
     fn removing_a_body_only_a_split_named_is_refused() {
         let emitted = emit(&split_then_remove("Body2")).expect("partial emission");
         let script = emitted.script.to_string();
@@ -3335,6 +7496,80 @@ mod body_name_tests {
         assert!(!script.contains("solid.remove"), "{script}");
         let warnings = emitted.warnings.join("\n");
         assert!(warnings.contains("\"Body2\" was not named"), "{warnings}");
+    }
+
+    #[test]
+    fn a_move_that_copies_states_the_names_of_its_copies() {
+        let mut copying = move_of("Block");
+        copying["copy"] = json!(true);
+        // Without a name for each copy, a later step could work on another body.
+        refused_both_ways(
+            &[block("e", Some("Block")), copying.clone()],
+            "has to name each of its 1 copies",
+        );
+        copying["body_names"] = json!(["Lid"]);
+        let steps = [
+            block("e", Some("Block")),
+            copying,
+            cut_with("Lid", "Block"),
+            move_of("Lid"),
+        ];
+        let [alone, inside] = both_ways(&steps, "solid.move");
+        assert_eq!(alone[0]["copy"], json!(true));
+        assert_eq!(alone[0]["body_names"], json!(["Lid"]));
+        assert_eq!(inside[0]["bodies"], json!(["Block (Part)"]));
+        assert_eq!(inside[0]["body_names"], json!(["Lid (Part)"]));
+        assert!(alone[1].get("copy").is_none());
+        assert_eq!(inside[1]["bodies"], json!(["Lid (Part)"]));
+    }
+
+    #[test]
+    fn a_skipped_copy_keeps_its_empty_name_in_a_component() {
+        let row = json!({"name": "Row", "kind": "rectangular_pattern", "parameters": {
+            "name": "Row", "bodies": ["Block"], "dir1": [1, 0, 0], "count1": 4,
+            "distance1": "count_spacing", "spacing1": 100, "join": false, "skip": [3],
+            "body_names": ["Near", "", "Far"]}});
+        let steps = [block("e", Some("Block")), row, move_of("Far")];
+        let [alone, inside] = both_ways(&steps, "solid.pattern.rectangular");
+        assert_eq!(alone[0]["skip"], json!([3]));
+        assert_eq!(alone[0]["body_names"], json!(["Near", "", "Far"]));
+        assert_eq!(
+            inside[0]["body_names"],
+            json!(["Near (Part)", "", "Far (Part)"])
+        );
+    }
+
+    #[test]
+    fn a_thicken_to_two_sides_starts_from_a_copy_below_its_faces() {
+        let thicken = json!({"name": "Thicken", "kind": "thicken", "surface_bodies": ["sheet"],
+            "source_faces": [{"body": "Block", "point": [5.0, 5.0, 10.0],
+                "other_points": [[25.0, 5.0, 10.0]], "distance_mm": -1.0, "body_name": "sheet"}],
+            "remove_source_faces": true, "thickness_mm": 4.0, "symmetric": false,
+            "operation": "new", "targets": [], "body_name": "Plate"});
+        let steps = [block("e", Some("Block")), thicken, move_of("Plate")];
+        let [alone, _] = both_ways(&steps, "surface.offset");
+        assert_eq!(
+            alone[0]["faces"],
+            json!([[5.0, 5.0, 10.0], [25.0, 5.0, 10.0]])
+        );
+        assert_eq!(alone[0]["distance"], json!(-1.0));
+        assert_eq!(alone[0]["chain"], json!(false));
+        let [alone, _] = both_ways(&steps, "surface.thicken");
+        assert_eq!(alone[0]["thickness"], json!(4.0));
+    }
+
+    #[test]
+    fn a_renamed_body_is_known_by_its_new_name_only() {
+        let mut model = split_then_remove("Body1");
+        let timeline = model["timeline"].as_array_mut().expect("timeline");
+        let split = timeline.len() - 2;
+        timeline[split] = json!({"kind": "rename_body", "name": "Name Lid", "body": "Body1",
+            "body_name": "Lid"});
+        let emitted = emit(&model).expect("partial emission");
+        let script = emitted.script.to_string();
+        assert!(script.contains("body.rename"), "{script}");
+        assert!(!script.contains("solid.remove"), "{script}");
+        assert_eq!(emitted.warnings.len(), 1, "{:?}", emitted.warnings);
     }
 
     #[test]
@@ -3355,11 +7590,30 @@ mod wire_tests {
             &json!({"name":"Path", "plane":{"standard":"XY"},
             "splines":[{"id":"e1","degree":2,"points":[[0,0],[1,1],[2,0]],
                 "knots":[0,0,0,1,1,1],"weights":[1,0.5,1]}]}),
+            &[],
             &mut out,
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(out[1]["command"], "sketch.spline.control_knots");
         assert_eq!(out[1]["params"]["weights"], json!([1, 0.5, 1]));
+    }
+
+    // SolidCraft names a spline's inner points p1, p2 and so on, so a free point p2 has to be there first.
+    #[test]
+    fn free_points_come_before_splines() {
+        let mut out = Vec::new();
+        emit_sketch(
+            &json!({"name":"Ellipse", "plane":{"standard":"XY"},
+            "points":[{"id":"p2","position":[0,0]}],
+            "splines":[{"id":"s1","degree":2,"points":[[0,0],[1,1],[2,0]],"knots":[0,0,0,1,1,1]}]}),
+            &[],
+            &mut out,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(out[1]["command"], "sketch.point");
+        assert_eq!(out[2]["command"], "sketch.spline.control_knots");
     }
 }
 
@@ -3394,6 +7648,64 @@ mod profile_compatibility_tests {
             out[0]["params"]["profiles"],
             json!([{"point":[1,1]},{"point":[3,1]}])
         );
+    }
+
+    #[test]
+    fn a_crossed_circle_with_holes_is_picked_by_points_beside_curve_picks() {
+        let region = |hole: &str, x: f64| {
+            json!({"pick_point":[x, 8.0], "loops":[{"outer":true,"curves":["c7","l6"]},
+                {"outer":false,"curves":[hole]}]})
+        };
+        let item = json!({"name":"Halves", "sketch":"s", "operation":"new",
+            "extent":{"type":"distance", "distance_mm":10},
+            "profiles":[region("c1", -4.0), region("c2", 4.0),
+                {"loops":[{"outer":true,"curves":["c8"]}]}]});
+        let mut sketches = HashMap::new();
+        sketches.insert("s".into(), "Sketch2".into());
+        let mut out = Vec::new();
+        validate_region_selection(&item).unwrap();
+        emit_extrude(&item, &sketches, &mut out, &mut Vec::new()).unwrap();
+        assert_eq!(out[0]["params"]["exact_regions"], json!(true));
+        assert_eq!(
+            out[0]["params"]["profiles"],
+            json!([{"point":[-4.0, 8.0]}, {"point":[4.0, 8.0]}, {"curves":["c8"]}])
+        );
+    }
+
+    #[test]
+    fn emboss_of_loop_picks_is_written_as_an_extrude_writes_them() {
+        let mut model: Value =
+            serde_json::from_str(include_str!("../../../tests/models/emboss.json")).unwrap();
+        let outer = json!({"outer":true,"curves":["l1","l2","l3","l4"]});
+        let hole = json!({"outer":false,"curves":["hole"]});
+        model["timeline"][2]["parameters"]["profiles"] =
+            json!([{"loops":[outer.clone()]}, {"loops":[outer.clone(), hole.clone()]}]);
+        let script = emit(&model).unwrap().script;
+        let commands = script["commands"].as_array().unwrap();
+        let emboss = commands
+            .iter()
+            .find(|c| c["command"] == "solid.emboss")
+            .unwrap();
+        assert_eq!(
+            emboss["params"]["profiles"],
+            json!([{"curves":["l1","l2","l3","l4"]}, {"loops":[outer.clone(), hole.clone()]}])
+        );
+        // A region that shares its outer curves goes by its point.
+        let mut profiles = |picks: Value| {
+            model["timeline"][2]["parameters"]["profiles"] = picks;
+            let script = emit(&model).unwrap().script;
+            let commands = script["commands"].as_array().unwrap();
+            let emboss = commands.iter().find(|c| c["command"] == "solid.emboss");
+            emboss.unwrap()["params"]["profiles"].clone()
+        };
+        let loops = json!([outer, hole]);
+        assert_eq!(
+            profiles(json!([{"loops": loops, "pick_point": [1.0, 2.0]}])),
+            json!([{"point": [1.0, 2.0]}])
+        );
+        // Picks that already have points stay as they are.
+        let picked = json!([{"loops": loops, "point": [1.0, 2.0]}]);
+        assert_eq!(profiles(picked.clone()), picked);
     }
 
     #[test]
@@ -3478,6 +7790,20 @@ mod assembly_recovery_tests {
     }
 
     #[test]
+    fn a_component_never_has_the_name_of_an_id() {
+        let mut used = HashSet::new();
+        let mut name = |part: &str| component_name(part, "", "", &mut used);
+        assert_eq!(name("0"), "0 (2)");
+        assert_eq!(name("0"), "0 (3)");
+        assert_eq!(name("17"), "17 (2)");
+        assert_eq!(name("Root"), "Root (2)");
+        // SolidCraft finds these by their name.
+        for part in ["01", "+1", "1.5", "M3 x 8", "0:1"] {
+            assert_eq!(name(part), part);
+        }
+    }
+
+    #[test]
     fn metadata_errors_are_diagnostics() {
         let model = json!({"schema":MODEL_SCHEMA, "bodies":[{"volume_mm3":-1}],
             "assembly":{"documents":{}, "occurrences":[]}});
@@ -3486,6 +7812,40 @@ mod assembly_recovery_tests {
             .warnings
             .iter()
             .any(|s| s.contains("metadata")));
+    }
+}
+
+#[cfg(test)]
+mod move_face_tests {
+    use super::*;
+
+    fn params(row: Value) -> Value {
+        let model = json!({"schema": MODEL_SCHEMA, "timeline": [row]});
+        let output = emit(&model).unwrap();
+        arr_of(&output.script, "commands")
+            .iter()
+            .find(|c| c["command"] == "solid.transform_face")
+            .unwrap()["params"]
+            .clone()
+    }
+
+    #[test]
+    fn emits_a_moved_and_a_turned_face() {
+        assert_eq!(
+            params(
+                json!({"id":"t1", "name":"Move", "kind":"move_face", "body":"Body1",
+                "face":[20,15,10], "translate":[1,0,0]})
+            ),
+            json!({"name":"Move", "body":"Body1", "face":[20,15,10], "translate":[1,0,0]})
+        );
+        assert_eq!(
+            params(
+                json!({"id":"t1", "name":"Turn", "kind":"move_face", "face":[20,15,10],
+                "axis":[0,1,0], "origin":[0,0,10], "angle_deg":5.5})
+            ),
+            json!({"name":"Turn", "face":[20,15,10], "axis":[0,1,0], "origin":[0,0,10],
+                "angle":5.5})
+        );
     }
 }
 
@@ -3510,6 +7870,15 @@ mod delete_face_tests {
                 json!({"name":"Delete",
                 "faces":[[20,15,10],[10,0,0]], "heal":heal})
             );
+            // Another body can touch the face, so a stated body goes along.
+            let mut model = model.clone();
+            model["timeline"][0]["body"] = json!("Body1");
+            let output = emit(&model).unwrap();
+            let command = arr_of(&output.script, "commands")
+                .iter()
+                .find(|c| c["command"] == "face.delete")
+                .unwrap();
+            assert_eq!(command["params"]["body"], json!("Body1"));
         }
     }
 }
@@ -3533,5 +7902,88 @@ mod extent_offset_tests {
             .unwrap();
             assert_eq!(commands[0]["params"]["to_offset"], json!(offset));
         }
+    }
+
+    fn wall(change: Value) -> Result<Value, String> {
+        let mut item = json!({"name":"Wall", "sketch":"s", "operation":"new",
+            "thin":{"thickness_mm":2.0, "side":"inside"},
+            "extent":{"type":"distance", "distance_mm":10.0, "direction":"positive"}});
+        for (key, value) in change.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        let mut commands = Vec::new();
+        emit_extrude(
+            &item,
+            &HashMap::from([("s".into(), "Profile".into())]),
+            &mut commands,
+            &mut Vec::new(),
+        )?;
+        Ok(commands[0]["params"].clone())
+    }
+
+    #[test]
+    fn a_thin_wall_keeps_its_side_along_a_region_and_along_open_curves() {
+        for side in ["center", "inside", "outside"] {
+            let thin = json!({"thickness_mm":2.0, "side":side});
+            let ring = wall(json!({"thin":thin, "profiles":[{"loops":[
+                {"outer":true, "curves":["l1","l2","l3","l4"]}]}]}))
+            .unwrap();
+            assert_eq!(ring["side"], json!(side));
+            assert_eq!(ring["profiles"], json!([{"curves":["l1","l2","l3","l4"]}]));
+            assert!(ring.get("curves").is_none());
+            let open = wall(json!({"thin":thin, "curves":["l1","l2"]})).unwrap();
+            assert_eq!(
+                (&open["thin"], &open["thickness"], &open["side"]),
+                (&json!(true), &json!(2.0), &json!(side))
+            );
+            assert_eq!(open["curves"], json!(["l1", "l2"]));
+            assert!(open.get("profiles").is_none());
+        }
+    }
+
+    #[test]
+    fn a_thin_wall_without_a_proven_side_or_with_two_outlines_is_refused() {
+        for side in [json!("side_one"), json!(null)] {
+            let thin = json!({"thickness_mm":2.0, "side":side});
+            assert!(wall(json!({"thin":thin}))
+                .unwrap_err()
+                .contains("proven side"));
+        }
+        let flat = json!({"thickness_mm":0.0, "side":"inside"});
+        assert!(wall(json!({"thin":flat}))
+            .unwrap_err()
+            .contains("proven side"));
+        for change in [
+            json!({"curves":[]}),
+            json!({"curves":["l1"], "thin":null}),
+            json!({"curves":["l1"], "profiles":[{"point":[1, 1]}]}),
+        ] {
+            assert!(wall(change).is_err());
+        }
+    }
+
+    fn two_ends(distance2: f64) -> Result<Vec<Value>, String> {
+        let item = json!({"name":"Post", "sketch":"s", "operation":"join", "taper_deg":0.0,
+            "taper2_deg":2.0,
+            "extent":{"type":"to_entity", "point_mm":[2,3,7], "distance2_mm":distance2}});
+        let mut commands = Vec::new();
+        emit_extrude(
+            &item,
+            &HashMap::from([("s".into(), "Profile".into())]),
+            &mut commands,
+            &mut Vec::new(),
+        )?;
+        Ok(commands)
+    }
+
+    #[test]
+    fn an_object_on_one_side_keeps_the_distance_and_taper_of_the_other_side() {
+        let commands = two_ends(5.0).unwrap();
+        let params = &commands[0]["params"];
+        assert_eq!(params["to"], json!([2, 3, 7]));
+        assert_eq!(params["distance2"], json!(5.0));
+        assert_eq!(params["taper2"], json!(2.0));
+        assert!(params.get("direction").is_none() && params.get("distance").is_none());
+        assert!(two_ends(-5.0).unwrap_err().contains("positive distance"));
     }
 }
