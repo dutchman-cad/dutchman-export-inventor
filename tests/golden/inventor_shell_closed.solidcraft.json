@@ -107,7 +107,8 @@
               "l4"
             ]
           }
-        ]
+        ],
+        "body_name": "Body1"
       }
     },
     {
@@ -117,7 +118,8 @@
         "thickness": 1,
         "direction": "inside",
         "faces": [],
-        "tangent_chain": false
+        "tangent_chain": false,
+        "body": "Body1"
       }
     }
   ]

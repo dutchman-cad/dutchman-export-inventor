@@ -124,7 +124,8 @@
         "distance_mm": 10.0,
         "direction": "positive"
       },
-      "taper_deg": 0.0
+      "taper_deg": 0.0,
+      "body_name": "Body1"
     },
     {
       "kind": "shell",
@@ -133,7 +134,8 @@
       "faces": [],
       "id": "misc",
       "name": "ShellClosed2016",
-      "suppressed": false
+      "suppressed": false,
+      "body": "Body1"
     }
   ],
   "bodies": [
