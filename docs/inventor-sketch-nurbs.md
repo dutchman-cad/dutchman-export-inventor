@@ -26,6 +26,24 @@ verification.
 
 Profile curve types 5254 through 5256 retain exact NURBS with direction from
 OpposedToSketchEntity. Reversal reflects knots and reverses poles and weights.
+
+Each sketch curve has one record in `splines`, however many features use it. The
+record runs as the sketch has the curve, unless a profile runs the other way; the
+first one that does turns the record, and it stays that way. A profile loop lists in
+`reversed` the splines, by ID, that it runs along from the last point to the first:
+
+```json
+{"outer": true, "curves": ["s1", "l1"], "reversed": ["s1"]}
+```
+
+Without `reversed`, the loop runs along every spline as recorded. An emboss has
+`reversed` beside its `parameters`, with one list for each profile. Lines and arcs are
+never listed: an arc's record always runs counter-clockwise. A region given by a
+`point` names no curves, so it states no direction. SolidCraft picks a profile by its
+curves, not their direction, so the script doesn't use `reversed`. In files from
+earlier versions the field is missing, a curve used in both directions can be there
+twice, and the direction of a profile is then not certain.
+
 Loop selection supports line-plus-elliptical-arc, full ellipse, and spline
 boundaries. Unknown curves and polylines retain named refusals.
 

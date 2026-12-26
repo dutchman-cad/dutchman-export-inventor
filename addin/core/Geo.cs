@@ -21,6 +21,9 @@ namespace Dutchman.Export
             return new double[] { v[0] / n, v[1] / n, v[2] / n };
         }
 
+        /// <summary>Whether a plane's own normal points against the normal its sketch axes give (x cross y).</summary>
+        public static bool NormalFlipped(double[] planeNormal, double[] sketchNormal) { return Dot(planeNormal, sketchNormal) < 0; }
+
         public static double[] Negate(double[] v) { return new double[] { -v[0], -v[1], -v[2] }; }
 
         public static bool Close(double[] a, double[] b, double tol)

@@ -214,6 +214,122 @@ fn unsupported_source_values_do_not_change_emission() {
 }
 
 #[test]
+fn refused_cut_regions_and_sign_do_not_change_emission() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
+    )
+    .expect("json");
+    let golden: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/golden/box.solidcraft.json"))
+            .expect("golden"),
+    )
+    .expect("json");
+    // A file written before the two values existed.
+    model["timeline"]
+        .as_array_mut()
+        .expect("timeline")
+        .push(serde_json::json!({
+            "id": "refused", "name": "Cut1", "kind": "unsupported",
+            "suppressed": false, "fusion_type": "CutFeature",
+            "source_type": "CutFeature", "reason": "SheetCut_unmapped",
+            "source_values": {
+                "replayable": false, "profile_sketch": "t1",
+                "direction": "kNegativeExtentDirection", "unread": []
+            }
+        }));
+    let old = solidcraft_emit::emit(&model).expect("old file");
+    assert_eq!(serde_json::to_value(&old.script).expect("script"), golden);
+    let refused = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    refused["source_values"]["profiles"] = serde_json::json!([
+        {"point": [20, 30]}, {"loops": [{"outer": true, "curves": ["l1", "l2"]}]}
+    ]);
+    refused["source_values"]["normal_flipped"] = true.into();
+    let new = solidcraft_emit::emit(&model).expect("new file");
+    assert_eq!(old.script, new.script);
+    assert_eq!(old.warnings, new.warnings);
+    assert_eq!(old.infos, new.infos);
+}
+
+#[test]
+fn a_contour_flange_thickness_side_does_not_change_emission() {
+    for name in ["positive", "negative", "symmetric"] {
+        let path = repo_root().join(format!("tests/models/sheet_contour_{name}.json"));
+        let mut model: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("model")).expect("json");
+        let plain = solidcraft_emit::emit(&model).expect("plain");
+        for values in [
+            serde_json::json!({"thickness_side": "left", "unread": []}),
+            serde_json::json!({"thickness_side": "right", "unread": []}),
+            serde_json::json!({"unread": ["thickness_side: no faces"]}),
+        ] {
+            let contour = &mut model["timeline"][1];
+            assert_eq!(contour["kind"], "sheet_contour");
+            contour["source_values"] = values;
+            let observed = solidcraft_emit::emit(&model).expect("observed");
+            assert_eq!(plain.script.to_string(), observed.script.to_string());
+            assert_eq!(plain.warnings, observed.warnings);
+            assert_eq!(plain.infos, observed.infos);
+        }
+    }
+}
+
+#[test]
+fn source_values_on_an_exported_loft_do_not_change_emission() {
+    let mut model: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("tests/models/loft.json")).expect("model"),
+    )
+    .expect("json");
+    let plain = solidcraft_emit::emit(&model).expect("plain");
+    let loft = model["timeline"]
+        .as_array_mut()
+        .expect("timeline")
+        .iter_mut()
+        .find(|item| item["kind"] == "loft")
+        .expect("loft");
+    loft["source_values"] = serde_json::json!({
+        "replayable": false, "sections": [{"sketch": "t1"}, {}], "rails": [],
+        "operation": "kJoinOperation", "closed": false,
+        "unread": ["sections[1]: unavailable"]
+    });
+    let observed = solidcraft_emit::emit(&model).expect("observed");
+    assert_eq!(plain.script, observed.script);
+    assert_eq!(plain.warnings, observed.warnings);
+    assert_eq!(plain.infos, observed.infos);
+}
+
+#[test]
+fn the_direction_of_a_profile_does_not_change_emission() {
+    for (name, kind) in [("box", "extrude"), ("emboss", "emboss")] {
+        let path = repo_root().join(format!("tests/models/{name}.json"));
+        let mut model: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("model")).expect("json");
+        let plain = solidcraft_emit::emit(&model).expect("plain");
+        let item = model["timeline"]
+            .as_array_mut()
+            .expect("timeline")
+            .iter_mut()
+            .find(|item| item["kind"] == kind)
+            .expect(kind);
+        if kind == "emboss" {
+            // Beside "parameters", with one list for each profile.
+            item["reversed"] = serde_json::json!([["s1"]]);
+        } else {
+            let region = &mut item["profiles"][0]["loops"][0];
+            assert!(region["curves"].is_array());
+            region["reversed"] = serde_json::json!(["s1"]);
+        }
+        let observed = solidcraft_emit::emit(&model).expect("observed");
+        assert_eq!(plain.script, observed.script, "{name}");
+        assert_eq!(plain.warnings, observed.warnings, "{name}");
+        assert_eq!(plain.infos, observed.infos, "{name}");
+    }
+}
+
+#[test]
 fn a_refused_loft_keeps_its_sketch_in_the_script() {
     let mut model: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("tests/models/box.json")).expect("model"),
@@ -233,7 +349,7 @@ fn a_refused_loft_keeps_its_sketch_in_the_script() {
         "id": "refused", "name": "Refused loft", "kind": "unsupported",
         "suppressed": false, "fusion_type": "LoftFeature",
         "source_type": "LoftFeature", "reason": "unequal sections",
-        "source_values": {"replayable": false, "sections": [{"sketch": "loft-section"}]}
+        "source_values": {"replayable": false, "sections": [{"sketch": "loft-section"}], "unread": []}
     }));
     let text = |script| serde_json::to_string(script).expect("script");
     let with_sketch = solidcraft_emit::emit(&model).expect("with sketch");

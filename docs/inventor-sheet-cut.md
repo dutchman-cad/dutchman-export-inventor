@@ -8,4 +8,4 @@ is not a demonstrated equivalent for a cut crossing folded sheet faces.
 The unsupported timeline item retains the source feature name and type. Complete
 timeline exports stop at that item instead of silently omitting the cut.
 
-Refused cuts retain profile, extent, direction, and known across-bend source values where readable. See [source values](source-values.md).
+Refused cuts retain the chosen profile regions, extent, direction with the sign of the sketch normal, and known across-bend source values where readable. See [source values](source-values.md).
