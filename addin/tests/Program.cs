@@ -233,11 +233,17 @@ namespace Dutchman.Export.Tests
             public readonly StoredBody CopyBody = new StoredBody();
             public StoredBody Copy(object body) { Source = body; return CopyBody; }
         }
+        public sealed class BaseDefinition
+        {
+            public BodyCollection BRepEntities;
+            public int OutputType;
+        }
         public sealed class BaseFeatures
         {
-            public BodyCollection Received;
-            // A body or feature definition cannot bind to this signature.
-            public void Add(BodyCollection entities) { Received = entities; }
+            public BaseDefinition Received;
+            public BaseDefinition CreateDefinition() { return new BaseDefinition(); }
+            // Inventor 2016 takes a transient body only through a definition.
+            public void AddByDefinition(BaseDefinition definition) { Received = definition; }
         }
         private static void StoredBodyTransferTests()
         {
@@ -245,12 +251,98 @@ namespace Dutchman.Export.Tests
             var objects = new TransientObjects();
             var brep = new TransientBRep();
             var features = new BaseFeatures();
-            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source);
+            Dutchman.Export.Inv.StoredBodyTransfer.Add(objects, brep, features, source, 7);
             Check(Object.ReferenceEquals(brep.Source, source), "copy the stored body");
-            Check(Object.ReferenceEquals(features.Received, objects.Collection), "Add receives ObjectCollection");
-            Check(features.Received.Bodies.Count == 1 &&
-                Object.ReferenceEquals(features.Received.Bodies[0], brep.CopyBody),
+            Check(Object.ReferenceEquals(features.Received.BRepEntities, objects.Collection), "the definition holds the collection");
+            Check(features.Received.OutputType == 7, "the definition makes the output asked for");
+            Check(features.Received.BRepEntities.Bodies.Count == 1 &&
+                Object.ReferenceEquals(features.Received.BRepEntities.Bodies[0], brep.CopyBody),
                 "collection contains only the transient copy");
+        }
+
+        private static void StoredFallbackTests()
+        {
+            Func<JObj> shape = delegate { return new JObj().Add("id", "t9").Add("kind", "base_step"); };
+            Func<string, string, bool, JObj> refused = delegate(string name, string type, bool suppressed) {
+                return ModelBuilder.Unsupported("t2", name, suppressed, type, "not supported yet");
+            };
+            var timeline = new JArr(new JObj().Add("kind", "sketch"), new JObj().Add("kind", "extrude"),
+                refused("Loft1", "LoftFeature", false));
+            var warnings = new List<string> { "Loft1: LoftFeature skipped: not supported yet", "Loft1: LoftFeature: not supported yet", "Loft10: LoftFeature skipped: x" };
+            var replaced = new JArr();
+            JObj loft = (JObj)timeline[2];
+            loft.Add("source_values", new JObj().Add("replayable", false));
+            Check(StoredFallback.Apply("P1.ipt", timeline, replaced, warnings, shape), "a refused shaping step keeps the shape");
+            Check(replaced.Count == 3 && Object.ReferenceEquals(replaced[2], loft) && loft.Get("source_values") != null,
+                "the replaced history keeps every step and the refused step's source values");
+            JObj root = ModelBuilder.Root("1", "P1.ipt", new JArr(), timeline, new JArr(), warnings, null, replaced);
+            Check(Object.ReferenceEquals(root.Get("replaced_timeline"), replaced), "the model has the replaced history");
+            Check(ModelBuilder.Root("1", "P1.ipt", new JArr(), timeline, new JArr(), warnings, null, new JArr()).Get("replaced_timeline") == null,
+                "a model with its own history has no replaced one");
+            Check(timeline.Count == 1 && Object.Equals(((JObj)timeline[0]).Get("kind"), "base_step"), "the shape replaces the history");
+            Check(warnings.Count == 2 && warnings[0] == "Loft10: LoftFeature skipped: x" &&
+                warnings[1] == "P1.ipt/Loft1: LoftFeature: not supported yet; kept as stored geometry", "the refused step is named once");
+
+            foreach (JObj harmless in new[] { refused("Loft1", "LoftFeature", true), refused("Thread1", "ThreadFeature", false),
+                refused("Decal1", "DecalFeature", false) })
+            {
+                var kept = new JArr(new JObj().Add("kind", "extrude"), harmless);
+                Check(!StoredFallback.Apply("P1.ipt", kept, new JArr(), new List<string>(), delegate { throw new Exception("not read"); })
+                    && kept.Count == 2, "a suppressed step or one without a shape keeps the history");
+            }
+
+            var unread = new JArr(refused("Loft1", "LoftFeature", false));
+            var notes = new List<string>();
+            var none = new JArr();
+            Check(!StoredFallback.Apply("P1.ipt", unread, none, notes, delegate { throw new InvalidOperationException("two bodies"); })
+                && unread.Count == 1 && none.Count == 0 && notes.Count == 1 && notes[0].StartsWith("the part's shape is not right: ") && notes[0].EndsWith("two bodies"),
+                "an unreadable shape keeps the history and says why");
+        }
+
+        public sealed class Shell { public bool IsVoid { get; set; } }
+        public sealed class Shells
+        {
+            public readonly List<Shell> Items = new List<Shell>();
+            public int Count { get { return Items.Count; } }
+            public Shell this[int i] { get { return Items[i - 1]; } }
+        }
+        public sealed class LumpedBody { public readonly Shells Lumps = new Shells(); public Shells FaceShells { get { return Lumps; } } }
+
+        private static void LumpTests()
+        {
+            var body = new LumpedBody();
+            body.Lumps.Items.Add(new Shell());
+            body.Lumps.Items.Add(new Shell { IsVoid = true });
+            var one = Dutchman.Export.Inv.LumpSplit.Pieces(new TransientBRep(), body);
+            Check(one.Count == 1 && Object.ReferenceEquals(one[0], body), "one lump with a void stays the body");
+
+            body.Lumps.Items.Add(new Shell());
+            bool refused = false;
+            try { Dutchman.Export.Inv.LumpSplit.Pieces(new TransientBRep(), body); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "several lumps with a void refuse");
+
+            body.Lumps.Items.RemoveAt(1);
+            var brep = new TransientBRep();
+            var two = Dutchman.Export.Inv.LumpSplit.Pieces(brep, body);
+            Check(two.Count == 2 && Object.ReferenceEquals(brep.Source, body.Lumps.Items[1]), "each lump is copied");
+
+            Func<string, JObj> snapshot = delegate(string bodyName) {
+                return StoredShapeCompatibility.Snapshot("t1", "P", bodyName,
+                    "ISO-10303-21;\n#1=MANIFOLD_SOLID_BREP('',#2);\nEND-ISO-10303-21;");
+            };
+            JObj stored = StoredShapeCompatibility.Combine("t1", "P", new[] { snapshot("Solid1"), snapshot("Solid1 (2)") });
+            Check(((JArr)stored.Get("step_bodies")).Count == 2, "one stored entry for each solid");
+            refused = false;
+            try { StoredShapeCompatibility.Combine("t1", "P", new[] { snapshot("Solid1"), snapshot("Solid1") }); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "two solids of one name refuse");
+
+            StoredShapeCompatibility.CheckPieces("Solid1", 2.0, new[] { 1.0, 1.0 });
+            refused = false;
+            try { StoredShapeCompatibility.CheckPieces("Solid1", 2.0, new[] { 2.0, 2.0 }); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused, "lumps that don't add up refuse");
         }
 
         private static void StoredShapeTests()
@@ -338,6 +430,8 @@ namespace Dutchman.Export.Tests
             var leaf = new JObj().Add("name", "P:1").Add("document", "p").Add("visible", true);
             var items = new JArr(leaf, new JObj().Add("children", new JArr(leaf)),
                 new JObj().Add("suppressed", true));
+            Check(AssemblyFeature.Refusal("", "Hole1") == "Hole1: assembly feature is not translated; the parts arrive without it", "assembly feature named");
+            Check(AssemblyFeature.Refusal("sub:1", "Cut1").StartsWith("sub:1/Cut1: "), "subassembly feature named with its path");
             AssemblyVolume.Validate(docs, items, 2000.0);
             AssemblyVolume.Validate(docs, items, 2000.1);
             try { AssemblyVolume.Validate(docs, items, 3000); Check(false, "volume mismatch refused"); }
@@ -2528,6 +2622,8 @@ namespace Dutchman.Export.Tests
             AssemblyJointTests();
             StoredBodyTransferTests();
             StoredShapeTests();
+            StoredFallbackTests();
+            LumpTests();
             var one = new List<Region> { new Region() };
             var two = new List<Region> { new Region(), new Region() };
             Check(ModelBuilder.CheckedExtrudeOperation("new", one) == "new", "one-region new body");
@@ -3312,6 +3408,16 @@ namespace Dutchman.Export.Tests
                 string why = Refusal(delegate { FlangeCompatibility.ExpressionLengthMm("the size", size, evaluated); });
                 Check(why != null && why.StartsWith("the size \"" + size + "\""), "a size that is no certain length is refused: " + size);
             }
+            // The relief kept with a refused contour flange: the same rule, where a replayed flange takes centimeters.
+            Func<bool, string, JObj> contourRelief = delegate(bool needsUnit, string size) {
+                return FlangeCompatibility.ResolveRelief("kStraightBendReliefShape", delegate(string field) { return size; },
+                    delegate(string field) { return "2 mm"; },
+                    delegate(object value) { return FlangeCompatibility.ReliefExpressionCm((string)value, needsUnit, evaluated); });
+            };
+            Near((double)contourRelief(true, "2 mm").Get("relief_width"), 2, "a kept relief size with its unit");
+            Near((double)contourRelief(true, "Default").Get("relief_depth"), 2, "a kept relief size from the style");
+            Check(Refusal(delegate { contourRelief(true, "2"); }) == "the relief size \"2\" doesn't state its unit", "a kept relief size without a unit is not guessed");
+            Near((double)contourRelief(false, "2").Get("relief_width"), 20, "a replayed flange reads a bare number as before");
             Check((string)FlangeCompatibility.ResolveRelief("27907", unusedBend, styleRelief, reliefCm).Get("bend_relief_shape") == "obround", "numeric default shape");
             JObj explicitRelief = FlangeCompatibility.ResolveRelief("kStraightBendReliefShape",
                 delegate(string field) { return field == "BendReliefWidth" ? "Default" : "depth_expression"; }, styleRelief, reliefCm);

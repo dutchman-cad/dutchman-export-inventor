@@ -4,6 +4,10 @@ An `unsupported` timeline entry may include `source_values`. Its existing kind,
 source type, and reason keep their meaning. `replayable` is always `false`:
 these observations do not describe an operation that can be rebuilt.
 
+When the finished shape of a part replaces its history (see
+[stored shapes](inventor-stored-shape.md)), the former timeline, with these values,
+is in the model's `replaced_timeline`.
+
 Lengths are in millimeters and angles are in degrees. Enum values retain Inventor
 names. Sketch references use the model's sketch and curve IDs in source order.
 Edges record a point on the edge and straight edge endpoints in millimeters.
@@ -61,10 +65,6 @@ A feature's own size is documented only as a
 When it holds a parameter or a number, that is already the evaluated value, and no
 second field is written. When it holds the text `Default`, the size itself stays in
 `unread`, as before, and the second field gives the style's value.
-
-`relief_remnant` asks for `BendReliefRemnant`, which the 2024 documentation doesn't
-list. Its second field uses the documented
-[`MinimumRemnant`](https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/BendOptions_MinimumRemnant.htm).
 
 None of this has been tried in Inventor. A live check must confirm what a default
 size returns there. Mirrored and patterned features are unchanged.
@@ -213,6 +213,7 @@ A refused contour flange also records these values:
 
 `bend_relief_shape`, `relief_width`, `relief_depth`, and `relief_remnant` stay what
 the flange itself says, so a size left at "default" is unread there.
+`relief` is unread when a size it needs doesn't state its unit.
 
 A width extent has a `type`, which is Inventor's name, and that type's values:
 
@@ -269,6 +270,9 @@ says it has no bend feature. `bend` has its own `unread` and these keys:
 state of the sheet its edges belong to. The sheet as it was before the face can only
 be seen by moving the end of part, and reading these values never does that. No other
 edge is recorded in its place.
+
+A radius or relief size that Inventor gives as an expression without a unit goes to
+`unread`: the documentation doesn't say which unit it means.
 
 The API pages are named next to the code, in `JoinedFaceValues`. None of this has been
 tried in Inventor. A live check must answer three questions: does a flat tab have no `BendFeature`, can

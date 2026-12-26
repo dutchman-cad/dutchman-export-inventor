@@ -42,6 +42,7 @@ namespace Dutchman.Export.Inv
             try { ReadParameters(def, parameters); }
             catch (Exception ex) { _ctx.Warn("parameters could not be read: " + ex.Message); }
 
+            JArr storedBodies = new JArr(), replaced = new JArr();
             string storedKind = null;
             try { storedKind = StoredShape.Kind(def); }
             catch (Exception ex)
@@ -49,7 +50,15 @@ namespace Dutchman.Export.Inv
                 storedKind = "derived/member detection";
                 _ctx.Warn("IsiPartMember; ReferenceComponents.DerivedPartComponents; DerivedAssemblyComponents: " + ex.Message);
             }
-            if (storedKind == null) WalkFeatures(def);
+            if (storedKind == null)
+            {
+                WalkFeatures(def);
+                string part = "part";
+                try { part = doc.DisplayName; } catch (Exception) { }
+                StoredFallback.Apply(part, _timeline, replaced, _ctx.Warnings, delegate {
+                    return StoredShape.Read(_app, def, _ctx.NextId(), part + " (finished shape)", _snapshotFolder, storedBodies, _ctx.Warnings);
+                });
+            }
             else
             {
                 string name = doc.DisplayName + " (" + storedKind + ")";
@@ -57,7 +66,7 @@ namespace Dutchman.Export.Inv
                 {
                     if (storedKind == "derived/member detection")
                         throw new InvalidOperationException(name + ": cannot identify stored shape; tried IsiPartMember; ReferenceComponents.DerivedPartComponents; ReferenceComponents.DerivedAssemblyComponents");
-                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder));
+                    _timeline.Add(StoredShape.Read(_app, def, _ctx.NextId(), name, _snapshotFolder, storedBodies, _ctx.Warnings));
                 }
                 catch (Exception ex) { _timeline.Add(ModelBuilder.Unsupported(_ctx.NextId(), name, false, storedKind, ex.Message)); }
             }
@@ -65,6 +74,8 @@ namespace Dutchman.Export.Inv
             JArr bodies = new JArr();
             try { ReadBodies(def, bodies); }
             catch (Exception ex) { _ctx.Warn("body properties could not be read: " + ex.Message); }
+            // Several stored solids are listed one by one, as they arrive; a lump has no body of its own in Inventor.
+            if (storedBodies.Count > 1) bodies = storedBodies;
 
             JArr work = new JArr();
             try { ReadWorkGeometry(def, work); }
@@ -74,7 +85,7 @@ namespace Dutchman.Export.Inv
             try { version = _app.SoftwareVersion.DisplayVersion; } catch (Exception) { }
             string document = "";
             try { document = doc.DisplayName; } catch (Exception) { }
-            return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work);
+            return ModelBuilder.Root(version, document, parameters, _timeline, bodies, _ctx.Warnings, work, replaced);
         }
 
         // ---- timeline ----
@@ -724,7 +735,7 @@ namespace Dutchman.Export.Inv
             return sketch;
         }
 
-        // A length setting of a bend or style: a parameter, a number in cm, or an expression.
+        // A length setting of a bend or style: a parameter, a number in cm, or an expression with its unit.
         private static double SheetLengthMm(SheetMetalComponentDefinition sheet, object value)
         {
             if (value == null) throw new InvalidOperationException("value is null");
@@ -968,7 +979,7 @@ namespace Dutchman.Export.Inv
                     return ContourThicknessSide(feature, path);
                 });
                 values.Read("relief", delegate {
-                    return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent);
+                    return ContourRelief(((ContourFlangeFeature)feature).Definition, (SheetMetalComponentDefinition)feature.Parent, true);
                 });
                 values.Read("width_extent", delegate {
                     ContourFlangeDefinition contour = ((ContourFlangeFeature)feature).Definition;
@@ -1069,7 +1080,7 @@ namespace Dutchman.Export.Inv
         }
 
         // The relief that applies: the sheet style's value wherever the flange says "default".
-        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet)
+        private JObj ContourRelief(ContourFlangeDefinition d, SheetMetalComponentDefinition sheet, bool needsUnit)
         {
             object bend = d.BendOptions;
             if (bend == null) throw new UnsupportedException("ContourFlange_relief: BendOptions is null");
@@ -1081,8 +1092,9 @@ namespace Dutchman.Export.Inv
                 delegate(string field) { return Property(style, field); },
                 delegate(object value) {
                     string expression = value as string;
-                    return expression == null ? (value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value)) :
-                        Convert.ToDouble(sheet.Parameters.GetValueFromExpression(expression, "cm"));
+                    if (expression == null) return value is IConvertible ? Convert.ToDouble(value) : ParameterValue(value);
+                    return FlangeCompatibility.ReliefExpressionCm(expression, needsUnit,
+                        delegate(string text, string unit) { return sheet.Parameters.GetValueFromExpression(text, unit); });
                 });
         }
 
@@ -1184,7 +1196,7 @@ namespace Dutchman.Export.Inv
             if (unfold == null) throw new UnsupportedException("ContourFlange_unfold: UnfoldMethod is null");
             if (EnumName(Property(unfold, "UnfoldMethodType"), "UnfoldMethodTypeEnum") != "kLinearUnfoldMethod")
                 throw new UnsupportedException("ContourFlange_unfold: linear K-factor required");
-            JObj rule = ContourRelief(d, sheet);
+            JObj rule = ContourRelief(d, sheet, false);
             rule.Add("thickness", Units.CmToMm(ParameterValue(Property(sheet, "Thickness"))))
                 .Add("bend_radius", Units.CmToMm(ParameterValue(d.BendRadius)))
                 .Add("k_factor", Convert.ToDouble(Property(unfold, "kFactor")))

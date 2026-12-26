@@ -68,6 +68,17 @@ namespace Dutchman.Export
 
 namespace Dutchman.Export
 {
+    public static class AssemblyFeature
+    {
+        /// <summary>A hole, cut, or other feature made in the assembly itself shapes placed parts, not their files,
+        /// so the parts arrive without it. Name it, so the difference has a cause.</summary>
+        public static string Refusal(string path, string name)
+        {
+            return (path.Length == 0 ? name : path + "/" + name)
+                + ": assembly feature is not translated; the parts arrive without it";
+        }
+    }
+
     public static class AssemblyVolume
     {
         // Same relative tolerance as the part mass validator. Rigid placement preserves volume.

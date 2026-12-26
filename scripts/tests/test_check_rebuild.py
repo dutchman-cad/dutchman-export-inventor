@@ -210,6 +210,7 @@ def test_steps_replaced_by_stored_geometry_are_named(check):
     note = "Part/{0}: {1} {0}: not exact; kept as stored geometry"
     model = design(item("base_step", "Part"), warnings=[
         note.format("Loft1", "LoftFeature"), note.format("Sketch1", "Sketch"),
+        note.format("Thread1", "ThreadFeature"),
         "Part: no feature of its own makes its bodies; kept as stored geometry"])
     code, rows, totals, _ = check(part=model)
     assert code == 0

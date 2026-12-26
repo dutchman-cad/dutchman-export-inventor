@@ -203,6 +203,13 @@ namespace Dutchman.Export
             return Units.CmToMm(cm);
         }
 
+        /// <summary>A relief size given as an expression, in cm. A source value needs its unit; a replayed flange takes a bare number as cm.</summary>
+        public static double ReliefExpressionCm(string expression, bool needsUnit, Func<string, string, object> evaluate)
+        {
+            return needsUnit ? ExpressionLengthMm("the relief size", expression, evaluate) / 10
+                : Convert.ToDouble(evaluate(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // The callbacks keep COM access and Inventor's expression evaluator at the boundary.
         public static JObj ResolveRelief(string shape, Func<string, object> bend,
             Func<string, object> style, Func<object, double> centimeters)

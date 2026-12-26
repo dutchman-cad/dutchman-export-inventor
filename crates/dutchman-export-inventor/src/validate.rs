@@ -215,6 +215,27 @@ fn assembly_center_error(model: &Value, actual: &[Value]) -> Option<f64> {
     )
 }
 
+/// Whether the built assembly's total volume is off from the one Inventor gives for the whole
+/// assembly. Each part can match its own file and the assembly still differ: a hole or cut made
+/// in the assembly itself, or a part left out.
+fn assembly_volume_differs(model: &Value, actual: &[Value]) -> bool {
+    if model.get("assembly").is_none() {
+        return false;
+    }
+    let totals = list(model, "bodies");
+    let [total] = totals.as_slice() else {
+        return false;
+    };
+    let Some(expected) = total.get("volume_mm3").and_then(Value::as_f64) else {
+        return false;
+    };
+    let built: Option<f64> = actual
+        .iter()
+        .map(|body| body.get("volume_mm3").and_then(Value::as_f64))
+        .sum();
+    built.is_some_and(|built| rel_error(built, expected) > TOLERANCE)
+}
+
 /// Compare the model's bodies with the bodies in `solidcraft-cli eval` output.
 pub fn compare(model: &Value, eval: &Value) -> Report {
     let expected = expected_bodies(model);
@@ -290,6 +311,9 @@ pub fn compare(model: &Value, eval: &Value) -> Report {
             "the assembly's center of mass differs from Inventor's, so a part is out of place"
                 .to_string(),
         );
+    }
+    if assembly_volume_differs(model, &actual) {
+        problems.push("the assembly's volume differs from Inventor's".to_string());
     }
     let ok = problems.is_empty() && bodies.iter().all(|b| b["ok"] == json!(true));
     Report {
@@ -426,7 +450,22 @@ mod tests {
         assert!(!compare(&model, &moved).ok);
         // A part left out changes the total for a known reason; its place is not judged.
         model["bodies"][0]["volume_mm3"] = json!(30000.0);
-        assert!(compare(&model, &right).ok);
+        let report = compare(&model, &moved);
+        assert_eq!(
+            report.json["problems"],
+            json!(["the assembly's volume differs from Inventor's"])
+        );
+    }
+
+    #[test]
+    fn a_hole_made_in_the_assembly_shows_in_its_total() {
+        // Every part matches its file, and Inventor's assembly holds less than their sum.
+        let mut model = assembly(json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]));
+        model["bodies"] = json!([{"name": "Top.iam", "volume_mm3": 23000.0, "area_mm2": 7600.0}]);
+        let report = compare(&model, &built(&[[120.0, 15.0, 5.0], [20.0, 15.0, 5.0]]));
+        assert!(!report.ok);
+        assert_eq!(report.json["compared"], json!(true));
+        assert_eq!(report.json["bodies"][0]["ok"], json!(true));
     }
 
     #[test]
