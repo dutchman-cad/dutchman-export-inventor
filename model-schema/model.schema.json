@@ -36,6 +36,10 @@
           "type": "string",
           "description": "The document's name."
         },
+        "design": {
+          "type": "string",
+          "description": "The name of the design that a linked part was made in. Where two designs have different parameters of one name, it goes into the name of the second one."
+        },
         "up_axis": {
           "enum": [
             "X",
@@ -46,6 +50,108 @@
         }
       },
       "additionalProperties": true
+    },
+    "stored": {
+      "description": "The part's final bodies as a base_step item. The converter uses it in place of the timeline when a step is refused or leaves a body missing or incomplete, or when asked to.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "suppressed",
+        "step_bodies"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "base_step"
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "step_bodies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "step_text"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "step_text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "color": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "The color of a stored shape of a part without body rows."
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "area_mm2": {
+                "type": "number",
+                "minimum": 0,
+                "description": "The area of a surface body that came out of a file with several. SolidCraft's body has to have it when it is read from a shared file."
+              },
+              "bounds_mm": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/point3"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "The low and the high corner of the box around that body."
+              },
+              "own_file": {
+                "type": "boolean",
+                "description": "Set by the converter for a surface body that can't be read from a shared file."
+              }
+            }
+          }
+        }
+      }
+    },
+    "other": {
+      "description": "Other versions of the part's steps, for a SolidCraft that refuses one of them. The converter tries one when SolidCraft stops at a step that it does without, or when the steps give another shape, and then uses its timeline and warnings in place of the part's own. Several are ordered by how many steps stay editable, most first.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/version"
+        },
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/version"
+          }
+        }
+      ]
+    },
+    "trial": {
+      "$ref": "#/$defs/trial"
+    },
+    "check": {
+      "$ref": "#/$defs/check"
     },
     "require_complete_timeline": {
       "type": "boolean",
@@ -70,6 +176,13 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/body"
+      }
+    },
+    "surface_bodies": {
+      "description": "The part's final surface bodies, apart from the solid ones in bodies. A model that has this list names every surface body of the part; a model without it says nothing about them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/surfaceBody"
       }
     },
     "warnings": {
@@ -109,6 +222,12 @@
           "items": {
             "$ref": "#/$defs/assemblyJoint"
           }
+        },
+        "motion_links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motionLink"
+          }
         }
       },
       "additionalProperties": false
@@ -116,6 +235,100 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "path_pattern": {
+      "type": "object",
+      "description": "Copies along lines, arcs, and circles of one sketch, by the length along them.",
+      "required": [
+        "sketch",
+        "path",
+        "parameters"
+      ],
+      "properties": {
+        "kind": {
+          "const": "path_pattern"
+        },
+        "sketch": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "The ids of the curves, end to end. The first one runs toward the second. A path of one curve runs as SolidCraft draws it: an arc or circle counter-clockwise in the sketch, a circle from the sketch's x direction."
+        },
+        "parameters": {
+          "type": "object",
+          "required": [
+            "count",
+            "spacing",
+            "start",
+            "flip",
+            "orientation"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "features"
+              ]
+            },
+            {
+              "required": [
+                "bodies"
+              ]
+            }
+          ],
+          "properties": {
+            "features": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "bodies": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "body_names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "The original included."
+            },
+            "spacing": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The length along the path between neighbors, in mm."
+            },
+            "start": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How far along the path the original stands, in mm, from the end that flip picks."
+            },
+            "flip": {
+              "type": "boolean",
+              "description": "Whether the path runs from its other end."
+            },
+            "orientation": {
+              "enum": [
+                "identical",
+                "path"
+              ]
+            }
+          }
+        }
+      }
+    },
     "sweep": {
       "type": "object",
       "required": [
@@ -129,7 +342,41 @@
         "twist_deg": {
           "type": "number",
           "minimum": -1440,
-          "maximum": 1440
+          "maximum": 1440,
+          "description": "The turn of the profile about the path over its length, right-handed along the direction of travel, from none at the path's start."
+        },
+        "end_scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "The profile's size at the end of the path, about the path. It changes evenly with the path's length, from 1 at its start."
+        },
+        "guide_rail": {
+          "type": "object",
+          "required": [
+            "sketch",
+            "curves"
+          ],
+          "properties": {
+            "sketch": {
+              "type": "string"
+            },
+            "curves": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "One rail beside the path. The profile's point where the rail starts stays on it. Goes with rail_fit, and without a twist or an end scale."
+        },
+        "rail_fit": {
+          "enum": [
+            "scale",
+            "stretch"
+          ],
+          "description": "Whether the guide rail sizes the profile both ways, or only across to the rail."
         },
         "kind": {
           "const": "sweep"
@@ -264,6 +511,40 @@
         }
       }
     },
+    "surfaceBody": {
+      "type": "object",
+      "required": [
+        "name",
+        "visible",
+        "area_mm2"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "area_mm2": {
+          "type": "number"
+        },
+        "bounds_mm": {
+          "type": "array",
+          "description": "The box around the body in its part's own space, as [min, max].",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
     "body": {
       "type": "object",
       "required": [
@@ -273,8 +554,73 @@
         "name": {
           "type": "string"
         },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How see-through the application shows the body. Left out when it is opaque."
+        },
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The sRGB color the application shows the body with. Left out when it can't be told."
+        },
+        "face_colors": {
+          "type": "array",
+          "description": "The faces that look other than the body, one entry for each look. Left out when there are none.",
+          "items": {
+            "type": "object",
+            "required": [
+              "color",
+              "points_mm"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Left out when the faces are opaque."
+              },
+              "points_mm": {
+                "type": "array",
+                "minItems": 1,
+                "description": "A point on each face, in the body's own space.",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              }
+            }
+          }
+        },
         "volume_mm3": {
           "type": "number"
+        },
+        "mesh_volume_mm3": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The volume of a fine triangle mesh of a solid with spline faces. Only there when two fine meshes agree on it and `volume_mm3`, which the application states, is imprecise."
         },
         "area_mm2": {
           "type": "number"
@@ -321,6 +667,63 @@
         }
       ]
     },
+    "split": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "split"
+        },
+        "tool": {
+          "type": "object",
+          "description": "A face of a body as the splitting tool, instead of a plane.",
+          "required": [
+            "body",
+            "point"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string",
+              "minLength": 1
+            },
+            "point": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        },
+        "tool_sheet": {
+          "description": "What of the tool's body cuts: the face extended, the face as it is, or every face of a surface body.",
+          "enum": [
+            "extended",
+            "faces",
+            "body"
+          ]
+        },
+        "keep_name_at": {
+          "type": "array",
+          "description": "A point of the piece that keeps the body's name, and of no other piece.",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "dependencies": {
+        "tool": [
+          "tool_sheet",
+          "keep_name_at"
+        ],
+        "tool_sheet": [
+          "tool"
+        ]
+      }
+    },
     "timelineItem": {
       "type": "object",
       "required": [
@@ -361,27 +764,46 @@
             "shell",
             "rectangular_pattern",
             "circular_pattern",
+            "path_pattern",
             "coil",
             "sheet_flange",
             "sheet_hem",
             "combine",
             "offset_faces",
+            "move_face",
             "delete_faces",
             "thicken",
             "coil_native",
             "thread",
             "emboss",
             "draft",
+            "scale",
+            "boundary_fill",
+            "surface_extrude",
+            "surface_revolve",
+            "surface_patch",
+            "surface_stitch",
+            "surface_trim",
+            "surface_extend",
+            "surface_offset",
             "loft",
             "rib",
             "web",
             "sheet_unfold",
             "sheet_refold",
-            "base_mesh"
+            "base_mesh",
+            "rename_body"
           ]
         },
         "suppressed": {
           "type": "boolean"
+        },
+        "formulas": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The formulas of this step's sizes, beside the numbers: the path of a number within the step, such as \"extent.distance_mm\" or \"edge_sets.0.radius_mm\", and the text that gives it. The text states its units, and may use every name in the model's parameters. An empty text: the size follows a formula that can't be stated. Its key can then also be Fusion's name for a value that has no number in this step, such as \"distanceOne\". The number always counts; a reader may use a text only when it gives that number."
         }
       },
       "oneOf": [
@@ -429,11 +851,53 @@
                   "step_text": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The name the shape has in step_text, when the part gets the body under another one."
+                  },
+                  "color": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "The color of a stored shape of a part without body rows."
+                  },
+                  "opacity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "area_mm2": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "The area of a surface body that came out of a file with several. SolidCraft's body has to have it when it is read from a shared file."
+                  },
+                  "bounds_mm": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/point3"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "The low and the high corner of the box around that body."
+                  },
+                  "own_file": {
+                    "type": "boolean",
+                    "description": "Set by the converter for a surface body that can't be read from a shared file."
                   }
                 }
               }
             }
           }
+        },
+        {
+          "$ref": "#/$defs/split"
         },
         {
           "$ref": "#/$defs/sweep"
@@ -473,9 +937,7 @@
             "kind": {
               "enum": [
                 "mirror",
-                "split",
                 "split_face",
-                "move",
                 "remove",
                 "empty_base",
                 "shell",
@@ -484,6 +946,29 @@
               ]
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "body",
+            "body_name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "rename_body"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1
+            },
+            "body_name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/path_pattern"
         },
         {
           "$ref": "#/$defs/coil"
@@ -495,6 +980,9 @@
           "$ref": "#/$defs/sheet_hem"
         },
         {
+          "$ref": "#/$defs/move"
+        },
+        {
           "$ref": "#/$defs/combine"
         },
         {
@@ -502,6 +990,9 @@
         },
         {
           "$ref": "#/$defs/offset_faces"
+        },
+        {
+          "$ref": "#/$defs/move_face"
         },
         {
           "$ref": "#/$defs/thicken"
@@ -517,6 +1008,33 @@
         },
         {
           "$ref": "#/$defs/draft"
+        },
+        {
+          "$ref": "#/$defs/scale"
+        },
+        {
+          "$ref": "#/$defs/boundary_fill"
+        },
+        {
+          "$ref": "#/$defs/surface_extrude"
+        },
+        {
+          "$ref": "#/$defs/surface_revolve"
+        },
+        {
+          "$ref": "#/$defs/surface_patch"
+        },
+        {
+          "$ref": "#/$defs/surface_stitch"
+        },
+        {
+          "$ref": "#/$defs/surface_trim"
+        },
+        {
+          "$ref": "#/$defs/surface_extend"
+        },
+        {
+          "$ref": "#/$defs/surface_offset"
         },
         {
           "$ref": "#/$defs/loft"
@@ -612,6 +1130,9 @@
               "end": {
                 "$ref": "#/$defs/point2"
               },
+              "centerline": {
+                "type": "boolean"
+              },
               "construction": {
                 "type": "boolean"
               }
@@ -701,7 +1222,7 @@
         },
         "constraints": {
           "type": "array",
-          "description": "Recorded as read; not yet used when emitting.",
+          "description": "Recorded as read. The emitter uses `relations`.",
           "items": {
             "type": "object",
             "required": [
@@ -723,7 +1244,7 @@
         },
         "dimensions": {
           "type": "array",
-          "description": "Recorded as read; not yet used when emitting.",
+          "description": "Recorded as read. The emitter uses `relations`.",
           "items": {
             "type": "object",
             "required": [
@@ -788,6 +1309,142 @@
                   "type": "number",
                   "exclusiveMinimum": 0
                 }
+              },
+              "construction": {
+                "type": "boolean"
+              },
+              "fit_points": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "$ref": "#/$defs/point2"
+                },
+                "description": "SolidCraft draws this same curve through these points."
+              },
+              "ellipse": {
+                "type": "object",
+                "description": "This same curve as a whole ellipse; major is an end of its major axis.",
+                "required": [
+                  "center",
+                  "major",
+                  "minor_radius"
+                ],
+                "properties": {
+                  "center": {
+                    "$ref": "#/$defs/point2"
+                  },
+                  "major": {
+                    "$ref": "#/$defs/point2"
+                  },
+                  "minor_radius": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "conic": {
+                "type": "object",
+                "description": "This same curve as a conic.",
+                "required": [
+                  "start",
+                  "end",
+                  "apex",
+                  "rho"
+                ],
+                "properties": {
+                  "start": {
+                    "$ref": "#/$defs/point2"
+                  },
+                  "end": {
+                    "$ref": "#/$defs/point2"
+                  },
+                  "apex": {
+                    "$ref": "#/$defs/point2"
+                  },
+                  "rho": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "relations": {
+          "type": "array",
+          "description": "What holds the sketch: constraints, dimensions, and fixed curves between exported curves and points.",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "refs"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "coincident",
+                  "horizontal",
+                  "vertical",
+                  "parallel",
+                  "perpendicular",
+                  "collinear",
+                  "concentric",
+                  "midpoint",
+                  "tangent",
+                  "equal",
+                  "symmetry",
+                  "curvature",
+                  "polygon",
+                  "fix",
+                  "distance",
+                  "radius",
+                  "diameter",
+                  "angle",
+                  "major_radius",
+                  "minor_radius",
+                  "linear_diameter"
+                ]
+              },
+              "refs": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Curve ids, or points: l1.start, a1.center, a point's own id, or origin."
+              },
+              "part": {
+                "type": "boolean",
+                "description": "One of several relations that state one of the source's, so it isn't named when the others already give it."
+              },
+              "why": {
+                "enum": [
+                  "fixed",
+                  "projected"
+                ]
+              },
+              "value": {
+                "type": "number",
+                "description": "Millimeters or degrees."
+              },
+              "expression": {
+                "type": "string"
+              },
+              "parameter": {
+                "type": "string",
+                "description": "The name of the dimension's own parameter."
+              },
+              "driven": {
+                "type": "boolean",
+                "description": "It measures and holds nothing."
+              },
+              "orientation": {
+                "enum": [
+                  "aligned",
+                  "horizontal",
+                  "vertical"
+                ]
               }
             }
           }
@@ -821,6 +1478,10 @@
         "point": {
           "$ref": "#/$defs/point2",
           "description": "Interior point for an exact region pick, checked against the trimmed boundary."
+        },
+        "pick_point": {
+          "$ref": "#/$defs/point2",
+          "description": "Point inside the material of a region whose outer curves another region of the sketch has too. It is picked by this point instead of its loops."
         },
         "loops": {
           "type": "array",
@@ -880,9 +1541,24 @@
               "exclusiveMinimum": 0
             },
             "side": {
-              "const": "center"
+              "enum": [
+                "center",
+                "inside",
+                "outside"
+              ],
+              "description": "Which side of its curves the wall is on. Inside is the area that a closed outline goes around, the side that an open chain bends to, and the left of a straight chain along its first listed curve as drawn."
             }
           }
+        },
+        "curves": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Only with thin, and without profiles: the ids of the open sketch curves that the wall runs along."
         },
         "sketch": {
           "type": "string",
@@ -963,8 +1639,18 @@
                   "type": "number",
                   "description": "Signed termination offset in mm along the sweep direction."
                 },
+                "distance2_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Two sides: how far the second side runs, the other way from the object."
+                },
                 "extend_to_face": {
                   "type": "boolean"
+                },
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The exported surface body that the point is on. Every other object leaves it out."
                 }
               }
             },
@@ -1114,6 +1800,12 @@
     },
     "fillet": {
       "properties": {
+        "other_points": {
+          "$ref": "#/$defs/otherPoints"
+        },
+        "other_ways": {
+          "$ref": "#/$defs/otherWays"
+        },
         "body": {
           "type": "string",
           "minLength": 1,
@@ -1121,7 +1813,7 @@
         },
         "tangent_chain": {
           "type": "boolean",
-          "description": "False selects exactly the evaluated edges, without expanding tangent chains."
+          "description": "False selects exactly the evaluated edges, without expanding tangent chains. True with a variable radius runs its radii along the whole open tangent chain of the edge."
         },
         "kind": {
           "const": "fillet"
@@ -1162,8 +1854,18 @@
         "fillet_type": {
           "enum": [
             "chord",
-            "variable"
+            "variable",
+            "full_round"
           ]
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/point3"
+          },
+          "description": "Only with the type full_round: a point on a flat side face, on the flat face that becomes the round, and on the parallel side face. The distance between the sides gives the radius."
         },
         "radius2_mm": {
           "type": "number",
@@ -1221,9 +1923,57 @@
         }
       },
       "required": [
-        "kind",
-        "edge_sets"
-      ]
+        "kind"
+      ],
+      "if": {
+        "required": [
+          "fillet_type"
+        ],
+        "properties": {
+          "fillet_type": {
+            "const": "full_round"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "faces"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "edge_sets"
+              ]
+            },
+            {
+              "required": [
+                "tangent_chain"
+              ]
+            },
+            {
+              "required": [
+                "corner"
+              ]
+            },
+            {
+              "required": [
+                "setbacks"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "edge_sets"
+        ],
+        "not": {
+          "required": [
+            "faces"
+          ]
+        }
+      }
     },
     "sheet_face": {
       "required": [
@@ -1304,6 +2054,25 @@
         "edges"
       ],
       "properties": {
+        "flat_corners": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Square corners where three of the edges meet and have a flat of their own: the plane that cuts the corner off at twice the distance along each edge. Needs an equal distance and the body. The edge points are then on what this leaves of the edges.",
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
+        },
+        "other_points": {
+          "$ref": "#/$defs/otherPoints"
+        },
+        "other_ways": {
+          "$ref": "#/$defs/otherWays"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The body whose edges the points select."
+        },
         "kind": {
           "const": "chamfer"
         },
@@ -1575,12 +2344,37 @@
             "flip"
           ],
           "properties": {
-            "hem_type": { "type": "string", "enum": ["single", "double", "teardrop", "rolled"] },
-            "radius": { "type": "number", "description": "Source hem section radius in mm, when available." },
-            "angle": { "type": "number", "description": "Source hem section angle in degrees, when available." },
-            "bend_radius": { "type": "number", "description": "Source bend radius in mm, when available." },
-            "use_sheet_bend_radius": { "type": "boolean" },
-            "edge_side": { "type": "string", "enum": ["edge", "opposite"] },
+            "hem_type": {
+              "type": "string",
+              "enum": [
+                "single",
+                "double",
+                "teardrop",
+                "rolled"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "description": "Source hem section radius in mm, when available."
+            },
+            "angle": {
+              "type": "number",
+              "description": "Source hem section angle in degrees, when available."
+            },
+            "bend_radius": {
+              "type": "number",
+              "description": "Source bend radius in mm, when available."
+            },
+            "use_sheet_bend_radius": {
+              "type": "boolean"
+            },
+            "edge_side": {
+              "type": "string",
+              "enum": [
+                "edge",
+                "opposite"
+              ]
+            },
             "edges": {
               "type": "array",
               "minItems": 1,
@@ -1655,7 +2449,7 @@
           "items": {
             "type": "number"
           },
-          "description": "Row-major 3x4 parent-local rigid placement; translation in mm."
+          "description": "Row-major 3x4 parent-local placement with orthonormal axes; translation in mm. A negative determinant places the mirror image."
         },
         "children": {
           "type": "array",
@@ -1725,6 +2519,10 @@
           "items": {
             "$ref": "#/$defs/point3"
           }
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -1748,6 +2546,41 @@
           "items": {
             "$ref": "#/$defs/point3"
           }
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "move_face": {
+      "type": "object",
+      "required": [
+        "kind",
+        "face"
+      ],
+      "properties": {
+        "kind": {
+          "const": "move_face"
+        },
+        "face": {
+          "$ref": "#/$defs/point3"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "translate": {
+          "$ref": "#/$defs/point3"
+        },
+        "axis": {
+          "$ref": "#/$defs/point3"
+        },
+        "origin": {
+          "$ref": "#/$defs/point3"
+        },
+        "angle_deg": {
+          "type": "number"
         }
       }
     },
@@ -1790,7 +2623,13 @@
             "faces",
             "designation",
             "modeled"
-          ]
+          ],
+          "properties": {
+            "standard": {
+              "type": "string",
+              "description": "The CAD program's name for the thread's standard. With it, a cosmetic thread is a label: its designation is the CAD program's, and it is left out with a note when SolidCraft doesn't take it."
+            }
+          }
         }
       }
     },
@@ -1837,6 +2676,488 @@
         }
       }
     },
+    "scale": {
+      "type": "object",
+      "required": [
+        "parameters"
+      ],
+      "properties": {
+        "kind": {
+          "const": "scale"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Evaluated solid.scale parameters: factor or factors, about origin in mm.",
+          "required": [
+            "bodies",
+            "origin"
+          ]
+        }
+      }
+    },
+    "boundary_fill": {
+      "type": "object",
+      "required": [
+        "parameters"
+      ],
+      "properties": {
+        "kind": {
+          "const": "boundary_fill"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Tool bodies by name, tool planes, and a point inside each cell.",
+          "required": [
+            "tools",
+            "planes",
+            "cells",
+            "remove_tools"
+          ],
+          "properties": {
+            "planes": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "description": "A plane square to an axis, with its offset in mm.",
+                    "required": [
+                      "base",
+                      "offset_mm"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "description": "Any other plane.",
+                    "required": [
+                      "origin",
+                      "normal"
+                    ],
+                    "properties": {
+                      "origin": {
+                        "$ref": "#/$defs/point3"
+                      },
+                      "normal": {
+                        "$ref": "#/$defs/point3"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "operation": {
+              "enum": [
+                "new",
+                "join",
+                "cut"
+              ],
+              "description": "Without one, the cells become a new body."
+            },
+            "participants": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The bodies a join or a cut changes. A join keeps the name of the first one, and the others become part of it."
+            }
+          }
+        }
+      }
+    },
+    "surface_extrude": {
+      "type": "object",
+      "description": "Sketch curves extruded as a surface, without caps.",
+      "required": [
+        "sketch",
+        "curves",
+        "extent"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_extrude"
+        },
+        "sketch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "curves": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "body_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The name of the body the step leaves."
+        },
+        "start_offset_mm": {
+          "type": "number"
+        },
+        "extent": {
+          "type": "object",
+          "required": [
+            "type",
+            "distance_mm"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "distance",
+                "two_sides"
+              ]
+            },
+            "distance_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "distance2_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "direction": {
+              "enum": [
+                "positive",
+                "negative",
+                "symmetric"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "surface_revolve": {
+      "type": "object",
+      "description": "Sketch curves turned about a line of the same sketch as a surface.",
+      "required": [
+        "sketch",
+        "curves",
+        "axis",
+        "angle_deg"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_revolve"
+        },
+        "sketch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "curves": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "body_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The name of the body the step leaves."
+        },
+        "axis": {
+          "type": "object",
+          "required": [
+            "type",
+            "entity"
+          ],
+          "properties": {
+            "type": {
+              "const": "sketch_line"
+            },
+            "entity": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "angle_deg": {
+          "type": "number"
+        },
+        "angle2_deg": {
+          "type": "number"
+        },
+        "symmetric": {
+          "type": "boolean",
+          "description": "The angle is the whole turn, half on each side."
+        }
+      }
+    },
+    "surface_patch": {
+      "type": "object",
+      "description": "A flat face on one closed loop: curves of a sketch, or points on the edges of a body.",
+      "required": [],
+      "properties": {
+        "kind": {
+          "const": "surface_patch"
+        },
+        "sketch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "curves": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edges": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
+        },
+        "body_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The name of the body the step leaves."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "sketch",
+            "curves"
+          ]
+        },
+        {
+          "required": [
+            "body",
+            "edges"
+          ]
+        }
+      ]
+    },
+    "surface_stitch": {
+      "type": "object",
+      "description": "Surface bodies sewn into the first one; a solid when they close.",
+      "required": [
+        "bodies",
+        "tolerance_mm"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_stitch"
+        },
+        "bodies": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tolerance_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "body_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The name of the body the step leaves."
+        }
+      }
+    },
+    "surface_trim": {
+      "type": "object",
+      "description": "A surface body cut by a plane, by sketch curves along the sketch's normal, or by another surface body.",
+      "required": [
+        "body",
+        "keep"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_trim"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keep": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/point3"
+          },
+          "description": "One point keeps its whole side; several keep the pieces they are on."
+        },
+        "plane": {
+          "type": "object",
+          "required": [
+            "origin",
+            "normal"
+          ],
+          "properties": {
+            "origin": {
+              "$ref": "#/$defs/point3"
+            },
+            "normal": {
+              "$ref": "#/$defs/point3"
+            }
+          }
+        },
+        "curves": {
+          "type": "object",
+          "required": [
+            "sketch",
+            "curves"
+          ],
+          "properties": {
+            "sketch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "curves": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "tool": {
+          "type": "object",
+          "description": "A surface body that cuts as it is and never past its end or, with a point, its face there, extended.",
+          "required": [
+            "body"
+          ],
+          "properties": {
+            "body": {
+              "type": "string",
+              "minLength": 1
+            },
+            "point": {
+              "$ref": "#/$defs/point3"
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "plane"
+          ]
+        },
+        {
+          "required": [
+            "curves"
+          ]
+        },
+        {
+          "required": [
+            "tool"
+          ]
+        }
+      ]
+    },
+    "surface_offset": {
+      "type": "object",
+      "description": "Faces of one body copied along their normals, as a new surface body.",
+      "required": [
+        "body",
+        "faces",
+        "distance_mm",
+        "body_name"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_offset"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/point3"
+          },
+          "description": "A point on every face it copies, the tangent ones too, as they are just before the step."
+        },
+        "distance_mm": {
+          "type": "number",
+          "description": "Positive: out of the solid. Negative: into it. 0 copies the faces."
+        },
+        "body_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "surface_extend": {
+      "type": "object",
+      "description": "Boundary edges pushed out along the surface they are on.",
+      "required": [
+        "body",
+        "edges",
+        "distance_mm",
+        "neighbours"
+      ],
+      "properties": {
+        "kind": {
+          "const": "surface_extend"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edges": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/point3"
+          }
+        },
+        "distance_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "neighbours": {
+          "type": "boolean",
+          "description": "Whether the edges beside an extended edge go on in their own direction."
+        },
+        "mode": {
+          "enum": [
+            "natural",
+            "tangent"
+          ],
+          "description": "natural, the default, continues the surface; tangent adds a strip of its own, square to the edge."
+        }
+      }
+    },
     "loft": {
       "type": "object",
       "required": [
@@ -1867,6 +3188,71 @@
               }
             }
           }
+        },
+        "continuity": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "g0",
+              "g1",
+              "g2",
+              "g3"
+            ]
+          },
+          "description": "How the loft meets the straight extrusion of its first and its last section: g0 only passes through the section, and g1 leaves it square to its plane."
+        },
+        "connectors": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "curve",
+                "at"
+              ],
+              "properties": {
+                "curve": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          },
+          "description": "Points that the walls join: for each connector one on every section, in order, as a curve of the section's sketch and the place along it from 0 to 1. Not together with a continuity above g0."
+        },
+        "leave": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "angle": {
+                "type": "number",
+                "minimum": -85,
+                "maximum": 85
+              },
+              "strength": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 3
+              }
+            }
+          },
+          "description": "How the loft leaves its first section and arrives at its last one, against the loft without it: degrees that it turns outward, and a factor on its length. Null is as without it. Not together with a continuity above g0."
         }
       }
     },
@@ -1970,6 +3356,44 @@
         }
       }
     },
+    "move": {
+      "type": "object",
+      "required": [
+        "bodies",
+        "matrix"
+      ],
+      "properties": {
+        "kind": {
+          "const": "move"
+        },
+        "bodies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "matrix": {
+          "type": "array",
+          "description": "The rows of a rigid matrix, with the translation in mm in the last column."
+        },
+        "copy": {
+          "type": "boolean",
+          "description": "The bodies stay where they are, and one more of each is made where the matrix puts it."
+        },
+        "body_names": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "With copy: the name of each copy, in the order of bodies."
+        }
+      }
+    },
     "thicken": {
       "type": "object",
       "required": [
@@ -2038,6 +3462,18 @@
               },
               "point": {
                 "$ref": "#/$defs/point3"
+              },
+              "other_points": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/point3"
+                },
+                "description": "A point on each further face of the same body. They are copied as one sheet with the first."
+              },
+              "distance_mm": {
+                "type": "number",
+                "description": "How far along the faces' normals the copy stands. 0 when left out."
               }
             }
           }
@@ -2079,6 +3515,43 @@
           },
           "minItems": 3,
           "maxItems": 3
+        }
+      },
+      "additionalProperties": false
+    },
+    "motionLink": {
+      "description": "Value ib of joint b follows value ia of joint a: ratio * a + offset, in degrees and mm.",
+      "type": "object",
+      "required": [
+        "a",
+        "ia",
+        "b",
+        "ib",
+        "ratio",
+        "offset"
+      ],
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "ia": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "b": {
+          "type": "string"
+        },
+        "ib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
         }
       },
       "additionalProperties": false
@@ -2249,8 +3722,360 @@
           "type": "boolean"
         },
         "symmetric": {
+          "description": "The sheet runs half of distance_mm to each side of the sketch.",
           "type": "boolean"
+        },
+        "flip": {
+          "description": "The sheet is on the left of the curves' travel, seen against the sketch's normal, instead of on the right. The travel starts at the free end of the first curve; a single arc runs counterclockwise.",
+          "type": "boolean"
+        },
+        "orientation": {
+          "description": "Whether the curves lie on a face of the sheet or in the middle of its thickness. Default: side1, a face.",
+          "enum": [
+            "side1",
+            "center"
+          ]
+        },
+        "radius_mm": {
+          "description": "The inside bend radius of this step, when it isn't the rule's.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "body_name": {
+          "type": "string",
+          "minLength": 1
         }
+      }
+    },
+    "check": {
+      "type": "object",
+      "description": "What the converter's `complete` adds to the saved model when a part lost steps because SolidCraft refused one of them, or because the steps gave another shape. The add-in then asks Fusion for the part without the step. `complete` ignores and replaces what is there.",
+      "required": [
+        "compared",
+        "wrong_bodies",
+        "extra_bodies",
+        "editable_steps",
+        "fell_back"
+      ],
+      "properties": {
+        "compared": {
+          "type": "boolean",
+          "description": "Whether the bodies were compared with Fusion's."
+        },
+        "wrong_bodies": {
+          "type": "array",
+          "description": "The bodies that differ from Fusion's, by their place in the comparison. It is the same in every run on one model.",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "extra_bodies": {
+          "type": "array",
+          "description": "The names of the bodies that SolidCraft built and Fusion doesn't have.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "editable_steps": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many steps of all parts can be edited. A part that is written as its finished shape has none."
+        },
+        "fell_back": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "part",
+              "refused"
+            ],
+            "properties": {
+              "part": {
+                "type": "string",
+                "description": "The part's document key, or `part` for a model that is not an assembly."
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Which entry of the part's `other` was used in the end. Without it the part has its finished shape."
+              },
+              "refused": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Each build that went wrong at the part, in the order they were made.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "why"
+                  ],
+                  "properties": {
+                    "step": {
+                      "description": "The id of the timeline item that SolidCraft stopped at. Without a name and an id the steps gave another shape, or the step isn't known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "why": {
+                      "type": "string",
+                      "description": "SolidCraft's words, or the difference from Fusion."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Which entry of the part's `other` was built. Without it these were the part's own steps."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "version": {
+      "type": "object",
+      "required": [
+        "timeline",
+        "warnings",
+        "without"
+      ],
+      "properties": {
+        "timeline": {
+          "type": "array",
+          "description": "Like the part's own timeline. A stored body can name a body with the same STEP text instead of having the text.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/timelineItem"
+              },
+              {
+                "$ref": "#/$defs/sharedBaseStep"
+              }
+            ]
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "description": "All warnings of the part when this version is used.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "without": {
+          "type": "array",
+          "description": "The names of the steps that were left out on purpose. Every step up to the last of them is part of the stored shape.",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "trial": {
+      "type": "object",
+      "description": "The part with steps that Fusion says too little about to be certain of them. The converter builds the part from it alone, and takes it in place of the part's own steps only when every body matches Fusion's. Without SolidCraft it isn't used.",
+      "required": [
+        "timeline",
+        "warnings",
+        "tries"
+      ],
+      "properties": {
+        "timeline": {
+          "type": "array",
+          "description": "Like the timeline of a version.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/timelineItem"
+              },
+              {
+                "$ref": "#/$defs/sharedBaseStep"
+              }
+            ]
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "description": "All warnings of the part when the trial is used.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tries": {
+          "type": "array",
+          "description": "The names of the steps that only the trial has.",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sharedBaseStep": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "suppressed",
+        "step_bodies"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "base_step"
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "step_bodies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "step_text"
+                ]
+              },
+              {
+                "required": [
+                  "same_as"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "step_text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "same_as": {
+                "description": "The base_step item of the part's own timeline, or its stored shape, and the body in it that has the same STEP text.",
+                "type": "object",
+                "required": [
+                  "row",
+                  "body"
+                ],
+                "properties": {
+                  "row": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "color": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "area_mm2": {
+                "type": "number",
+                "minimum": 0,
+                "description": "The area of a surface body that came out of a file with several. SolidCraft's body has to have it when it is read from a shared file."
+              },
+              "bounds_mm": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/point3"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "The low and the high corner of the box around that body."
+              },
+              "own_file": {
+                "type": "boolean",
+                "description": "Set by the converter for a surface body that can't be read from a shared file."
+              }
+            }
+          }
+        }
+      }
+    },
+    "otherPoints": {
+      "description": "Another point of an edge, beside the one in its middle that the step picks it by. The converter takes it, once, when SolidCraft refuses the step because edges of its body meet at that point, and keeps it only while the finished bodies match.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "point",
+          "instead"
+        ],
+        "properties": {
+          "point": {
+            "$ref": "#/$defs/point3"
+          },
+          "instead": {
+            "$ref": "#/$defs/point3"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "otherWays": {
+      "description": "Other steps that can stand for this one, in the order to try them. The converter takes the first when SolidCraft refuses the step, the next when it refuses that one or the shape differs, and uses a way only while the finished bodies match. A pattern or mirror of the step then repeats every step of the way.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/timelineItem"
+            }
+          },
+          "if_shape_differs": {
+            "type": "boolean",
+            "description": "Whether the way is also tried when no step was refused but the shape differs."
+          },
+          "note": {
+            "type": "string",
+            "description": "What the report says when this way is used."
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

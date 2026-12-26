@@ -4,6 +4,7 @@
 
 mod edge_bodies;
 mod install;
+mod relations;
 mod validate;
 
 use clap::{Parser, Subcommand};
@@ -161,6 +162,17 @@ fn run_emit(model: &Path, output: &Path, _cli: Option<PathBuf>) -> Result<(), St
 }
 
 fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
+    // Beside the design, so that the finished file only changes its name, on whatever drive it is.
+    let output = absolute(output)?;
+    let scratch = relations::Scratch::new(&output)?;
+    let saved = scratch
+        .0
+        .join(output.file_name().ok_or("missing output filename")?);
+    run_build_staged(script, &saved, cli)?;
+    scratch.publish(&output)
+}
+
+fn run_build_staged(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
     let cli = cli
         .or_else(|| std::env::var_os("SOLIDCRAFT_CLI").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("solidcraft-cli"));
@@ -175,32 +187,69 @@ fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), S
             .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok())
             .is_some_and(|schema| schema["input"]["properties"].get("paths").is_some());
     let run = |path: &Path, second: bool, results: bool| -> Result<Value, String> {
-        let output = absolute(output)?;
-        let mut command = in_script_folder(&cli, script)?;
-        command.arg("run").arg(absolute(path)?);
-        if second {
-            command.arg("--in").arg(&output);
-        }
-        command.arg("--save").arg(&output).arg("--quiet");
-        if results {
-            command.arg("--results");
-        }
-        let done = command.output().map_err(|e| e.to_string())?;
-        if !done.status.success() {
-            return Err(format!(
-                "SolidCraft could not build the design: {}",
-                String::from_utf8_lossy(&done.stderr).trim()
-            ));
-        }
-        if results {
-            serde_json::from_slice(&done.stdout)
-                .map_err(|e| format!("invalid SolidCraft results: {e}"))
-        } else {
-            Ok(Value::Null)
+        let mut input = read_json(path)?;
+        let mut kept: Vec<usize> = (0..input["commands"]
+            .as_array()
+            .ok_or("missing commands")?
+            .len())
+            .collect();
+        let mut retries = 0;
+        let scratch = relations::Scratch::new(&absolute(output)?)?;
+        loop {
+            let attempt = scratch.0.join("commands.json");
+            std::fs::write(
+                &attempt,
+                serde_json::to_vec(&input).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            let output = absolute(output)?;
+            let mut command = in_script_folder(&cli, script)?;
+            command.arg("run").arg(absolute(&attempt)?);
+            if second {
+                command.arg("--in").arg(&output);
+            }
+            let saved = scratch
+                .0
+                .join(output.file_name().ok_or("missing output filename")?);
+            command.arg("--save").arg(&saved).arg("--quiet");
+            if results {
+                command.arg("--results");
+            }
+            let done = command.output().map_err(|e| e.to_string())?;
+            if !done.status.success() {
+                let problem = String::from_utf8_lossy(&done.stderr);
+                if !second {
+                    if let Some(note) =
+                        relations::drop_relations(&mut input, &mut kept, &problem, retries)
+                    {
+                        eprintln!("warning: {note}");
+                        retries += 1;
+                        scratch.clear_outputs()?;
+                        continue;
+                    }
+                }
+                return Err(format!(
+                    "SolidCraft could not build the design: {}",
+                    problem.trim()
+                ));
+            }
+            let result = if results {
+                let actual: Vec<Value> = serde_json::from_slice(&done.stdout)
+                    .map_err(|e| format!("invalid SolidCraft results: {e}"))?;
+                let mut restored = vec![Value::Null; kept.iter().max().map_or(0, |i| i + 1)];
+                for (index, value) in kept.iter().zip(actual) {
+                    restored[*index] = value;
+                }
+                Value::Array(restored)
+            } else {
+                Value::Null
+            };
+            scratch.publish(&output)?;
+            return Ok(result);
         }
     };
     if supports_paths {
-        let visibility = visibility.unwrap();
+        let visibility = visibility.ok_or("missing visibility")?;
         let commands = input["commands"].as_array().ok_or("missing commands")?;
         let index = |key: &str| -> Result<usize, String> {
             visibility[key]
@@ -219,7 +268,7 @@ fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), S
             .cloned()
             .collect();
         let write = |suffix: &str, value: Value| -> Result<PathBuf, String> {
-            let path = PathBuf::from(format!("{}.{suffix}.json", script.display()));
+            let path = output.with_file_name(format!("{suffix}.json"));
             std::fs::write(
                 &path,
                 serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
