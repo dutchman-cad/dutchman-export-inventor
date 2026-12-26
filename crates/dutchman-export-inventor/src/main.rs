@@ -2,6 +2,7 @@
 //!
 //! Subcommands: `info`, `install-addin`, `open-docs`, `emit`, `validate`.
 
+mod edge_bodies;
 mod install;
 mod validate;
 
@@ -88,9 +89,66 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
 }
 
+/// Saves the finished shapes the script reads (STEP and mesh files) next to it, under the script's
+/// own name, so two exports in one folder don't share them.
+fn write_sidecars(emitted: &mut solidcraft_emit::Emitted, output: &Path) -> Result<(), String> {
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let stem = output
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("output filename is not UTF-8")?;
+    for sidecar in &emitted.sidecars {
+        let relative = format!("{stem}.{}", sidecar.path);
+        for command in emitted.script["commands"]
+            .as_array_mut()
+            .ok_or("the emitted script has no command list")?
+        {
+            if matches!(
+                command["command"].as_str(),
+                Some("file.insert_step" | "file.insert_mesh")
+            ) && command["params"]["path"] == sidecar.path
+            {
+                command["params"]["path"] = json!(relative);
+            }
+        }
+        let destination = parent.join(&relative);
+        if let Some(directory) = destination.parent() {
+            std::fs::create_dir_all(directory)
+                .map_err(|e| format!("cannot create the folder for stored shapes: {e}"))?;
+        }
+        std::fs::write(destination, &sidecar.text)
+            .map_err(|e| format!("cannot write stored shape {}: {e}", sidecar.path))?;
+    }
+    Ok(())
+}
+
+/// SolidCraft reads a script's stored shapes relative to its working folder, so it runs from the
+/// script's folder. The other paths are made absolute first.
+fn in_script_folder(cli: &Path, script: &Path) -> Result<Command, String> {
+    let cli = if cli.components().count() > 1 {
+        absolute(cli)?
+    } else {
+        cli.to_path_buf()
+    };
+    let mut command = Command::new(cli);
+    if let Some(folder) = absolute(script)?.parent() {
+        command.current_dir(folder);
+    }
+    Ok(command)
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    let here = std::env::current_dir().map_err(|e| format!("cannot read this folder: {e}"))?;
+    Ok(here.join(path))
+}
+
 fn run_emit(model: &Path, output: &Path, _cli: Option<PathBuf>) -> Result<(), String> {
     let model = read_json(model)?;
-    let emitted = solidcraft_emit::emit(&model)?;
+    let mut emitted = solidcraft_emit::emit(&model)?;
+    if let Some(commands) = emitted.script["commands"].as_array_mut() {
+        edge_bodies::name(commands, &emitted.single_body_parts);
+    }
+    write_sidecars(&mut emitted, output)?;
     for note in &emitted.infos {
         eprintln!("warning: {note}");
     }
@@ -117,12 +175,13 @@ fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), S
             .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok())
             .is_some_and(|schema| schema["input"]["properties"].get("paths").is_some());
     let run = |path: &Path, second: bool, results: bool| -> Result<Value, String> {
-        let mut command = Command::new(&cli);
-        command.arg("run").arg(path);
+        let output = absolute(output)?;
+        let mut command = in_script_folder(&cli, script)?;
+        command.arg("run").arg(absolute(path)?);
         if second {
-            command.arg("--in").arg(output);
+            command.arg("--in").arg(&output);
         }
-        command.arg("--save").arg(output).arg("--quiet");
+        command.arg("--save").arg(&output).arg("--quiet");
         if results {
             command.arg("--results");
         }

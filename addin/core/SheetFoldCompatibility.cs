@@ -42,10 +42,13 @@ namespace Dutchman.Export
 
         // Read and map while the selection is alive; ids are positions in the
         // component's existing bend collection, never selection-local numbers.
+        // refusedWhileRolled runs before history is restored, so a refusal can still
+        // record what is there without moving the end of part again.
         public static List<int> ReadUnfold<T>(Func<int> count, Func<int, T> item,
-            Func<IEnumerable<T>> partBends, bool laterRefold, Action roll, Action restore) where T : class
+            Func<IEnumerable<T>> partBends, bool laterRefold, Action roll, Action restore,
+            Action refusedWhileRolled = null) where T : class
         {
-            bool rolled = count() == 0 && laterRefold;
+            bool rolled = count() == 0 && laterRefold, reading = false;
             try
             {
                 if (rolled)
@@ -53,6 +56,7 @@ namespace Dutchman.Export
                     try { roll(); }
                     catch { throw new EmptyBendListException("UnfoldFeature"); }
                 }
+                reading = true;
                 List<T> selected = ReadSelection<T>(count, item, false);
                 List<T> canonical = new List<T>(partBends());
                 List<int> ids = new List<int>();
@@ -64,6 +68,11 @@ namespace Dutchman.Export
                     ids.Add(index + 1);
                 }
                 return ids;
+            }
+            catch (Exception)
+            {
+                if (rolled && reading && refusedWhileRolled != null) refusedWhileRolled();
+                throw;
             }
             finally { if (rolled) restore(); }
         }

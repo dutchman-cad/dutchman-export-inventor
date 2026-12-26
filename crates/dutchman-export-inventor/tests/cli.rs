@@ -4,12 +4,13 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
 
-const MODELS: [&str; 5] = [
+const MODELS: [&str; 6] = [
     "box",
     "revolve",
     "box_fillet",
     "box_hole",
     "box_counterbore",
+    "assembly_hole",
 ];
 
 fn bin() -> Command {
@@ -110,6 +111,43 @@ fn emit_writes_a_script_for_every_model() {
     }
 }
 
+/// A script names its stored shapes relative to its own folder, so each must be there.
+#[test]
+fn emit_saves_every_file_the_script_inserts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut inserted = 0;
+    for entry in std::fs::read_dir(repo_root().join("tests/models")).expect("folder") {
+        let model = entry.expect("entry").path();
+        if model.extension() != Some("json".as_ref()) {
+            continue;
+        }
+        let name = model.file_stem().expect("name").to_string_lossy();
+        let script = dir.path().join(format!("{name}.solidcraft.json"));
+        let out = bin()
+            .arg("emit")
+            .arg(&model)
+            .arg("-o")
+            .arg(&script)
+            .output();
+        if !out.expect("run emit").status.success() {
+            continue;
+        }
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&script).expect("read")).expect("json");
+        for command in v["commands"].as_array().expect("commands") {
+            if matches!(
+                command["command"].as_str(),
+                Some("file.insert_step" | "file.insert_mesh")
+            ) {
+                let path = command["params"]["path"].as_str().expect("path");
+                assert!(dir.path().join(path).is_file(), "{name}: {path} is missing");
+                inserted += 1;
+            }
+        }
+    }
+    assert!(inserted > 0, "no model has a stored shape");
+}
+
 /// Needs SolidCraft: set SOLIDCRAFT_CLI to a solidcraft-cli binary.
 #[test]
 fn emitted_scripts_validate_against_solidcraft() {
@@ -202,4 +240,45 @@ fn a_refused_loft_keeps_its_sketch_in_the_script() {
     assert!(!text(&plain.script).contains("Loft section"));
     assert!(text(&with_sketch.script).contains("Loft section"));
     assert!(!text(&with_sketch.script).contains("Refused loft"));
+}
+
+/// The neutral models in `tests/release`, shared with the Fusion exporter: assemblies whose
+/// features once went into the wrong part. The rebuild check before each release reads the
+/// same folder. Needs SolidCraft: set SOLIDCRAFT_CLI to a solidcraft-cli binary.
+#[test]
+fn release_exports_match_fusion_in_solidcraft() {
+    let Ok(cli) = std::env::var("SOLIDCRAFT_CLI") else {
+        eprintln!("SOLIDCRAFT_CLI is not set; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(repo_root().join("tests/release")).expect("folder") {
+        let model = entry.expect("entry").path();
+        let name = model.file_stem().expect("name").to_string_lossy();
+        let script = dir.path().join(format!("{name}.solidcraft.json"));
+        let status = bin()
+            .arg("emit")
+            .arg(&model)
+            .arg("-o")
+            .arg(&script)
+            .status()
+            .expect("run emit");
+        assert!(status.success(), "{name}: emit");
+        let out = bin()
+            .arg("validate")
+            .arg(&model)
+            .arg(&script)
+            .arg("--solidcraft-cli")
+            .arg(&cli)
+            .output()
+            .expect("run validate");
+        assert!(
+            out.status.success(),
+            "{name}: validate failed:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        checked += 1;
+    }
+    assert!(checked >= 6, "only {checked} exports in tests/release");
 }

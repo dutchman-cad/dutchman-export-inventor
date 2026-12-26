@@ -49,4 +49,4 @@ Live Inventor 2016 replay must confirm whole-sheet coverage, unchanged saved
 data, and the resulting geometry. It must also confirm that history is restored
 whether the read succeeds or fails.
 
-Refused refolds retain selected bend names and the stationary face point as source values where readable. See [source values](source-values.md).
+Refused unfolds and refolds retain their bends, with each bend's position, angle, and inner radius, and the stationary face point as source values where readable. See [source values](source-values.md).

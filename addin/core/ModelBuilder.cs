@@ -38,10 +38,10 @@ namespace Dutchman.Export
         public const string Schema = "dutchman-export.model/1";
 
         // The accessor returns plain model values; SourceValues isolates every API read.
-        public static JObj SheetSourceValues(bool refold, Func<string, object> read)
+        public static JObj SheetSourceValues(bool fold, Func<string, object> read)
         {
             SourceValues values = new SourceValues();
-            string[] fields = refold ? new[] { "bends", "stationary_face" }
+            string[] fields = fold ? new[] { "bends", "stationary_face" }
                 : new[] { "profile_sketch_name", "profile_sketch", "extent_kind", "distance_mm", "direction", "across_bends" };
             foreach (string field in fields)
             {

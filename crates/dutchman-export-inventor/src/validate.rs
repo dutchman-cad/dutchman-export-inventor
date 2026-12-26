@@ -3,7 +3,6 @@
 
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 
 /// Relative tolerance for volume, area and center of mass.
 pub const TOLERANCE: f64 = 1e-4;
@@ -322,9 +321,9 @@ pub fn run(model: &Path, script: &Path, cli: Option<&Path>) -> Result<Report, St
     let model_json: Value = serde_json::from_str(&model_text)
         .map_err(|e| format!("{} is not valid JSON: {e}", model.display()))?;
     let cli = find_cli(cli);
-    let output = Command::new(&cli)
+    let output = crate::in_script_folder(Path::new(&cli), script)?
         .arg("eval")
-        .arg(script)
+        .arg(crate::absolute(script)?)
         .output()
         .map_err(|e| format!("cannot run {cli}: {e}"))?;
     if !output.status.success() {

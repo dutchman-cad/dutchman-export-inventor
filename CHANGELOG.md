@@ -5,11 +5,22 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Fixed
+- Name the body that a shell or a thickened face works on, so it can't change another body that touches it. The step is refused when that body has no name in SolidCraft.
+- Keep the bodies of a component whose name is a plain number, such as `1`, in that component. SolidCraft took the name for an id, so its bodies landed in another component without a message. It's called `1 (2)` in SolidCraft now.
+- Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.
+- Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
+- Keep the parameters of two parts apart, even when they are equal. Two parts that both had `L = 40 mm` shared one parameter in SolidCraft, so changing it changed both. The second one gets the name of its part as well, such as `L_Bracket`. A part that is placed several times still has one.
+- Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.
+- State the unit of counts and of every parameter that isn't in millimeters, angles too. A count of 2 arrived as 2 mm, and a plain 5 in an inch parameter as 5 mm. A formula with a unit or function SolidCraft doesn't know is written as its value.
+- Give each sketch a name of its own. SolidCraft stopped the whole design when two sketches had the same name.
+- Keep the finished shape of a part with a closed inner void. It was refused.
 - Hide hidden assembly placements in the SolidCraft browser after the build when the target supports occurrence paths; retain body-level hiding for older targets.
 - An assembly part whose export carries only information notes is now placed instead of being refused; the notes appear in the export message.
 - Preserve optional source hem type, section dimensions, bend radius settings, and edge side without changing SolidCraft translation.
 - Install by double-clicking `Install.bat` in the extracted Windows zip. Reinstalling replaces the earlier add-in and says so.
 - Keep readable profile, extent, direction, and across-bend values on refused sheet-metal cuts, and bend selections and stationary face points on refused refolds.
+- Compile the add-in again: two names in the code for refused features clashed, and the C# compiler stops at that.
+- Keep the bends and the stationary face point of a refused unfold, as for a refold. Both now record where each bend is, its angle, and its inner radius, so a bend can be found without its name. See docs/source-values.md.
 - Read consumed Inventor Unfold bends while the part is unfolded, match them to the part’s existing bends, and restore history even when reading fails. See docs/sheet-unfold.md.
 - Name the components, features, and bodies of an exported assembly after their parts: `block`, not `__inv_component_1`.
 - Hide a hidden part by the features that made it when its body has no name SolidCraft knows, such as a revolved part. It was shown before. A copy placed after a hidden one no longer gets hidden too. The export message names each hidden copy that SolidCraft still shows.
@@ -17,6 +28,7 @@ All notable changes to this project are listed here.
 - Read a standalone contour flange on Inventor 2016, where it stopped with an error. Refuse an attached one, and missing contour inputs, by name.
 - Let go of Inventor's objects as soon as a part is read. Inventor 2016 could crash when a part with a contour flange was closed afterward.
 - Keep independent plain source values on refused edge flanges, contour flanges, lofts, sheet-metal cuts, and refolds without changing replay support.
+- Say which bend relief and corner relief a refused flange has when Inventor only says "default": the export adds the sheet-metal style's own shape and sizes next to it. See docs/source-values.md.
 - Name an empty unfold or refold bend list once and refuse it.
 - List the sketches a refused loft, contour flange, or sheet-metal cut uses, so its values have something to refer to. SolidCraft then shows those sketches too.
 - **Export to SolidCraft** saves a `.sc` design under the name you choose when SolidCraft is installed. The script and model files go beside it, and no file is ever replaced. When SolidCraft is installed but does not start, as before Windows 10, the message says so instead of reporting a mismatch. It also exports an open assembly; before, the button took only parts.

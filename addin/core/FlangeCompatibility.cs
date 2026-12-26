@@ -124,6 +124,79 @@ namespace Dutchman.Export
                 || text.Trim() == "kDefault" || text.Trim() == "kDefaultBendReliefWidth" || text.Trim() == "kDefaultBendReliefDepth");
         }
 
+        // A feature that leaves a relief setting to the part's sheet-metal style says so by the enum
+        // member (BendReliefShapeEnum 27907, CornerReliefShapeEnum 28422) or, for a size, by text.
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/BendReliefShapeEnum.htm
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/CornerReliefShapeEnum.htm
+        private static bool SaysDefault(object value)
+        {
+            string text = value as string;
+            return UsesStyle(value) || text == "kDefaultBendReliefShape" || text == "27907"
+                || text == "kDefaultCornerReliefShape" || text == "28422";
+        }
+
+        // An observation for a refused flange, never used to rebuild it: writes key + "_resolved" only
+        // when the feature says "default" and the active style has a value of its own.
+        // The style member has the feature member's name:
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/SheetMetalStyle.htm
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/SheetMetalComponentDefinition_ActiveSheetMetalStyle.htm
+        // shapeName is null for a size. The feature's sizes are Variants, and the pages don't say what
+        // they hold; a Parameter or a number already is the evaluated value, so only text that says
+        // "default" is resolved:
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/BendOptions_BendReliefWidth.htm
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/CornerOptions_CornerReliefSize.htm
+        public static void ReadStyleDefault(SourceValues values, string key, object definition, string path,
+            Func<object> sheet, Func<object, string> shapeName, Func<string, string, object> evaluate)
+        {
+            object own;
+            try
+            {
+                own = definition;
+                foreach (string part in path.Split('.')) own = EdgeCompatibility.Property(own, part);
+                if (own != null && shapeName != null) own = shapeName(own);
+            }
+            catch (Exception) { return; } // Not known to be a default; the field itself names the failure.
+            if (!SaysDefault(own)) return;
+            string member = path.Substring(path.LastIndexOf('.') + 1);
+            values.Read(key + "_resolved", delegate {
+                try
+                {
+                    object style = EdgeCompatibility.Property(sheet(), "ActiveSheetMetalStyle");
+                    if (style == null) throw new InvalidOperationException("ActiveSheetMetalStyle is null");
+                    object value = EdgeCompatibility.Property(style, member);
+                    if (value == null) throw new InvalidOperationException("the active sheet-metal style's " + member + " is null");
+                    if (shapeName != null) value = shapeName(value);
+                    if (SaysDefault(value))
+                        throw new InvalidOperationException("the active sheet-metal style's " + member + " is itself a default");
+                    return shapeName != null ? value : StyleLength(value, evaluate);
+                }
+                catch (System.Reflection.TargetInvocationException ex)
+                {
+                    // The wrapper only says that a call failed.
+                    throw new InvalidOperationException(ex.InnerException == null ? ex.Message : ex.InnerException.Message);
+                }
+            });
+        }
+
+        // A style keeps its sizes as expressions, not values:
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/SheetMetalStyle_BendReliefWidth.htm
+        // The result is in database units (cm). The unit passed in counts only for numbers without one,
+        // and no page says which unit the style means then, so such an expression is not guessed:
+        // https://help.autodesk.com/cloudhelp/2024/ENU/Inventor-API/files/Parameters_GetValueFromExpression.htm
+        private static object StyleLength(object value, Func<string, string, object> evaluate)
+        {
+            string expression = value as string;
+            if (String.IsNullOrWhiteSpace(expression))
+                throw new InvalidOperationException("the active sheet-metal style's size is not an expression");
+            double cm = Convert.ToDouble(evaluate(expression, "cm"), System.Globalization.CultureInfo.InvariantCulture);
+            double mm = Convert.ToDouble(evaluate(expression, "mm"), System.Globalization.CultureInfo.InvariantCulture);
+            if (Double.IsNaN(cm) || Double.IsInfinity(cm) || Double.IsNaN(mm) || Double.IsInfinity(mm))
+                throw new InvalidOperationException("the active sheet-metal style's size \"" + expression + "\" is not a finite length");
+            if (Math.Abs(cm - mm) > 1e-9)
+                throw new InvalidOperationException("the active sheet-metal style's size \"" + expression + "\" doesn't state its unit");
+            return Units.CmToMm(cm);
+        }
+
         // The callbacks keep COM access and Inventor's expression evaluator at the boundary.
         public static JObj ResolveRelief(string shape, Func<string, object> bend,
             Func<string, object> style, Func<object, double> centimeters)
