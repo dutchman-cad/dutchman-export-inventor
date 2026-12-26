@@ -42,3 +42,6 @@ The pure compatibility tests cover conversion, direction, named type refusals,
 and named width refusals. The synthetic `sheet_hem` model and golden cover the
 shared emitter. This maps folded geometry; feature-specific unfold overrides
 are not transferred by `sheet.hem`.
+
+Optional source observations and their verification limits are documented in
+[inventor-hems.md](inventor-hems.md#optional-source-parameters).

@@ -4,6 +4,61 @@ namespace Dutchman.Export
 {
     public static class HemCompatibility
     {
+        // Optional source observations: failures are isolated per member, including
+        // Parameter.Value, so an unavailable COM property cannot lose other values.
+        public static void AddSourceParameters(JObj parameters, object definition)
+        {
+            string kind = null;
+            try
+            {
+                object value = EdgeCompatibility.Property(definition, "HemType");
+                switch (Convert.ToString(value))
+                {
+                    case "75265": case "kSingleHem": kind = "single"; break;
+                    case "75268": case "kDoubleHem": kind = "double"; break;
+                    case "75266": case "kTeardropHem": kind = "teardrop"; break;
+                    case "75267": case "kRolledHem": kind = "rolled"; break;
+                }
+                if (kind != null) parameters.Add("hem_type", kind);
+            }
+            catch (Exception) { }
+            try
+            {
+                object side = EdgeCompatibility.Property(definition, "IsOnEdgeSide");
+                if (side is bool) parameters.Add("edge_side", (bool)side ? "edge" : "opposite");
+            }
+            catch (Exception) { }
+            try
+            {
+                object follows = EdgeCompatibility.Property(definition, "UseDefaultBendRadius");
+                if (follows is bool) parameters.Add("use_sheet_bend_radius", follows);
+            }
+            catch (Exception) { }
+            AddDimension(parameters, definition, "BendRadius", "bend_radius", false);
+            object shape = null;
+            try { shape = EdgeCompatibility.Property(definition, "HemTypeDefinition"); }
+            catch (Exception) { }
+            if (kind == "teardrop" || kind == "rolled")
+            {
+                AddDimension(parameters, shape, "Radius", "radius", false);
+                AddDimension(parameters, shape, "Angle", "angle", true);
+            }
+        }
+
+        private static void AddDimension(JObj parameters, object source, string member, string key, bool angle)
+        {
+            try
+            {
+                object parameter = EdgeCompatibility.Property(source, member);
+                object raw = EdgeCompatibility.Property(parameter, "Value");
+                if (raw == null) return;
+                double value = Convert.ToDouble(raw);
+                if (Double.IsNaN(value) || Double.IsInfinity(value)) return;
+                parameters.Add(key, angle ? Units.RadToDeg(value) : Units.CmToMm(value));
+            }
+            catch (Exception) { }
+        }
+
         // Verified for the guarded upright flange path below against four Inventor STEP bodies.
         public static readonly bool SinglePlacementVerified = true;
 

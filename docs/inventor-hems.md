@@ -53,7 +53,7 @@ Inventor sections or their measurement origins.
 
 The unsupported rows describe the dimensions whose equivalence would need proof;
 they do not assert COM property names or a conversion formula for those types.
-No unsupported parameter is read or converted. See [inventor-hem.md](inventor-hem.md)
+Unsupported shapes remain refused. See [inventor-hem.md](inventor-hem.md)
 for the existing single-hem derivation and its validation limits.
 
 ## Validation limits
@@ -96,3 +96,42 @@ or multiple-edge mapping is claimed. Guards run before changing any earlier row.
 Synthetic compatibility tests cover both fold sides, multiple gaps, material
 preservation, and refusal without mutation. Execution of the C# suite still
 requires the Windows .NET Framework toolchain.
+
+## Optional source parameters
+
+Accepted `sheet_hem` rows now include optional source observations. The shared
+emitter is unchanged: these keys do not enable additional SolidCraft shapes.
+Double, teardrop, and rolled features still take the existing refusal path.
+The API-independent reader covers all four kinds for future extraction use.
+
+| Key | Read | Units or values |
+| --- | --- | --- |
+| `hem_type` | `HemDefinition.HemType` | `single`, `double`, `teardrop`, or `rolled`; unknown enums omitted |
+| `edge_side` | `HemDefinition.IsOnEdgeSide` | `edge` when true; `opposite` when false |
+| `use_sheet_bend_radius` | Optional `HemDefinition.UseDefaultBendRadius` | Boolean |
+| `bend_radius` | Optional `HemDefinition.BendRadius.Value` | cm converted to mm |
+| `radius` | Optional `HemTypeDefinition.Radius.Value` (teardrop or rolled) | cm converted to mm |
+| `angle` | Optional `HemTypeDefinition.Angle.Value` (teardrop or rolled) | radians converted to degrees |
+
+Every optional property and parameter value read is guarded. Missing, throwing,
+null, nonnumeric, and nonfinite dimensions are omitted independently. No radius
+is inferred from gap or sheet thickness. The flag and radius are independent
+observations; a radius alone does not establish an override.
+
+The referenced assembly is
+`C:\Program Files\Autodesk\Inventor 2016\Bin\Public Assemblies\Autodesk.Inventor.Interop.dll`.
+It is not supplied in this worktree. The existing reader establishes `HemType`,
+`HemTypeDefinition`, and `IsOnEdgeSide`; the new optional radius, angle, and
+sheet-radius member names have **not** been verified against that assembly.
+Fake tests establish recovery and unit conversion, not API availability.
+Completion requires inspecting the HemDefinition members in that exact assembly
+and inspecting its subtype members on Windows. Confirm where radius and angle reside, whether
+a sheet-radius flag exists, and the meaning of both side settings. Exercise
+synthetic single, double, teardrop, and rolled parts with distinct dimensions,
+rule defaults, and overrides. Confirm exported values against Inventor's UI.
+Supporting non-single timeline rows also needs a consumer policy that preserves
+existing exact-translation refusals rather than silently emitting single hems.
+
+The neutral schema documents these optional keys without changing validation of
+existing rows. The Fusion copy can take the same additive schema change; no
+emitter or model-schema implementation code was changed.
