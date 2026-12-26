@@ -107,8 +107,7 @@
               "l4"
             ]
           }
-        ],
-        "body_name": "Body1"
+        ]
       }
     },
     {
@@ -124,8 +123,7 @@
             10
           ]
         ],
-        "tangent_chain": false,
-        "body": "Body1"
+        "tangent_chain": false
       }
     }
   ]

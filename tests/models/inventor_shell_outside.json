@@ -124,8 +124,7 @@
         "distance_mm": 10.0,
         "direction": "positive"
       },
-      "taper_deg": 0.0,
-      "body_name": "Body1"
+      "taper_deg": 0.0
     },
     {
       "kind": "shell",
@@ -140,8 +139,7 @@
       ],
       "id": "misc",
       "name": "ShellOutside2016",
-      "suppressed": false,
-      "body": "Body1"
+      "suppressed": false
     }
   ],
   "bodies": [
