@@ -9,6 +9,7 @@ All notable changes to this project are listed here.
 - Keep the bodies of a component whose name is a plain number, such as `1`, in that component. SolidCraft took the name for an id, so its bodies landed in another component without a message. It's called `1 (2)` in SolidCraft now.
 - Save the finished shape of a part that comes over without its steps. The export named a STEP file it never wrote, so SolidCraft couldn't build the design.
 - Keep holes, fillets, and chamfers of an assembly in their own part. A hole could drill an earlier part that stood at the same place, and a fillet or chamfer there stopped the design.
+- Keep the parameters of two parts apart, even when they are equal. Two parts that both had `L = 40 mm` shared one parameter in SolidCraft, so changing it changed both. The second one gets the name of its part as well, such as `L_Bracket`. A part that is placed several times still has one.
 - Write each parameter after the ones its formula uses. An older parameter can use a newer one in Inventor; the whole design then failed to build in SolidCraft.
 - State the unit of counts and of every parameter that isn't in millimeters, angles too. A count of 2 arrived as 2 mm, and a plain 5 in an inch parameter as 5 mm. A formula with a unit or function SolidCraft doesn't know is written as its value.
 - Give each sketch a name of its own. SolidCraft stopped the whole design when two sketches had the same name.
