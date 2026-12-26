@@ -3,6 +3,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// So many refused relations are left out one at a time. After that, each refusal takes all relations
+/// of its part, and after twice as many, those of the whole design. Every step takes at least one
+/// command out, so the build comes to an end.
 const MAX_RETRIES: usize = 8;
 
 fn holds_sketch(command: &Value) -> bool {
@@ -29,9 +32,7 @@ pub fn drop_relations(
     problem: &str,
     retries: usize,
 ) -> Option<String> {
-    if retries > MAX_RETRIES {
-        return None;
-    }
+    let problem = problem.trim();
     let at = failed_step(problem)?.checked_sub(1)?;
     let commands = script.get_mut("commands")?.as_array_mut()?;
     let refused = commands.get(at).filter(|c| holds_sketch(c))?;
@@ -52,8 +53,9 @@ pub fn drop_relations(
         kept.remove(at);
         return Some(format!("sketch {sketch}: SolidCraft refused the {what}, so it is left out. The curves stay where they are: {problem}"));
     }
+    let whole = retries >= 2 * MAX_RETRIES;
     // Component activation bounds the part whose sketch relations may be removed.
-    let first = commands[..start]
+    let mut first = commands[..start]
         .iter()
         .rposition(|c| {
             matches!(
@@ -62,7 +64,7 @@ pub fn drop_relations(
             )
         })
         .unwrap_or(0);
-    let last = commands[at..]
+    let mut last = commands[at..]
         .iter()
         .position(|c| {
             matches!(
@@ -71,6 +73,9 @@ pub fn drop_relations(
             )
         })
         .map_or(commands.len(), |n| at + n);
+    if whole {
+        (first, last) = (0, commands.len());
+    }
     let mut count = 0;
     for i in (first..last).rev() {
         if holds_sketch(&commands[i]) {
@@ -79,15 +84,17 @@ pub fn drop_relations(
             count += 1;
         }
     }
-    Some(format!("sketch {sketch}: SolidCraft refused the {what}; the retry limit was reached, so the last {count} constraints and dimensions of the part's sketches are left out, and the curves stay where they are: {problem}"))
+    let whose = if whole { "design" } else { "part" };
+    Some(format!("sketch {sketch}: SolidCraft refused the {what}; the retry limit was reached, so the last {count} constraints and dimensions of the {whose}'s sketches are left out, and the curves stay where they are: {problem}"))
 }
 
 /// Every attempt owns a fresh folder. Failed saved designs and their sidecars are discarded together.
 pub struct Scratch(pub PathBuf);
 impl Scratch {
-    pub fn new(script: &Path) -> Result<Self, String> {
+    /// A new folder beside `file`.
+    pub fn new(file: &Path) -> Result<Self, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let parent = script
+        let parent = file
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
@@ -126,13 +133,12 @@ impl Scratch {
                 continue;
             }
             let target = parent.join(entry.file_name());
+            // Never clear a folder away: it can hold other files of the user.
+            if target.is_dir() {
+                return Err(format!("a folder is in the way: {}", target.display()));
+            }
             if target.exists() {
-                if target.is_dir() {
-                    std::fs::remove_dir_all(&target)
-                } else {
-                    std::fs::remove_file(&target)
-                }
-                .map_err(|e| e.to_string())?;
+                std::fs::remove_file(&target).map_err(|e| e.to_string())?;
             }
             std::fs::rename(entry.path(), target).map_err(|e| e.to_string())?;
         }
@@ -206,6 +212,7 @@ mod tests {
         .unwrap();
         assert!(note.contains("retry limit"));
         assert_eq!(kept, [0, 1, 5, 6]);
+        // Nothing is left to take out, so the same refusal ends the build.
         assert!(drop_relations(
             &mut s,
             &mut kept,
@@ -214,18 +221,46 @@ mod tests {
         )
         .is_none());
     }
+
     #[test]
-    fn final_run_does_not_retry_another_part() {
+    fn a_refusal_in_another_part_after_the_limit_takes_that_parts_relations() {
         let (mut s, mut kept) = script();
-        let before = s.clone();
-        assert!(drop_relations(
-            &mut s,
-            &mut kept,
-            "error: step 3 (relation): no",
-            MAX_RETRIES + 1
-        )
-        .is_none());
-        assert_eq!(s, before);
+        let commands = s["commands"].as_array_mut().unwrap();
+        commands.insert(
+            0,
+            json!({"command":"component.create", "params":{"name":"Other"}}),
+        );
+        kept.push(7);
+        let refused = "error: step 4 (relation): no";
+        assert!(drop_relations(&mut s, &mut kept, refused, MAX_RETRIES + 3).is_some());
+        assert_eq!(kept, [0, 1, 2, 6, 7]);
+    }
+
+    #[test]
+    fn after_twice_the_limit_the_whole_design_loses_its_relations() {
+        let (mut s, _) = script();
+        let commands = s["commands"].as_array_mut().unwrap();
+        commands.push(json!({"command":"component.create", "params":{"name":"Other"}}));
+        commands.push(json!({"command":"sketch.create", "params":{"name":"Other outline"}}));
+        commands.push(json!({"command":"sketch.constraint.vertical"}));
+        let mut kept: Vec<usize> = (0..commands.len()).collect();
+        let refused = "error: step 3 (relation): no";
+        let note = drop_relations(&mut s, &mut kept, refused, 2 * MAX_RETRIES).unwrap();
+        assert!(note.contains("the design's sketches"));
+        assert_eq!(kept, [0, 1, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn a_folder_with_the_name_of_the_design_is_left_alone() {
+        let base = std::env::temp_dir().join(format!("relations-{}", std::process::id()));
+        let output = base.join("part.sc");
+        std::fs::create_dir_all(&output).unwrap();
+        let scratch = Scratch::new(&output).unwrap();
+        std::fs::write(scratch.0.join("part.sc"), "new").unwrap();
+        assert!(scratch.publish(&output).unwrap_err().contains("in the way"));
+        assert!(output.is_dir());
+        drop(scratch);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

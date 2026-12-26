@@ -162,12 +162,14 @@ fn run_emit(model: &Path, output: &Path, _cli: Option<PathBuf>) -> Result<(), St
 }
 
 fn run_build(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
-    let scratch = relations::Scratch::new(script)?;
+    // Beside the design, so that the finished file only changes its name, on whatever drive it is.
+    let output = absolute(output)?;
+    let scratch = relations::Scratch::new(&output)?;
     let saved = scratch
         .0
         .join(output.file_name().ok_or("missing output filename")?);
     run_build_staged(script, &saved, cli)?;
-    scratch.publish(&absolute(output)?)
+    scratch.publish(&output)
 }
 
 fn run_build_staged(script: &Path, output: &Path, cli: Option<PathBuf>) -> Result<(), String> {
@@ -192,7 +194,7 @@ fn run_build_staged(script: &Path, output: &Path, cli: Option<PathBuf>) -> Resul
             .len())
             .collect();
         let mut retries = 0;
-        let scratch = relations::Scratch::new(path)?;
+        let scratch = relations::Scratch::new(&absolute(output)?)?;
         loop {
             let attempt = scratch.0.join("commands.json");
             std::fs::write(
