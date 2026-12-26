@@ -41,3 +41,22 @@ parts to be refused.
 
 The neutral model records `visible` on solid bodies and occurrences. Older body
 records without visibility retain their previous behavior.
+
+## Refused sketch relations
+
+The build report on standard error names each sketch relation that is left out:
+`sketch NAME: SolidCraft refused the KIND, so it is left out. The curves stay where they are: REASON`.
+Constraints, dimensions, and centerlines are optional; each refused command is removed
+and the whole build starts again. Command parameters keep their original names,
+and placement result indices are mapped back to the original command list.
+A later command that requires a removed dimension can still fail; that refusal
+stops the build with the existing `SolidCraft could not build the design:` message.
+
+After eight individual retries, the report says `the retry limit was reached`,
+and each further refusal takes out all remaining relations of its part. After
+eight more, those of the whole design go. The report names the refused sketch,
+the kind, the reason, and the number of relations taken out.
+Saved designs and sidecars are staged together; failed attempts are discarded,
+and files are published only after the build and visibility pass succeed.
+`the build did not save a design` means the command succeeded without writing its requested file.
+`a folder is in the way` names a folder that has the name of the design; it is never cleared away.
