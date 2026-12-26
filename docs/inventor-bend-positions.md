@@ -8,6 +8,9 @@ too; there is no default.
 
 ## Enum names
 
+The 2025 and 2026 references have no bend position. Where Inventor's library lacks it too, every edge flange is refused
+by name; see [Inventor 2025 and 2026](inventor-2026.md).
+
 Inventor 2016's `FlangeDefinition.BendPosition` is a `BendPositionEnum`:
 
 | Name | Value | Export |

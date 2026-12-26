@@ -12,6 +12,7 @@ on:
       - 'addin/**'
       - 'crates/**'
       - 'release-notes/**'
+      - 'docs/inventor-2026.md'
   workflow_dispatch:
     inputs:
       tag:
@@ -61,10 +62,10 @@ jobs:
       - name: The installer refuses an unsupported Inventor version
         shell: powershell
         run: |
-          $fake = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'Inventor 2025')
+          $fake = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'Inventor 2027')
           $said = & powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -InventorPath $fake.FullName 6>&1 2>&1 | Out-String
-          if ($LASTEXITCODE -eq 0) { throw "The installer accepted Inventor 2025: $said" }
-          if ($said -notmatch "Inventor 2025 isn't supported yet") { throw "Unexpected installer message: $said" }
+          if ($LASTEXITCODE -eq 0) { throw "The installer accepted Inventor 2027: $said" }
+          if ($said -notmatch "Inventor 2027 isn't supported yet") { throw "Unexpected installer message: $said" }
           $global:LASTEXITCODE = 0
       - name: The installer stops while Inventor is open
         shell: pwsh
@@ -85,14 +86,16 @@ jobs:
           $stage = New-Item -ItemType Directory package
           New-Item -ItemType Directory package/addin, package/scripts | Out-Null
           Copy-Item addin/core, addin/inventor, addin/batch -Destination package/addin -Recurse
-          Copy-Item addin/dutchman-export-inventor.addin.template package/addin
+          Copy-Item addin/*.template package/addin
           Copy-Item scripts/install.ps1 package/scripts
           Copy-Item scripts/install.ps1 package/install.ps1
           Copy-Item scripts/Install.bat package/Install.bat
           Copy-Item README.md, LICENSE, CHANGELOG.md package
+          New-Item -ItemType Directory package/docs | Out-Null
+          Copy-Item docs/install.md, docs/inventor-2026.md package/docs
           Copy-Item target/release/*.exe package
           # Stage only source files: never distribute Autodesk assemblies or build output.
-          $forbidden = Get-ChildItem package/addin -Recurse -File | Where-Object { $_.Extension -notin '.cs', '.csproj', '.template' }
+          $forbidden = Get-ChildItem package/addin -Recurse -File | Where-Object { $_.Extension -notin '.cs', '.csproj', '.template', '.manifest' }
           if ($forbidden) { throw "Unexpected add-in files: $($forbidden.FullName)" }
           $zip = "dutchman-export-inventor-$($env:RELEASE_TAG.Substring(1))-windows.zip"
           Compress-Archive package/* $zip

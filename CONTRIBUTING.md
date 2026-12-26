@@ -50,7 +50,7 @@ Also add a line to the "What is covered today" list in the README and to `CHANGE
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-dotnet run --project addin/tests/DutchmanExport.Tests.csproj
+dotnet run --project addin/tests/DutchmanExport.Tests.csproj -f net8.0-windows
 ```
 
 ## Releases

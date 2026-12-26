@@ -14,6 +14,29 @@ namespace Dutchman.Export.Inv
     /// </summary>
     public static class Program
     {
+        // .NET 8 has no Marshal.GetActiveObject. Resolve the ProgID and query
+        // the Windows running object table; PreserveSig=false converts HRESULTs
+        // to exceptions, matching the Framework attach failure path.
+#if NET8_0_OR_GREATER
+        [System.Runtime.InteropServices.DllImport("ole32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, PreserveSig = false)]
+        private static extern void CLSIDFromProgID(string progId, out Guid clsid);
+        [System.Runtime.InteropServices.DllImport("oleaut32.dll", PreserveSig = false)]
+        private static extern void GetActiveObject(ref Guid clsid, IntPtr reserved,
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.IUnknown)] out object value);
+#endif
+        private static object ActiveInventor()
+        {
+#if NET8_0_OR_GREATER
+            Guid clsid;
+            CLSIDFromProgID("Inventor.Application", out clsid);
+            object value;
+            GetActiveObject(ref clsid, IntPtr.Zero, out value);
+            return value;
+#else
+            return System.Runtime.InteropServices.Marshal.GetActiveObject("Inventor.Application");
+#endif
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
@@ -28,7 +51,7 @@ namespace Dutchman.Export.Inv
             Inventor.Application app;
             try
             {
-                app = (Inventor.Application)System.Runtime.InteropServices.Marshal.GetActiveObject("Inventor.Application");
+                app = (Inventor.Application)ActiveInventor();
             }
             catch (Exception)
             {

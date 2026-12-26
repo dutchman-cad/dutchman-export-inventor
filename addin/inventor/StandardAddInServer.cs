@@ -16,6 +16,9 @@ namespace Dutchman.Export.Inv
     /// </summary>
     [ComVisible(true)]
     [Guid("0668f17c-c1b6-43a8-b6d3-57515f86b50c")]
+#if NET8_0_OR_GREATER
+    [ProgId("Dutchman.Export.Inv.StandardAddInServer")]
+#endif
     [ClassInterface(ClassInterfaceType.None)]
     public sealed class StandardAddInServer : ApplicationAddInServer
     {
@@ -116,7 +119,7 @@ namespace Dutchman.Export.Inv
                     return;
                 }
                 string baseName = Path.GetFileNameWithoutExtension(doc.FullFileName ?? "");
-                if (string.IsNullOrEmpty(baseName)) baseName = doc.DisplayName;
+                if (string.IsNullOrEmpty(baseName)) baseName = DesignFiles.DocumentName(typeof(Document), doc, "Export", null);
                 using (SaveFileDialog dlg = new SaveFileDialog())
                 {
                     dlg.Title = "Export to SolidCraft";

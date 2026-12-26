@@ -16,6 +16,18 @@ namespace Dutchman.Export
             return r == 0.0 ? 0.0 : r;
         }
 
+        /// <summary>
+        /// A number that Inventor may give as text, read the same way whatever number format Windows uses. Text with a
+        /// comma is refused: "1,5" could be 1.5 or 15.
+        /// </summary>
+        public static double Number(object value)
+        {
+            string text = value as string;
+            return text != null
+                ? double.Parse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
+                : Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         public static double CmToMm(double cm) { return Clean(cm * CmToMmFactor); }
         public static double Cm2ToMm2(double cm2) { return Clean(cm2 * Cm2ToMm2Factor); }
         public static double Cm3ToMm3(double cm3) { return Clean(cm3 * Cm3ToMm3Factor); }

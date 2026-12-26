@@ -25,7 +25,10 @@ A refused loft puts its section and rail sketches in the timeline, and a refused
 contour flange or cut its profile sketch, just before its own entry. The emitter builds
 those sketches like any other. Beyond these, reading source values never adds, changes, or
 renumbers a sketch. A value that needs a sketch the export doesn't have, or one that
-reads differently from the export's, is listed in `unread` instead.
+reads differently from the export's, is listed in `unread` instead. A loft compares only
+the curves its values name, so a spline that another profile turned or trimmed loses
+nothing; see [Splines that another profile turned](inventor-loft-mapping.md#splines-that-another-profile-turned).
+A cut still compares the whole sketch.
 
 Reading these values never moves the end of part. A refused edge flange lists its
 edges only when the flange reader had already read all of them; otherwise `unread`
@@ -195,7 +198,7 @@ An edge flange adds these:
 | Key | Value |
 | --- | --- |
 | `height_mm`, `angle_deg` | the flange's height and angle |
-| `position`, `height_from` | Inventor's names for the bend position and for where the height is measured from |
+| `position`, `height_from` | Inventor's names for the bend position and for where the height is measured from. `position` is unread where Inventor has no bend position; the 2025 and 2026 references list none. |
 | `flip` | the side the flange goes to, as in `sheet_flange` |
 
 ## Contour flanges
@@ -208,7 +211,7 @@ A refused contour flange also records these values:
 | `path` | the profile `sketch` ID and its `curves` in path order |
 | `thickness_side` | `left`, `right`, or `centered`; [exact definition](inventor-contour-flange.md#thickness-side) |
 | `width_extent` | the width of the whole feature |
-| `edge_width_extents` | the width at each edge, in the order of `edges`; `override` says whether it differs from the whole feature's |
+| `edge_width_extents` | the width at each edge, in the order of `edges`; `override` says whether it differs from the whole feature's, and is unread where Inventor keeps edges in sets |
 | `relief` | the bend relief that applies, with the sheet style's values where the flange says "default" |
 
 `bend_relief_shape`, `relief_width`, `relief_depth`, and `relief_remnant` stay what

@@ -24,6 +24,12 @@ namespace Dutchman.Export
             return this;
         }
 
+        /// <summary>Take a key out again, if it is there.</summary>
+        public void Remove(string key)
+        {
+            _items.RemoveAll(delegate(KeyValuePair<string, object> item) { return item.Key == key; });
+        }
+
         public object Get(string key)
         {
             for (int i = 0; i < _items.Count; i++)

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>Autodesk.Inventor.Interop</AssemblyName>
+    <LangVersion>5</LangVersion>
+  </PropertyGroup>
+</Project>

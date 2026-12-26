@@ -13,6 +13,27 @@ namespace Dutchman.Export
                     (hasOverride ? " (per-edge override)" : "") + " has no exact mapping");
         }
 
+        /// <summary>
+        /// The BendPositionEnum name of an edge flange. 2024: FlangeDefinition_BendPosition.htm.
+        /// The 2025 and 2026 references have neither the member nor the enum. FlangeDefinition_FlangePlacementType.htm is
+        /// new there: an inward, outward, or both DirectionEnum value. Nothing says which bend position each one is, so
+        /// it is named here and never translated.
+        /// </summary>
+        public static string BendPosition(Type type, object definition)
+        {
+            if (InteropMember.Has(type, "BendPosition")) return InteropMember.Read(type, definition, "BendPosition").ToString();
+            string why = InteropMember.Missing(type, "BendPosition").Message;
+            if (InteropMember.Has(type, "FlangePlacementType"))
+            {
+                string placement;
+                try { placement = Convert.ToString(InteropMember.Read(type, definition, "FlangePlacementType"),
+                    System.Globalization.CultureInfo.InvariantCulture); }
+                catch (Exception) { placement = "unreadable"; }
+                why += "; FlangePlacementType is " + placement + ", and the reference doesn't say which bend position that is";
+            }
+            throw new MissingInteropMemberException(why);
+        }
+
         public static bool PartialWidth(string kind)
         {
             if (kind == "kEdgeWidthExtent") return false;

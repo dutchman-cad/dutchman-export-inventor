@@ -8,6 +8,21 @@ namespace Dutchman.Export
     /// <summary>Where an exported design is saved, and where SolidCraft's installer puts its command-line program.</summary>
     public static class DesignFiles
     {
+        /// <summary>
+        /// The name Inventor shows for a document. 2024: Document_DisplayName.htm. 2026: Document_FullDisplayName.htm, new
+        /// in Inventor 2026.1. It is only a label. Where the library has neither, the fallback stands in for it, and
+        /// missing is told why; any other error is thrown.
+        /// </summary>
+        public static string DocumentName(Type type, object document, string fallback, Action<string> missing)
+        {
+            try { return (string)InteropMember.ReadFirst(type, document, "DisplayName", "FullDisplayName"); }
+            catch (MissingInteropMemberException ex)
+            {
+                if (missing != null) missing("the document's name could not be read: " + ex.Message);
+                return fallback;
+            }
+        }
+
         /// <summary>The script path for the .sc name the user chose: the same name, or the next free "name (2)", so that
         /// neither the design nor the two files beside it replace anything.</summary>
         public static string FreeScriptPath(string chosen)
