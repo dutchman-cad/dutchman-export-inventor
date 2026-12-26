@@ -2795,7 +2795,11 @@ namespace Dutchman.Export.Inv
             JObj hole = ModelBuilder.Hole(_ctx.NextId(), name, suppressed, holeType, positions, direction, (double)f.HoleDiameter.Value, extent, cbd, cbh, csd, csa);
             if (f.ExtentType == PartFeatureExtentEnum.kDistanceExtent)
             {
-                try { hole.Add("tip_angle_deg", HoleCompatibility.TipAngleDegrees(f, holeType)); }
+                try
+                {
+                    HoleCompatibility.CheckBlindDepth(f, f.HoleType.ToString());
+                    hole.Add("tip_angle_deg", HoleCompatibility.TipAngleDegrees(f, holeType));
+                }
                 catch (Exception ex) { throw new UnsupportedException(ex.Message); }
             }
             return hole;

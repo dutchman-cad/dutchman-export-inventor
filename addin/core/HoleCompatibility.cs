@@ -22,6 +22,37 @@ namespace Dutchman.Export
             throw new InvalidOperationException("HoleFeature: " + string.Join("; ", failures));
         }
 
+        // The export's depth runs from the entry face to where the full diameter ends.
+        // Inventor means something else by two kinds of blind hole:
+        // - a spotface hole's depth starts at the bottom of the spotface;
+        // - an "Angle Y" drill point (Inventor 2025 and later) is part of the depth.
+        // help.autodesk.com/cloudhelp/2026/ENU/Inventor-Help/files/GUID-94EB6947-0347-4888-870D-4BA22DB144D8.htm
+        // help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/HoleDrillPointTypeEnum.htm
+        public static void CheckBlindDepth(object feature, string inventorHoleType)
+        {
+            if (inventorHoleType == "kSpotFaceHole")
+                throw new InvalidOperationException("a spotface hole with a depth: Inventor measures it from the bottom of the spotface");
+            object point;
+            try { point = EdgeCompatibility.Property(feature, "DrillPointType"); }
+            catch (Exception ex)
+            {
+                if (Missing(ex)) return; // before Inventor 2025: no such choice
+                throw new InvalidOperationException("HoleFeature.DrillPointType: " + ex.Message);
+            }
+            if (point == null) throw new InvalidOperationException("HoleFeature.DrillPointType: null");
+            // The late-bound call gives the enum or its number.
+            if (point.ToString() == "kAngledYDrillPointType" || point.ToString() == "126981")
+                throw new InvalidOperationException("a hole whose drill point (Angle Y) is part of its depth");
+        }
+
+        private static bool Missing(Exception ex)
+        {
+            const int UnknownName = unchecked((int)0x80020006); // DISP_E_UNKNOWNNAME
+            for (; ex != null; ex = ex.InnerException)
+                if (ex is MissingMemberException || System.Runtime.InteropServices.Marshal.GetHRForException(ex) == UnknownName) return true;
+            return false;
+        }
+
         public static double TipAngleDegrees(object feature, string holeType)
         {
             object flat = Read(feature, "FlatBottom", "FlatBottomed");
