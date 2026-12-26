@@ -50,6 +50,14 @@ fn box_fillet_matches_golden() {
     check("box_fillet");
 }
 
+/// The rounds of a convex and a concave edge overlap on a wall 18 high. The one made first keeps its
+/// place, so the two orders of the picks are different shapes: 153954.886934 and 154045.113066 mm3.
+#[test]
+fn overlapping_fillets_match_golden_in_both_pick_orders() {
+    check("fillet_convex_first");
+    check("fillet_concave_first");
+}
+
 #[test]
 fn box_hole_matches_golden() {
     check("box_hole");
@@ -621,6 +629,41 @@ fn a_stored_wire_shares_sketch_names_and_a_later_sketch_keeps_its_own() {
 }
 
 #[test]
+fn equal_sketch_names_around_a_stored_solid_leave_the_solid_as_it_is() {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    let rows = model["timeline"].as_array().unwrap().clone();
+    let sketch = rows.iter().find(|row| row["kind"] == "sketch").unwrap();
+    let named = |id: &str| {
+        let mut row = sketch.clone();
+        row["id"] = json!(id);
+        row["name"] = json!("Profile");
+        row
+    };
+    let stored = read(repo_root().join("tests/models/base_step.json"))["timeline"][0].clone();
+    model["timeline"] = json!([
+        named("a"),
+        stored.clone(),
+        {"kind":"base_wire","id":"w","name":"Wire","suppressed":false,"sketches":[named("b")]},
+        named("c"),
+    ]);
+    let result = emit(&model).unwrap();
+    let names: Vec<&Value> = result.script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["command"] == "sketch.create")
+        .map(|command| &command["params"]["name"])
+        .collect();
+    assert_eq!(names, ["Profile", "Profile 2", "Profile 3"]);
+    assert_eq!(result.sidecars.len(), 1);
+    assert_eq!(result.sidecars[0].path, "base-1-0.step");
+    assert_eq!(
+        result.sidecars[0].text,
+        stored["step_bodies"][0]["step_text"]
+    );
+}
+
+#[test]
 fn base_step_refuses_wire_payload_by_body_name() {
     let result = emit(&json!({"schema":solidcraft_emit::MODEL_SCHEMA,"timeline":[{
         "kind":"base_step","name":"Base","step_bodies":[{"name":"Wire","step_text":"ISO-10303-21;"}]
@@ -629,6 +672,305 @@ fn base_step_refuses_wire_payload_by_body_name() {
     assert!(result.sidecars.is_empty());
     assert_eq!(result.script["commands"], json!([]));
     assert!(result.warnings[0].contains("Wire"));
+}
+
+#[test]
+fn a_stored_body_of_separate_lumps_and_a_surface_body_keep_their_neighbors() {
+    let part = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "source": {"document": "Plug"}, "timeline": [{
+        "kind": "base_step", "name": "Base", "step_bodies": [
+            {"name": "Sheet", "step_text": "#1=SHELL_BASED_SURFACE_MODEL('Sheet',(#2));"},
+            {"name": "Case", "step_text": "#1=MANIFOLD_SOLID_BREP('Case',#2);\n#3=BREP_WITH_VOIDS('',#4,(#5));"},
+            {"name": "Pin", "step_text": "#1=MANIFOLD_SOLID_BREP('Pin',#2);"}]}]});
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    let assembly = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "assembly": {"documents": {"plug": part.clone()},
+        "joints": [], "refusals": [], "occurrences": [{"name": "Plug:1", "document": "plug", "matrix_mm": identity,
+            "suppressed": false, "visible": true, "grounded": false}]}});
+    for (model, end) in [(part, ""), (assembly, " (Plug)")] {
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let names =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| format!("{n}{end}")).collect() };
+        let pieces: Vec<_> = emitted.sidecars.iter().map(|s| s.pieces.clone()).collect();
+        assert_eq!(
+            pieces,
+            [
+                names(&["Sheet"]),
+                names(&["Case", "Case (2)"]),
+                names(&["Pin"])
+            ]
+        );
+        for sidecar in &emitted.sidecars {
+            for name in &sidecar.pieces {
+                assert!(
+                    sidecar.text.contains(&format!("('{name}',")),
+                    "{}",
+                    sidecar.text
+                );
+            }
+            assert!(emitted.script["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| {
+                    c["command"] == "component.move_bodies"
+                        && c["params"]["bodies"] == json!(sidecar.pieces)
+                }));
+        }
+    }
+}
+
+#[test]
+fn stored_bodies_that_differ_only_in_shape_and_color_share_a_file() {
+    let file = |name: &str| {
+        format!(
+            "ISO-10303-21;\nDATA;\n\
+             #1=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#3),#6);\n\
+             #2=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#4),#6);\n\
+             #3=STYLED_ITEM('',(#5),#4);\n#4=MANIFOLD_SOLID_BREP('{name}',#7);\n\
+             #5=COLOUR_RGB('',1.,0.,0.);\n#6=REPRESENTATION_CONTEXT('','3D');\n\
+             #7=CLOSED_SHELL('',());\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+    let body = |name: &str| json!({"name": name, "step_text": file(name)});
+    let part = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "source": {"document": "Plug"},
+        "timeline": [{"kind": "base_step", "name": "Base",
+            "step_bodies": [body("Case"), body("Window"), body("Pin")]}],
+        "bodies": [{"name": "Case"}, {"name": "Window", "opacity": 0.3}, {"name": "Pin"}]});
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    let assembly = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "assembly": {"documents": {"plug": part.clone()},
+        "joints": [], "refusals": [], "occurrences": [{"name": "Plug:1", "document": "plug", "matrix_mm": identity,
+            "suppressed": false, "visible": true, "grounded": false}]}});
+    for (model, end) in [(part, ""), (assembly, " (Plug)")] {
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let name = |name: &str| format!("{name}{end}");
+        let pieces: Vec<_> = emitted.sidecars.iter().map(|s| s.pieces.clone()).collect();
+        // The see-through body is painted with the color of its own file.
+        assert_eq!(
+            pieces,
+            [vec![name("Case"), name("Pin")], vec![name("Window")]]
+        );
+        for solid in &pieces[0] {
+            let label = format!("MANIFOLD_SOLID_BREP('{solid}',");
+            assert!(emitted.sidecars[0].text.contains(&label));
+        }
+        // Each Fusion body has a move of its own: names in one move are the lumps of one body.
+        let moved: Vec<_> = commands_named(&emitted.script, "component.move_bodies")
+            .iter()
+            .map(|params| params["bodies"].clone())
+            .collect();
+        assert_eq!(
+            moved,
+            [
+                json!([name("Case")]),
+                json!([name("Pin")]),
+                json!([name("Window")])
+            ]
+        );
+        assert_eq!(commands_named(&emitted.script, "file.insert_step").len(), 2);
+        let painted = commands_named(&emitted.script, "appearance.assign");
+        assert_eq!(painted.len(), 1);
+        assert_eq!(painted[0]["bodies"], json!([name("Window")]));
+        assert_eq!(painted[0]["color"], json!([255.0, 0.0, 0.0]));
+    }
+}
+
+/// A part of `count` stored surfaces, alone and in an assembly, with what its body names end with there.
+fn loose_surfaces(count: usize, change: impl Fn(&mut Value)) -> [(Value, &'static str); 2] {
+    let file = |name: &str| {
+        format!(
+            "ISO-10303-21;\nDATA;\n\
+             #1=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#3),#6);\n\
+             #2=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#4),#6);\n\
+             #3=STYLED_ITEM('',(#5),#4);\n#4=SHELL_BASED_SURFACE_MODEL('{name}',(#7));\n\
+             #5=COLOUR_RGB('',1.,0.,0.);\n#6=REPRESENTATION_CONTEXT('','3D');\n\
+             #7=OPEN_SHELL('',());\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+    let names: Vec<String> = (0..count).map(|n| format!("Skin{n}")).collect();
+    let stored: Vec<Value> = names
+        .iter()
+        .map(|name| json!({"name": name, "step_text": file(name)}))
+        .collect();
+    let rows: Vec<Value> = names.iter().map(|name| json!({ "name": name })).collect();
+    let mut part = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "source": {"document": "Hull"},
+        "timeline": [{"kind": "base_step", "name": "Base", "step_bodies": stored}], "bodies": rows});
+    change(&mut part);
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    let assembly = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "assembly": {"documents": {"hull": part.clone()},
+        "joints": [], "refusals": [], "occurrences": [{"name": "Hull:1", "document": "hull", "matrix_mm": identity,
+            "suppressed": false, "visible": true, "grounded": false}]}});
+    [(part, ""), (assembly, " (Hull)")]
+}
+
+#[test]
+fn many_stored_surfaces_share_files_that_are_moved_whole() {
+    for (count, sizes) in [(30, vec![30]), (1200, vec![500, 500, 200])] {
+        for (model, end) in loose_surfaces(count, |_| {}) {
+            let emitted = emit(&model).unwrap();
+            assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+            let found: Vec<usize> = emitted.sidecars.iter().map(|s| s.pieces.len()).collect();
+            assert_eq!(found, sizes);
+            let pieces: Vec<&String> = emitted.sidecars.iter().flat_map(|s| &s.pieces).collect();
+            for (at, piece) in pieces.iter().enumerate() {
+                assert_eq!(**piece, format!("Skin{at}{end}"));
+            }
+            for sidecar in &emitted.sidecars {
+                for piece in &sidecar.pieces {
+                    let label = format!("SHELL_BASED_SURFACE_MODEL('{piece}',");
+                    assert_eq!(sidecar.text.matches(&label).count(), 1);
+                }
+            }
+            // One step for each file, not one for each body.
+            assert!(commands_named(&emitted.script, "component.move_bodies").is_empty());
+            let read = commands_named(&emitted.script, "file.insert_step");
+            let moved = commands_named(&emitted.script, "component.move_features");
+            assert_eq!((read.len(), moved.len()), (sizes.len(), sizes.len()));
+            for (read, moved) in read.iter().zip(&moved) {
+                assert_eq!(moved["features"], json!([read["name"]]));
+                assert_eq!(moved["component"] == "root", end.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn imports_of_two_parts_that_are_moved_whole_have_different_names() {
+    let [_, (mut model, _)] = loose_surfaces(30, |_| {});
+    let documents = &mut model["assembly"]["documents"];
+    documents["keel"] = documents["hull"].clone();
+    documents["keel"]["source"]["document"] = json!("Keel");
+    let mut placed = model["assembly"]["occurrences"][0].clone();
+    placed["name"] = json!("Keel:1");
+    placed["document"] = json!("keel");
+    let placements = model["assembly"]["occurrences"].as_array_mut().unwrap();
+    placements.push(placed);
+    let emitted = emit(&model).unwrap();
+    let read = commands_named(&emitted.script, "file.insert_step");
+    let moved = commands_named(&emitted.script, "component.move_features");
+    assert_eq!((read.len(), moved.len()), (2, 2));
+    assert_ne!(read[0]["name"], read[1]["name"]);
+    for (read, moved) in read.iter().zip(&moved) {
+        assert_eq!(moved["features"], json!([read["name"]]));
+    }
+}
+
+#[test]
+fn a_few_stored_surfaces_and_those_marked_keep_files_of_their_own() {
+    let mark = |part: &mut Value| {
+        for body in part["timeline"][0]["step_bodies"].as_array_mut().unwrap() {
+            body[solidcraft_emit::OWN_FILE] = json!(true);
+        }
+    };
+    let few = loose_surfaces(10, |_| {});
+    let marked = loose_surfaces(30, mark);
+    for ((model, _), count) in few
+        .into_iter()
+        .zip([10; 2])
+        .chain(marked.into_iter().zip([30; 2]))
+    {
+        let emitted = emit(&model).unwrap();
+        assert_eq!(emitted.sidecars.len(), count);
+        let moved = commands_named(&emitted.script, "component.move_bodies");
+        assert_eq!(moved.len(), count);
+        assert!(commands_named(&emitted.script, "component.move_features").is_empty());
+    }
+}
+
+#[test]
+fn surfaces_of_a_shared_file_stay_hidden_and_colored() {
+    let change = |part: &mut Value| {
+        part["bodies"][4]["visible"] = json!(false);
+        part["bodies"][7]["color"] = json!([0, 0, 255]);
+        part["bodies"][7]["opacity"] = json!(0.3);
+    };
+    for (model, end) in loose_surfaces(30, change) {
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        // The see-through one is painted, so it isn't in the shared file.
+        let sizes: Vec<usize> = emitted.sidecars.iter().map(|s| s.pieces.len()).collect();
+        assert_eq!(sizes, [29, 1]);
+        assert_eq!(emitted.sidecars[1].pieces, [format!("Skin7{end}")]);
+        let painted = commands_named(&emitted.script, "appearance.assign");
+        assert_eq!(painted.len(), 1);
+        assert_eq!(painted[0]["bodies"], json!([format!("Skin7{end}")]));
+        assert_eq!(painted[0]["color"], json!([0.0, 0.0, 255.0]));
+        let hidden = visibility_commands(&emitted.script);
+        assert_eq!(hidden.len(), 1);
+        assert!(hidden[0].to_string().contains(&format!("Skin4{end}")));
+    }
+}
+
+#[test]
+fn colors_of_bodies_in_a_shared_file_go_to_their_own_body() {
+    let file = |name: &str, rgb: &str| {
+        format!(
+            "ISO-10303-21;\nDATA;\n\
+             #1=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#3),#6);\n\
+             #2=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#4),#6);\n\
+             #3=STYLED_ITEM('',(#5),#4);\n#4=MANIFOLD_SOLID_BREP('{name}',#7);\n\
+             #5=COLOUR_RGB('',{rgb});\n#6=REPRESENTATION_CONTEXT('','3D');\n\
+             #7=CLOSED_SHELL('',());\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+    let part = |case: [u8; 3]| {
+        json!({"schema": solidcraft_emit::MODEL_SCHEMA, "source": {"document": "Plug"},
+            "timeline": [{"kind": "base_step", "name": "Base", "step_bodies": [
+                {"name": "Case", "step_text": file("Case", "1.,0.,0.")},
+                {"name": "Window", "step_text": file("Window", "0.,0.,1.")}]}],
+            "bodies": [{"name": "Case", "color": case},
+                {"name": "Window", "color": [0, 0, 255],
+                    "face_colors": [{"color": [250, 250, 250], "points_mm": [[1.0, 2.0, 3.0]]}]}]})
+    };
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    let assembly = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "assembly": {"documents": {"plug": part([255, 0, 0])},
+        "joints": [], "refusals": [], "occurrences": [{"name": "Plug:1", "document": "plug", "matrix_mm": identity,
+            "suppressed": false, "visible": true, "grounded": false}]}});
+    // The design shows each body with the color of its file, or the case with another one.
+    for (model, end, case) in [
+        (part([255, 0, 0]), "", None),
+        (assembly, " (Plug)", None),
+        (part([0, 255, 0]), "", Some([0.0, 255.0, 0.0])),
+    ] {
+        let emitted = emit(&model).unwrap();
+        assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+        let name = |name: &str| format!("{name}{end}");
+        assert_eq!(emitted.sidecars.len(), 1);
+        assert_eq!(emitted.sidecars[0].pieces, [name("Case"), name("Window")]);
+        // Each solid still has the color of its own file.
+        for rgb in ["COLOUR_RGB('',1.,0.,0.)", "COLOUR_RGB('',0.,0.,1.)"] {
+            assert!(emitted.sidecars[0].text.contains(rgb));
+        }
+        let mut expected = Vec::new();
+        if let Some(color) = case {
+            expected.push(json!({"bodies": [name("Case")], "color": color}));
+        }
+        expected.push(json!({"body": name("Window"), "faces": [[1.0, 2.0, 3.0]],
+            "color": [250.0, 250.0, 250.0]}));
+        assert_eq!(
+            commands_named(&emitted.script, "appearance.assign"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_stored_shape_states_an_accuracy_finer_than_its_small_faces() {
+    let file = |accuracy: &str, unit: &str| {
+        format!("#1=MANIFOLD_SOLID_BREP('Pin',#2);\n#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy}),#4,\n'','');\n#4=(LENGTH_UNIT()NAMED_UNIT(*){unit});")
+    };
+    let millimeters = "SI_UNIT(.MILLI.,.METRE.)";
+    for (accuracy, unit, written) in [
+        ("0.01", millimeters, "0.001"),
+        ("0.0001", millimeters, "0.0001"),
+        ("0.01", "SI_UNIT($,.METRE.)", "0.01"),
+    ] {
+        let part = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "source": {"document": "Plug"}, "timeline": [{
+            "kind": "base_step", "name": "Base", "step_bodies": [
+                {"name": "Pin", "step_text": file(accuracy, unit)}]}]});
+        let emitted = emit(&part).unwrap();
+        assert_eq!(emitted.sidecars[0].text, file(written, unit));
+    }
 }
 
 #[test]
@@ -827,12 +1169,31 @@ fn flange_unknown_override_is_refused() {
         .as_array_mut()
         .unwrap()
         .last_mut()
-        .unwrap()["parameters"]["offset"] = json!(5);
+        .unwrap()["parameters"]["start_extension"] = json!(5);
     let emitted = emit(&model).unwrap();
     assert!(emitted
         .warnings
         .iter()
         .any(|w| w.contains("unrecognized parameter")));
+}
+
+#[test]
+fn flange_position_and_offset_reach_the_command() {
+    // Tangent to Side at 60 degrees: thickness 1, inner radius 2.
+    let mut model = read(repo_root().join("tests/models/sheet_flange.json"));
+    let last = model["timeline"].as_array().unwrap().len() - 1;
+    model["timeline"][last]["parameters"]["position"] = json!("tangent");
+    model["timeline"][last]["parameters"]["offset"] = json!(-0.401923789);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let flanges = sheet_commands(&emitted.script, "sheet.flange");
+    let edge = flanges.iter().find(|p| p["type"] == "edge").unwrap();
+    assert_eq!(edge["position"], json!("tangent"));
+    assert_eq!(edge["offset"], json!(-0.401923789));
+    model["timeline"][last]["parameters"]["offset"] = json!("deep");
+    let emitted = emit(&model).unwrap();
+    let flanges = sheet_commands(&emitted.script, "sheet.flange");
+    assert!(!flanges.iter().any(|p| p["type"] == "edge"));
 }
 
 #[test]
@@ -982,6 +1343,170 @@ fn assembly_instances_matches_golden() {
 }
 
 #[test]
+fn a_part_alone_has_the_commands_it_has_in_the_whole_assembly() {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    let block = model["assembly"]["documents"]["block"].clone();
+    // The two parts share the name of their file, so the second component gets another one.
+    model["assembly"]["documents"]["second"] = block;
+    model["assembly"]["occurrences"][1]["document"] = json!("second");
+    let whole = emit(&model).unwrap();
+    let alone = solidcraft_emit::emit_alone(&model, &Default::default(), "second").unwrap();
+    let commands = whole.script["commands"].as_array().unwrap();
+    let ids = |id: &str| -> Vec<usize> {
+        (0..commands.len())
+            .filter(|at| commands[*at]["command"] == id)
+            .collect()
+    };
+    let (start, end) = (ids("component.create")[1], ids("occurrence.ground")[1]);
+    assert_eq!(commands[start]["params"]["name"], "box (2)");
+    let own = alone.script["commands"].as_array().unwrap();
+    // The first part has brought the parameter that both use.
+    assert_eq!(own[0], commands[0]);
+    assert_eq!(own[0]["command"], "parameters.add");
+    assert_eq!(own[1..own.len() - 1], commands[start..=end]);
+    assert_eq!(own[own.len() - 1]["command"], "component.activate");
+    assert_eq!(alone.part_of_component, whole.part_of_component);
+}
+
+/// The assembly of instances with these two placements of its one part.
+fn mirrored_instances(first: [i32; 12], second: [i32; 12]) -> Value {
+    let mut model = read(repo_root().join("tests/models/assembly_instances.json"));
+    model["assembly"]["documents"]["block"]["timeline"][1]["body_name"] = json!("Body1");
+    model["assembly"]["occurrences"][0]["matrix_mm"] = json!(first);
+    model["assembly"]["occurrences"][1]["matrix_mm"] = json!(second);
+    model
+}
+
+fn commands_named(script: &Value, id: &str) -> Vec<Value> {
+    script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["command"] == id)
+        .map(|command| normalize_numbers(&command["params"]))
+        .collect()
+}
+
+const UPRIGHT: [i32; 12] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const MIRRORED: [i32; 12] = [-1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0];
+
+#[test]
+fn a_mirrored_placement_places_a_mirrored_part_that_keeps_its_steps() {
+    let emitted = emit(&mirrored_instances(UPRIGHT, MIRRORED)).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let script = &emitted.script;
+    let components = commands_named(script, "component.create");
+    assert_eq!(components[0]["name"], "box");
+    assert_eq!(components[1]["name"], "box (mirrored)");
+    assert_eq!(commands_named(script, "solid.extrude").len(), 2);
+    assert_eq!(
+        commands_named(script, "solid.mirror"),
+        [
+            json!({"bodies":["Body1 (box (mirrored))"], "plane":"YZ", "combine":false,
+            "body_names":["Body1 (box (mirrored)) mirrored"]})
+        ]
+    );
+    assert_eq!(
+        commands_named(script, "solid.remove"),
+        [json!({"bodies":["Body1 (box (mirrored))"]})]
+    );
+    assert_eq!(
+        commands_named(script, "body.rename"),
+        [json!({"body":"Body1 (box (mirrored)) mirrored", "name":"Body1 (box (mirrored))"})]
+    );
+    // The reflection is in the part, so the placement that is left is rigid.
+    let moves = commands_named(script, "occurrence.move");
+    assert_eq!(moves[1]["occurrence"], "box (mirrored):1");
+    assert_eq!(
+        moves[1]["to_matrix"],
+        normalize_numbers(&json!([1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0]))
+    );
+}
+
+#[test]
+fn mirrored_placements_share_one_mirrored_part() {
+    let turned = [0, 1, 0, 40, 1, 0, 0, 0, 0, 0, 1, 0];
+    let mut model = mirrored_instances(MIRRORED, turned);
+    model["assembly"]["occurrences"][1]["visible"] = json!(false);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let script = &emitted.script;
+    assert_eq!(commands_named(script, "component.create").len(), 1);
+    assert_eq!(commands_named(script, "occurrence.copy").len(), 1);
+    assert_eq!(commands_named(script, "solid.mirror").len(), 1);
+    assert_eq!(
+        commands_named(script, "occurrence.move")[1]["to_matrix"],
+        normalize_numbers(&json!([0, 1, 0, 40, -1, 0, 0, 0, 0, 0, 1, 0]))
+    );
+    assert_eq!(
+        commands_named(script, "browser.visibility"),
+        [normalize_numbers(
+            &json!({"items":["Body1 (box (mirrored)) (box (mirrored):2)"], "visible":false})
+        )]
+    );
+}
+
+#[test]
+fn two_reflections_down_a_subassembly_cancel() {
+    let mut model = mirrored_instances(UPRIGHT, UPRIGHT);
+    let mut child = model["assembly"]["occurrences"][1].clone();
+    child["matrix_mm"] = json!(MIRRORED);
+    let mut upright = child.clone();
+    upright["name"] = json!("plain");
+    upright["matrix_mm"] = json!(UPRIGHT);
+    model["assembly"]["occurrences"] = json!([{"name":"Sub", "suppressed":false, "visible":true,
+        "grounded":false, "matrix_mm":MIRRORED, "children":[child, upright]}]);
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let script = &emitted.script;
+    let components = commands_named(script, "component.create");
+    assert_eq!(components[0]["name"], "box");
+    assert_eq!(components[1]["name"], "box (mirrored)");
+    assert_eq!(commands_named(script, "solid.mirror").len(), 1);
+}
+
+#[test]
+fn a_mirrored_part_with_an_unnamed_body_mirrors_its_stored_shape() {
+    let stored = read(repo_root().join("tests/models/base_step.json"))["timeline"][0].clone();
+    let mut model = mirrored_instances(UPRIGHT, MIRRORED);
+    let part = &mut model["assembly"]["documents"]["block"];
+    part["bodies"][0]["name"] = json!("Unnamed");
+    part["stored"] = stored.clone();
+    let emitted = emit(&model).unwrap();
+    let script = &emitted.script;
+    // The part that isn't mirrored keeps its steps, and isn't counted as stored.
+    assert_eq!(commands_named(script, "solid.extrude").len(), 1);
+    assert!(emitted.stored.is_empty());
+    assert_eq!(commands_named(script, "file.insert_step").len(), 1);
+    let name = stored["step_bodies"][0]["name"].as_str().unwrap();
+    assert_eq!(
+        commands_named(script, "solid.mirror")[0]["bodies"],
+        json!([format!("{name} (box (mirrored))")])
+    );
+    assert!(
+        emitted
+            .warnings
+            .join("\n")
+            .contains("can't be mirrored safely"),
+        "{:?}",
+        emitted.warnings
+    );
+    // Without a stored shape the placement is left out by name.
+    model["assembly"]["documents"]["block"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stored");
+    let emitted = emit(&model).unwrap();
+    assert!(commands_named(&emitted.script, "solid.mirror").is_empty());
+    assert_eq!(commands_named(&emitted.script, "component.create").len(), 1);
+    let warnings = emitted.warnings.join("\n");
+    assert!(
+        warnings.contains("block2") && warnings.contains("mirrored placement"),
+        "{warnings}"
+    );
+}
+
+#[test]
 fn assembly_relationship_refuses_by_name() {
     let model = json!({"schema":"dutchman-export.model/1", "assembly":{
         "documents":{}, "occurrences":[], "refusals":["Mate1: MateConstraint requires verified frames"]}});
@@ -1019,6 +1544,8 @@ fn visibility_commands(script: &Value) -> Vec<&Value> {
 fn hidden_features(script: &Value) -> Vec<Vec<String>> {
     visibility_commands(script)
         .iter()
+        // The others hide the sketches of a hidden part.
+        .filter(|command| !command["params"]["features"].is_null())
         .map(|command| {
             assert_eq!(command["params"]["visible"], false);
             arr(&command["params"]["features"])
@@ -1086,7 +1613,10 @@ fn hidden_parent_hides_every_part_below_it() {
         .iter()
         .flat_map(|c| c["params"]["items"].as_array().unwrap().clone())
         .collect();
-    assert_eq!(names.len(), 2);
+    assert_eq!(
+        names,
+        ["Sketch1 (box)", "Plate (box)", "Plate (box) (box:2)"].map(|name| json!(name))
+    );
 }
 
 #[test]
@@ -1235,6 +1765,48 @@ fn thread_cosmetic_matches_golden() {
 }
 
 #[test]
+fn a_thread_label_is_written_as_solidcraft_names_it_or_left_out_with_a_note() {
+    let model = |standard: &str, designation: &str, body: &str| {
+        json!({"schema":"dutchman-export.model/1", "timeline":[
+            {"kind":"sketch", "id":"s", "name":"Sketch1", "plane":{"origin":[0,0,0], "x_dir":[1,0,0], "y_dir":[0,1,0]},
+             "circles":[{"id":"c1", "center":[0,0], "radius_mm":5}]},
+            {"kind":"extrude", "id":"e", "name":"Extrude1", "sketch":"s", "operation":"new", "body_name":"Body1",
+             "profiles":[{"loops":[{"outer":true, "curves":["c1"]}]}],
+             "extent":{"type":"distance", "distance_mm":20.0, "direction":"positive"}},
+            {"kind":"thread", "id":"t", "name":"Thread1 (cosmetic)", "parameters":{"standard":standard,
+             "designation":designation, "class":"6g", "hand":"left", "modeled":false,
+             "faces":[{"body":body, "point":[5,0,10]}]}}]})
+    };
+    for (standard, designation, written) in [
+        ("ISO Metric profile", "M10x1.5", "M10x1.5"),
+        ("ANSI Unified Screw Threads", "10-24 UNC", "#10-24 UNC"),
+    ] {
+        let emitted = emit(&model(standard, designation, "Body1")).unwrap();
+        let labels = commands_named(&emitted.script, "solid.thread");
+        assert_eq!(labels.len(), 1, "{:?}", emitted.warnings);
+        assert_eq!(labels[0]["designation"], written);
+        assert_eq!(labels[0]["name"], "Thread1 (cosmetic)");
+        assert_eq!(labels[0]["class"], "6g");
+        assert_eq!(labels[0]["hand"], "left");
+        assert!(labels[0].get("standard").is_none());
+    }
+    for (standard, body) in [
+        ("ISO Pipe Threads", "Body1"),
+        ("ISO Metric profile", "Body9"),
+    ] {
+        let emitted = emit(&model(standard, "M10x1.5", body)).unwrap();
+        assert!(commands_named(&emitted.script, "solid.thread").is_empty());
+        assert_eq!(commands_named(&emitted.script, "solid.extrude").len(), 1);
+        let notes: Vec<_> = emitted
+            .warnings
+            .iter()
+            .filter(|note| note.starts_with("Info: Thread1") && note.contains("isn't carried over"))
+            .collect();
+        assert_eq!(notes.len(), 1, "{:?}", emitted.warnings);
+    }
+}
+
+#[test]
 fn thread_modeled_matches_golden() {
     check("thread_modeled");
 }
@@ -1242,6 +1814,45 @@ fn thread_modeled_matches_golden() {
 #[test]
 fn draft_matches_golden() {
     check("draft");
+}
+
+/// A face with two sides: split at half height, then drafted 5 degrees above and 10 below. The block
+/// is 40 x 30 x 10, so 12000 - 30 * 5 * 5 * (tan 5 + tan 10) / 2 = 11901.069133 mm3 are left.
+#[test]
+fn a_draft_with_two_sides_is_a_face_split_and_two_drafts() {
+    let mut model = read(repo_root().join("tests/models/draft.json"));
+    let timeline = model["timeline"].as_array_mut().unwrap();
+    let extrude = timeline
+        .iter_mut()
+        .find(|row| row["kind"] == "extrude")
+        .unwrap();
+    extrude["body_name"] = json!("Body1");
+    timeline.pop();
+    let neutral = json!({"origin": [0, 0, 5], "normal": [0, 0, 1]});
+    let upper = json!({"faces": [[40, 15, 7.5]], "angle": 5, "neutral": neutral, "pull": [0, 0, 1],
+        "name": "Draft1_d1", "body": "Body1"});
+    let lower = json!({"faces": [[40, 15, 2.5]], "angle": -10, "neutral": neutral, "pull": [0, 0, 1],
+        "name": "Draft1_d2", "body": "Body1"});
+    timeline.extend([
+        json!({"id": "t3", "name": "Draft1_s1", "kind": "split_face", "suppressed": false,
+            "body": "Body1", "faces": [[40, 15, 5]], "plane": neutral}),
+        json!({"id": "t3_d1", "name": "Draft1_d1", "kind": "draft", "suppressed": false,
+            "parameters": upper}),
+        json!({"id": "t3_d2", "name": "Draft1_d2", "kind": "draft", "suppressed": false,
+            "parameters": lower}),
+    ]);
+    let emitted = emit(&model).expect("emit");
+    let commands = emitted.script["commands"].as_array().unwrap();
+    assert_eq!(
+        commands[commands.len() - 3..],
+        [
+            json!({"command": "solid.split_face", "params":
+                {"body": "Body1", "faces": [[40, 15, 5]], "plane": neutral}}),
+            json!({"command": "solid.draft", "params": upper}),
+            json!({"command": "solid.draft", "params": lower}),
+        ]
+    );
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
 }
 
 #[test]
@@ -1287,11 +1898,58 @@ fn loft_guides_resolve_timeline_sketch_ids() {
 }
 
 #[test]
+fn loft_ends_reach_the_command() {
+    for (key, value) in [
+        ("continuity", json!(["g1", "g0"])),
+        ("leave", json!([{"angle": -5.5, "strength": 0.8}, null])),
+    ] {
+        let mut model = read(repo_root().join("tests/models/loft.json"));
+        let loft = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        loft[key] = value.clone();
+        let result = emit(&model).unwrap();
+        let command = result.script["commands"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(command["command"], "solid.loft");
+        assert_eq!(command["params"][key], value);
+    }
+}
+
+#[test]
+fn a_variable_fillet_along_a_chain_keeps_its_radii_and_follows_the_chain() {
+    let result = emit(&json!({"schema": "dutchman-export.model/1", "timeline": [
+    {"kind":"fillet", "name":"Round", "fillet_type":"variable", "tangent_chain":true,
+     "start":[60,0,10], "radius2_mm":0, "mid":[[0.25,2.0]], "smooth":true,
+     "edge_sets":[{"radius_mm":3, "edges":[{"point":[5,0,10]}]}]}]}))
+    .unwrap();
+    assert_eq!(
+        commands_named(&result.script, "solid.fillet")[0],
+        normalize_numbers(&json!({
+            "name":"Round", "type":"variable", "tangent_chain":true, "start":[60,0,10],
+            "radius":3, "radius2":0, "mid":[[0.25,2]], "smooth":true, "edges":[[5,0,10]]
+        }))
+    );
+}
+
+#[test]
 fn variable_and_setback_fillet_goldens() {
     check("fillet_variable");
     check("fillet_setback");
     check("inventor_fillet_variable");
     check("inventor_fillet_setback");
+}
+
+/// A wall 10 thick, 50 long, and 30 high whose top is one round of radius 5. SolidCraft has full rounds since
+/// 0.71.0. The numbers of the body in the model are calculated from the outline, not measured.
+#[test]
+fn full_round_matches_golden() {
+    check("fillet_full_round");
 }
 
 #[test]
@@ -1400,6 +2058,25 @@ fn joint_missing_occurrence_refuses_by_name() {
 }
 
 #[test]
+fn a_joint_of_a_component_with_itself_is_named_and_the_others_stay() {
+    let mut model = read(repo_root().join("tests/models/joint_rigid.json"));
+    let alone = emit(&model).unwrap();
+    let mut own = model["assembly"]["joints"][0].clone();
+    own["name"] = json!("Own");
+    own["b"] = own["a"].clone();
+    model["assembly"]["joints"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, own);
+    let result = emit(&model).unwrap();
+    assert_eq!(result.script["commands"], alone.script["commands"]);
+    assert!(result
+        .warnings
+        .iter()
+        .any(|w| w.contains("\"Own\"") && w.contains("can't move against itself")));
+}
+
+#[test]
 fn joint_values_and_lateral_offsets_are_preserved() {
     let mut model = read(repo_root().join("tests/models/joint_cylindrical.json"));
     model["assembly"]["joints"][0]["values"] = json!([20, 3]);
@@ -1414,6 +2091,46 @@ fn joint_values_and_lateral_offsets_are_preserved() {
     assert_eq!(params["values"], json!([20, 3]));
     assert_eq!(params["offset_x"], json!(4));
     assert_eq!(params["offset_y"], json!(5));
+}
+
+#[test]
+fn a_motion_link_keeps_the_joints_where_they_stand() {
+    let mut model = read(repo_root().join("tests/models/joint_cylindrical.json"));
+    model["assembly"]["joints"][0]["name"] = json!("Crank");
+    model["assembly"]["joints"][0]["values"] = json!([20, 0]);
+    let mut slide = model["assembly"]["joints"][0].clone();
+    slide["name"] = json!("Slide");
+    slide["values"] = json!([0, 3]);
+    model["assembly"]["joints"]
+        .as_array_mut()
+        .unwrap()
+        .push(slide);
+    let link = json!({"a": "Crank", "ia": 0, "b": "Slide", "ib": 1, "ratio": 0.1, "offset": 1.0});
+    model["assembly"]["motion_links"] = json!([link]);
+    let result = emit(&model).unwrap();
+    let last = result.script["commands"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(last["command"], json!("joint.motion_link"));
+    assert_eq!(last["params"], link);
+
+    // Another offset would move the slide, and a joint that isn't there can't be linked.
+    for (key, value, reason) in [
+        ("offset", json!(2), "would move Slide"),
+        ("a", json!("Absent"), "Absent isn't exported"),
+        ("ib", json!(2), "has no motion 2"),
+    ] {
+        model["assembly"]["motion_links"] = json!([link]);
+        model["assembly"]["motion_links"][0][key] = value;
+        let result = emit(&model).unwrap();
+        assert!(result.warnings.iter().any(|note| note.contains(reason)));
+        let commands = result.script["commands"].as_array().unwrap();
+        assert!(commands
+            .iter()
+            .all(|command| command["command"] != "joint.motion_link"));
+    }
 }
 
 #[test]
@@ -1444,8 +2161,106 @@ fn modeled_hole_thread_is_refused() {
 }
 
 #[test]
+fn a_hole_keeps_its_cosmetic_thread_or_says_that_it_does_not() {
+    let model = |standard: &str| {
+        json!({"schema":"dutchman-export.model/1", "timeline":[{
+            "kind":"hole", "name":"Tap1", "positions":[[0,0,0],[9,0,0]], "direction":[0,0,-1],
+            "diameter_mm":5.035, "thread":{"modeled":false, "standard":standard, "designation":"M6x1",
+            "class":"6H", "right_handed":false}
+        }]})
+    };
+    let emitted = emit(&model("ISO Metric profile")).unwrap();
+    let holes = commands_named(&emitted.script, "solid.hole");
+    assert_eq!(holes.len(), 2);
+    for hole in holes {
+        assert_eq!(hole["diameter"], 5.035);
+        assert_eq!(hole["thread"], "M6x1");
+        assert_eq!(hole["thread_class"], "6H");
+        assert_eq!(hole["hand"], "left");
+    }
+    for (fusion, solidcraft) in [
+        ("10-24 UNC", "#10-24 UNC"),
+        ("#10-24 UNC", "#10-24 UNC"),
+        ("1-8 UNC", "1-8 UNC"),
+        ("1/4-20 UNC", "1/4-20 UNC"),
+    ] {
+        let mut unified = model("ANSI Unified Screw Threads");
+        unified["timeline"][0]["thread"]["designation"] = json!(fusion);
+        let emitted = emit(&unified).unwrap();
+        assert_eq!(
+            commands_named(&emitted.script, "solid.hole")[0]["thread"],
+            solidcraft
+        );
+    }
+    let emitted = emit(&model("Metric Forming Screw Threads")).unwrap();
+    let holes = commands_named(&emitted.script, "solid.hole");
+    assert!(holes.iter().all(|hole| hole.get("thread").is_none()));
+    let notes: Vec<_> = emitted
+        .warnings
+        .iter()
+        .filter(|w| w.contains("isn't carried over"))
+        .collect();
+    assert_eq!(notes.len(), 1, "{:?}", emitted.warnings);
+    assert!(notes[0].starts_with("Info: Tap1: "));
+}
+
+#[test]
 fn twisted_sweep_matches_golden() {
     check("sweep_twist");
+}
+
+/// A 20 x 20 square around a path 10 long grows to 30 x 30: 10 (400 + 600 + 900) / 3 = 6333.33 mm3.
+#[test]
+fn scaled_sweep_matches_golden() {
+    check("sweep_end_scale");
+}
+
+/// The same square, stretched from 20 to 30 wide by a rail and still 20 deep: 20 x 10 x 25 = 5000 mm3.
+#[test]
+fn guided_sweep_matches_golden() {
+    check("sweep_guide_rail");
+}
+
+#[test]
+fn sweep_refuses_a_scale_or_rail_solidcraft_does_not_take() {
+    for (fixture, key, value, why) in [
+        (
+            "sweep_end_scale",
+            "end_scale",
+            json!(0),
+            "size at the sweep's end",
+        ),
+        (
+            "sweep_end_scale",
+            "end_scale",
+            json!(101),
+            "size at the sweep's end",
+        ),
+        ("sweep_guide_rail", "end_scale", json!(2), "guide_rail"),
+        ("sweep_guide_rail", "twist_deg", json!(90), "guide_rail"),
+        (
+            "sweep_guide_rail",
+            "rail_fit",
+            json!("none"),
+            "follows its rail",
+        ),
+        (
+            "sweep_guide_rail",
+            "guide_rail",
+            json!({"sketch": "gone", "curves": ["r1"]}),
+            "guide_rail",
+        ),
+    ] {
+        let mut model = read(repo_root().join(format!("tests/models/{fixture}.json")));
+        model["timeline"][2][key] = value;
+        let emitted = emit(&model).unwrap();
+        assert!(
+            emitted.warnings.iter().any(|w| w.contains(why)),
+            "{:?}",
+            emitted.warnings
+        );
+        assert!(!emitted.script.to_string().contains("solid.sweep"));
+    }
 }
 
 #[test]
@@ -1479,8 +2294,32 @@ fn countersink_conical_bottom_is_preserved() {
 }
 
 #[test]
+fn counterbore_conical_bottom_is_preserved() {
+    let model = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [{
+        "kind": "hole", "name": "BlindHole", "positions": [[0,0,10], [20,0,10]],
+        "direction": [0,0,-1], "diameter_mm": 6, "hole_type": "counterbore",
+        "counterbore_diameter_mm": 10, "counterbore_depth_mm": 2,
+        "tip_angle_deg": 118, "extent": {"type": "distance", "distance_mm": 6}
+    }]});
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let holes = emitted.script["commands"].as_array().unwrap();
+    assert_eq!(holes.len(), 2);
+    for (i, hole) in holes.iter().enumerate() {
+        assert_eq!(hole["command"], "solid.hole");
+        assert_eq!(hole["params"]["name"], format!("BlindHole_{}", i + 1));
+        assert_eq!(hole["params"]["type"], "counterbore");
+        assert_eq!(hole["params"]["diameter"], json!(6.0));
+        assert_eq!(hole["params"]["depth"], json!(6.0));
+        assert_eq!(hole["params"]["cb_diameter"], json!(10.0));
+        assert_eq!(hole["params"]["cb_depth"], json!(2.0));
+        assert_eq!(hole["params"]["tip_angle"], json!(118.0));
+    }
+}
+
+#[test]
 fn unsupported_hole_bottoms_refuse_by_name() {
-    for (kind, angle) in [("counterbore", 118), ("simple", 0), ("simple", 181)] {
+    for (kind, angle) in [("counterbore", 181), ("simple", 0), ("simple", 181)] {
         let model = json!({"schema": solidcraft_emit::MODEL_SCHEMA, "timeline": [{
             "kind": "hole", "name": "BlindHole", "positions": [[0,0,10]],
             "direction": [0,0,-1], "diameter_mm": 6, "hole_type": kind,
@@ -1490,12 +2329,7 @@ fn unsupported_hole_bottoms_refuse_by_name() {
         assert_eq!(emitted.warnings.len(), 1);
         let warning = &emitted.warnings[0];
         assert!(warning.contains("BlindHole"), "{warning}");
-        let reason = if kind == "counterbore" {
-            "conical bottom"
-        } else {
-            "invalid tip_angle_deg"
-        };
-        assert!(warning.contains(reason), "{warning}");
+        assert!(warning.contains("invalid tip_angle_deg"), "{warning}");
         assert!(emitted.script["commands"].as_array().unwrap().is_empty());
     }
 }
@@ -1652,7 +2486,7 @@ fn inventor_coil_preserves_section_plane_and_axis() {
 
 #[test]
 fn trim_split_removes_only_the_opposite_side() {
-    for (side, removed) in [("positive", "Body1 (1)"), ("negative", "Body1")] {
+    for (side, removed) in [("positive", "__split_2_1"), ("negative", "Body1")] {
         let mut model = read(repo_root().join("tests/models/box.json"));
         // The split only trims a body whose name an earlier command established.
         model["timeline"]
@@ -1863,6 +2697,12 @@ fn mirror_body_options_match_goldens() {
     check("mirror_bodies_new");
 }
 
+// Two plates with one hole each, as Fusion makes them. `cli.rs` measures the bodies in SolidCraft.
+#[test]
+fn mirror_of_a_body_and_its_hole_matches_golden() {
+    check("mirror_body_and_hole");
+}
+
 #[test]
 fn mirror_combine_requires_body_selection_and_boolean() {
     for (selection, combine) in [("features", json!(true)), ("bodies", json!("join"))] {
@@ -1903,6 +2743,36 @@ fn standalone_contour_directions_match_goldens() {
     }
 }
 
+/// A step with a bend radius of its own: the side, the place in the thickness, the
+/// radius, and the body reach the command, and a rule without a relief shape is taken.
+#[test]
+fn contour_states_its_side_radius_and_body() {
+    let mut model = read(repo_root().join("tests/models/sheet_contour_positive.json"));
+    let item = &mut model["timeline"][1];
+    item["rule"] = json!({"thickness": 1.5, "bend_radius": 3, "k_factor": 0.44,
+        "unfold_method": "k_factor", "gap": 0.5});
+    for (key, value) in [
+        ("flip", json!(true)),
+        ("orientation", json!("center")),
+        ("radius_mm", json!(4)),
+        ("body_name", json!("Bracket")),
+    ] {
+        item[key] = value;
+    }
+    let emitted = emit(&model).unwrap();
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    let commands = emitted.script["commands"].as_array().unwrap();
+    let rule = &commands[commands.len() - 2]["params"];
+    assert!(rule.get("bend_relief_shape").is_none(), "{rule}");
+    let params = &commands[commands.len() - 1]["params"];
+    assert_eq!(params["type"], "contour");
+    assert_eq!(params["flip"], true);
+    assert_eq!(params["orientation"], "center");
+    assert_eq!(params["radius"], 4.0);
+    assert_eq!(params["body_name"], "Bracket");
+    assert_eq!(params["rule"], rule["name"]);
+}
+
 #[test]
 fn contour_rejects_invalid_inputs() {
     let original = read(repo_root().join("tests/models/sheet_contour_positive.json"));
@@ -1911,6 +2781,9 @@ fn contour_rejects_invalid_inputs() {
         ("curves", json!([])),
         ("reverse", json!(null)),
         ("rule", json!({})),
+        ("flip", json!("left")),
+        ("orientation", json!("side2")),
+        ("radius_mm", json!(0)),
     ] {
         let mut model = original.clone();
         model["timeline"][1][key] = value;
@@ -2002,6 +2875,216 @@ fn a_name_shared_with_a_parameter_stays_an_identifier() {
     let script = emitted.script.to_string();
     assert!(script.contains("\"L__component_1\""));
     assert!(!script.contains("\"L (box)\""));
+    // The parameter itself keeps its name.
+    let parameters = commands_named(&emitted.script, "parameters.add");
+    assert_eq!(parameters, [json!({"name": "L", "expression": "40 mm"})]);
+}
+
+/// The box of a design, extruded by a formula. `parameters` are those of the design.
+fn formula_part(design: &str, formula: &str, height: f64, parameters: &Value) -> Value {
+    let mut part = read(repo_root().join("tests/models/box.json"));
+    part["source"] =
+        json!({"app": "fusion", "app_version": "1", "document": "Plate", "design": design});
+    part["parameters"] = parameters.clone();
+    let extrude = part["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["kind"] == "extrude")
+        .unwrap();
+    extrude["extent"] = json!({"type": "distance", "distance_mm": height, "direction": "positive"});
+    extrude["formulas"] = json!({"extent.distance_mm": formula});
+    part
+}
+
+/// An assembly of these parts, `c1`, `c2`, and so on, each placed once.
+fn assembly_of(parts: &[Value]) -> Value {
+    let key = |at: usize| format!("c{}", at + 1);
+    let documents: serde_json::Map<String, Value> = parts
+        .iter()
+        .enumerate()
+        .map(|(at, part)| (key(at), part.clone()))
+        .collect();
+    let places: Vec<Value> = (0..parts.len())
+        .map(|at| {
+            json!({"name": format!("Plate:{}", at + 1), "document": key(at), "visible": true,
+                "grounded": false, "matrix_mm": [1, 0, 0, 100 * at, 0, 1, 0, 0, 0, 0, 1, 0]})
+        })
+        .collect();
+    json!({"schema": "dutchman-export.model/1", "source": {"app": "fusion", "document": "Top v2"},
+        "assembly": {"documents": documents, "occurrences": places, "refusals": []}})
+}
+
+/// The names of the parameters in the order of the script, and the distances of its extrudes.
+fn parameters_and_distances(script: &Value) -> (Vec<String>, Vec<Value>) {
+    let of = |id: &str, key: &str| -> Vec<Value> {
+        commands_named(script, id)
+            .iter()
+            .map(|params| params[key].clone())
+            .collect()
+    };
+    let names = of("parameters.add", "name");
+    (
+        names
+            .iter()
+            .map(|name| name.as_str().unwrap().to_string())
+            .collect(),
+        of("solid.extrude", "distance"),
+    )
+}
+
+/// The older `wall` uses the newer `width`, and no step uses `spare`.
+fn plate_parameters(width: &str, value: f64) -> Value {
+    json!([
+        parameter("wall", "user", "width / 8", "mm", value / 8.0),
+        parameter("width", "user", width, "mm", value),
+        parameter("spare", "user", "3", "", 3.0),
+    ])
+}
+
+#[test]
+fn parts_of_one_design_share_its_parameters() {
+    let parameters = plate_parameters("40 mm", 40.0);
+    let model = assembly_of(&[
+        formula_part("Top v2", "wall * 2", 10.0, &parameters),
+        formula_part("Top v2", "wall + width", 45.0, &parameters),
+    ]);
+    let emitted = emit(&model).unwrap();
+    let (names, distances) = parameters_and_distances(&emitted.script);
+    // Each comes after the ones it uses, and the unused one is there too.
+    assert_eq!(names, ["width", "spare", "wall"]);
+    assert_eq!(distances, ["wall * 2", "wall + width"]);
+    // They stand before the first part.
+    let commands = emitted.script["commands"].as_array().unwrap();
+    assert_eq!(commands[3]["command"], "component.create");
+    assert!(emitted.warnings.is_empty(), "{:?}", emitted.warnings);
+    assert!(emitted.infos.is_empty(), "{:?}", emitted.infos);
+}
+
+#[test]
+fn linked_designs_with_one_name_for_two_parameters_keep_both() {
+    let model = assembly_of(&[
+        formula_part("Top v2", "wall * 2", 10.0, &plate_parameters("40 mm", 40.0)),
+        formula_part(
+            "Side-plate v12",
+            "wall * 2",
+            20.0,
+            &plate_parameters("80 mm", 80.0),
+        ),
+    ]);
+    let emitted = emit(&model).unwrap();
+    let (names, distances) = parameters_and_distances(&emitted.script);
+    // `spare` is equal in both, but each design has its own, as in Fusion.
+    assert_eq!(
+        names,
+        [
+            "width",
+            "spare",
+            "wall",
+            "width_Side_plate",
+            "spare_Side_plate",
+            "wall_Side_plate"
+        ]
+    );
+    assert_eq!(distances, ["wall * 2", "wall_Side_plate * 2"]);
+    let written = commands_named(&emitted.script, "parameters.add");
+    assert_eq!(
+        written[5],
+        json!({"name": "wall_Side_plate", "expression": "width_Side_plate / 8"})
+    );
+}
+
+#[test]
+fn a_part_alone_or_stored_has_the_parameter_names_of_the_whole_design() {
+    let mut model = assembly_of(&[
+        formula_part("Top v2", "wall * 2", 10.0, &plate_parameters("40 mm", 40.0)),
+        formula_part(
+            "Side v1",
+            "wall * 2",
+            20.0,
+            &plate_parameters("80 mm", 80.0),
+        ),
+    ]);
+    let alone = solidcraft_emit::emit_alone(&model, &Default::default(), "c2").unwrap();
+    let (names, distances) = parameters_and_distances(&alone.script);
+    assert_eq!(names, ["width_Side", "spare_Side", "wall_Side"]);
+    assert_eq!(distances, ["wall_Side * 2"]);
+
+    // The first part as its finished shape still brings the parameters under the same names.
+    let base = read(repo_root().join("tests/models/base_step.json"));
+    model["assembly"]["documents"]["c1"]["stored"] = base["timeline"][0].clone();
+    let whole = emit(&model).unwrap();
+    let forced = [("c1".to_string(), "asked for".to_string())];
+    let stored = solidcraft_emit::emit_with(&model, &forced.into_iter().collect()).unwrap();
+    assert_eq!(stored.stored.len(), 1);
+    assert_eq!(
+        commands_named(&stored.script, "parameters.add"),
+        commands_named(&whole.script, "parameters.add")
+    );
+    assert_eq!(
+        parameters_and_distances(&stored.script).1,
+        ["wall_Side * 2"]
+    );
+
+    // Without the rest of the design, a part keeps the names that were worked out from all of it.
+    let known = solidcraft_emit::parameter_names(&model);
+    model["assembly"]["documents"]["c1"] = json!({"source": {"document": "Plate"}});
+    let bare = solidcraft_emit::with_parameter_names(model, &known);
+    let again = solidcraft_emit::emit_alone(&bare, &Default::default(), "c2").unwrap();
+    assert_eq!(again.script, alone.script);
+}
+
+#[test]
+fn what_is_said_about_a_shared_parameter_is_said_once() {
+    let parameters = |width: &str, value: f64| {
+        json!([
+            parameter("width", "user", width, "mm", value),
+            parameter("turns", "user", &format!("log({value})"), "", value.log10()),
+            parameter("min", "user", "2 mm", "mm", 2.0),
+        ])
+    };
+    let part = |design: &str, width: &str, value: f64| {
+        formula_part(design, "width / 4", value / 4.0, &parameters(width, value))
+    };
+    let emitted = emit(&assembly_of(&[
+        part("Top v2", "40 mm", 40.0),
+        part("Top v2", "40 mm", 40.0),
+        part("Lid", "80 mm", 80.0),
+    ]))
+    .unwrap();
+    assert_eq!(
+        emitted.warnings,
+        [
+            "parameter min: SolidCraft reserves this name; left out",
+            "parameter turns: expression \"log(40)\" is not portable; used its value",
+            "parameter turns_Lid: expression \"log(80)\" is not portable; used its value",
+        ]
+    );
+}
+
+#[test]
+fn a_parameter_and_a_sketch_with_one_name_stay_apart() {
+    let mut part = formula_part("Top", "wall * 2", 10.0, &plate_parameters("40 mm", 40.0));
+    for item in part["timeline"].as_array_mut().unwrap() {
+        if item["kind"] == "sketch" {
+            item["name"] = json!("wall");
+        }
+    }
+    let emitted = emit(&assembly_of(&[part.clone(), part])).unwrap();
+    let (names, distances) = parameters_and_distances(&emitted.script);
+    assert_eq!(names, ["width", "spare", "wall"]);
+    assert_eq!(distances, ["wall * 2", "wall * 2"]);
+    let sketches: Vec<Value> = commands_named(&emitted.script, "sketch.create")
+        .iter()
+        .map(|params| params["name"].clone())
+        .collect();
+    assert_eq!(sketches, ["wall__component_1", "wall__component_2"]);
+    for (extrude, sketch) in commands_named(&emitted.script, "solid.extrude")
+        .iter()
+        .zip(&sketches)
+    {
+        assert_eq!(&extrude["sketch"], sketch);
+    }
 }
 
 #[test]
@@ -2057,6 +3140,27 @@ fn sheet_flange_corner_passes_a_trim_to_bend_notch_through() {
         .unwrap();
     assert_eq!(edge["params"]["corner_relief_shape"], json!("notch"));
     assert_eq!(edge["params"]["corner_relief"], json!(3.0));
+}
+
+#[test]
+fn sheet_flange_corner_passes_a_measured_square_relief_through() {
+    // Thickness 2 and inner radius 2: the bend zone is 4 mm.
+    for (size, kept) in [(8.0, true), (4.0, true), (3.0, false)] {
+        let mut model = read(repo_root().join("tests/models/sheet_flange_corner.json"));
+        let last = model["timeline"].as_array().unwrap().len() - 1;
+        let parameters = &mut model["timeline"][last]["parameters"];
+        parameters["position"] = json!("inside");
+        parameters["corner_relief_shape"] = json!("rectangular");
+        parameters["corner_relief"] = json!(size);
+        let emitted = emit(&model).unwrap();
+        let flanges = sheet_commands(&emitted.script, "sheet.flange");
+        let edge = flanges.iter().find(|p| p["type"] == "edge");
+        assert_eq!(edge.is_some(), kept, "{size}: {:?}", emitted.warnings);
+        if let Some(edge) = edge {
+            assert_eq!(edge["corner_relief_shape"], json!("rectangular"));
+            assert_eq!(edge["corner_relief"], json!(size));
+        }
+    }
 }
 
 #[test]
@@ -2211,7 +3315,29 @@ fn placement_visibility_records_build_results_for_top_level_and_nested_parts() {
     model["assembly"]["occurrences"][1]["visible"] = json!(true);
     model["assembly"]["documents"]["block"]["bodies"][0]["visible"] = json!(false);
     let emitted = emit(&model).unwrap();
+    // A copy's body is hidden by the name SolidCraft shows, so one build is enough.
     assert!(emitted.script.get("occurrence_visibility").is_none());
+    let hides = visibility_commands(&emitted.script);
+    assert!(hides.iter().any(|hide| hide["params"]["items"][0]
+        .as_str()
+        .is_some_and(|name| name.ends_with(" (box:2)"))));
+
+    // With a slash in a part's name, SolidCraft names the bodies of copies after their placement.
+    model["assembly"]["documents"]["block"]["source"]["document"] = json!("1/4 box");
+    let emitted = emit(&model).unwrap();
+    let visibility = &emitted.script["occurrence_visibility"];
+    assert!(visibility["placements"].as_array().unwrap().is_empty());
+    let hides = visibility["body_hides"].as_array().unwrap();
+    assert!(hides.len() > 1 && hides[0].get("placement").is_none());
+    for hide in &hides[1..] {
+        let index = hide["placement"].as_u64().unwrap() as usize;
+        assert_eq!(
+            emitted.script["commands"][index]["command"],
+            "occurrence.copy"
+        );
+        assert_eq!(hide["params"]["items"], hides[0]["params"]["items"]);
+        assert!(hide.get("occurrence").is_none());
+    }
     assert!(!visibility_commands(&emitted.script).is_empty());
 }
 
@@ -2274,4 +3400,464 @@ fn hidden_stored_placement_without_addressable_bodies_has_no_manual_hide_note() 
 #[test]
 fn extrude_object_offset_matches_golden() {
     check("extrude_object_offset");
+}
+
+/// A wedge of 16000 mm3 with a slanted top, and a post of 10 x 10 mm that goes down to that top and
+/// 5 mm up from its sketch: 100 * (32.5 + 5) = 3750 mm3 more.
+#[test]
+fn extrude_to_slanted_face_and_distance_matches_golden() {
+    check("extrude_to_slanted_face_and_distance");
+}
+
+#[test]
+fn surface_steps_match_goldens() {
+    for name in [
+        "surface_extrude",
+        "surface_revolve",
+        "surface_patch",
+        "surface_stitch",
+        "surface_trim",
+        "surface_extend",
+        "surface_offset",
+    ] {
+        check(name);
+    }
+}
+
+#[test]
+fn a_surface_step_on_an_unnamed_body_is_refused() {
+    for name in ["surface_stitch", "surface_trim", "surface_extend"] {
+        let mut model = read(repo_root().join(format!("tests/models/{name}.json")));
+        let step = model["timeline"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        if name == "surface_stitch" {
+            step["bodies"][1] = json!("Elsewhere");
+        } else {
+            step["body"] = json!("Elsewhere");
+        }
+        let emitted = emit(&model).unwrap();
+        assert!(
+            emitted
+                .warnings
+                .iter()
+                .any(|note| note.contains("no exported step names its body Elsewhere")),
+            "{name}: {:?}",
+            emitted.warnings
+        );
+    }
+}
+
+#[test]
+fn a_trim_by_sketch_curves_names_its_sketch() {
+    let mut model = read(repo_root().join("tests/models/surface_trim.json"));
+    let step = &mut model["timeline"][2];
+    step.as_object_mut().unwrap().remove("plane");
+    step["curves"] = json!({"sketch": "t1", "curves": ["l1"]});
+    let emitted = emit(&model).unwrap();
+    let trims = commands_named(&emitted.script, "surface.trim");
+    assert_eq!(trims.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(
+        trims[0]["curves"],
+        json!({"sketch": "Sketch1", "curves": ["l1"]})
+    );
+    assert!(trims[0].get("plane").is_none());
+}
+
+#[test]
+fn a_trim_by_a_surface_body_names_it() {
+    let mut model = read(repo_root().join("tests/models/surface_trim.json"));
+    let mut tool = model["timeline"][1].clone();
+    tool["id"] = json!("t9");
+    tool["name"] = json!("Extrude2");
+    tool["body_name"] = json!("Tool");
+    model["timeline"].as_array_mut().unwrap().insert(2, tool);
+    let step = &mut model["timeline"][3];
+    step.as_object_mut().unwrap().remove("plane");
+    step["tool"] = json!({"body": "Tool"});
+    let emitted = emit(&model).unwrap();
+    let trims = commands_named(&emitted.script, "surface.trim");
+    assert_eq!(trims.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(trims[0]["tool"], json!({"body": "Tool"}));
+    model["timeline"][3]["tool"] = json!({"body": "Elsewhere"});
+    let emitted = emit(&model).unwrap();
+    assert!(commands_named(&emitted.script, "surface.trim").is_empty());
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|note| note.contains("no exported step names its tool Elsewhere")));
+}
+
+#[test]
+fn a_tangent_extension_is_a_strip_square_to_its_edge() {
+    let mut model = read(repo_root().join("tests/models/surface_extend.json"));
+    let step = model["timeline"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    step["mode"] = json!("tangent");
+    let emitted = emit(&model).unwrap();
+    let steps = commands_named(&emitted.script, "surface.extend");
+    assert_eq!(steps.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(steps[0]["mode"], json!("law"));
+    assert_eq!(steps[0]["angle"].as_f64(), Some(0.0));
+    assert!(steps[0].get("neighbours").is_none());
+}
+
+/// A box named Body1, and a step on it.
+fn box_with(step: Value) -> Value {
+    let mut model = read(repo_root().join("tests/models/box.json"));
+    let steps = model["timeline"].as_array_mut().unwrap();
+    steps[1]["body_name"] = json!("Body1");
+    steps.push(step);
+    model
+}
+
+#[test]
+fn a_boundary_fill_joins_the_bodies_it_names() {
+    let step = json!({"id": "t3", "name": "Fill1", "kind": "boundary_fill", "suppressed": false,
+        "parameters": {"tools": ["Body1"], "planes": [{"origin": [10, 0, 0], "normal": [0.6, 0, 0.8]}],
+            "cells": [[5, 5, 15]], "remove_tools": false, "operation": "join",
+            "participants": ["Body1"]}});
+    let model = box_with(step);
+    let emitted = emit(&model).unwrap();
+    let fills = commands_named(&emitted.script, "solid.boundary_fill");
+    assert_eq!(fills.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(fills[0]["operation"], "join");
+    assert_eq!(fills[0]["participants"], json!(["Body1"]));
+    assert_eq!(fills[0]["planes"], json!(["Fill1 plane 1"]));
+    assert!(fills[0].get("body_name").is_none());
+    let planes = commands_named(&emitted.script, "construct.plane.offset");
+    assert_eq!(planes.len(), 1);
+    assert_eq!(planes[0]["name"], "Fill1 plane 1");
+    assert_eq!(planes[0]["base"]["normal"][2].as_f64(), Some(0.8));
+}
+
+#[test]
+fn a_boundary_fill_that_joins_no_named_body_is_refused() {
+    let step = json!({"id": "t3", "name": "Fill1", "kind": "boundary_fill", "suppressed": false,
+        "parameters": {"tools": ["Body1"], "planes": [], "cells": [[5, 5, 5]], "remove_tools": false,
+            "operation": "cut", "participants": []}});
+    let model = box_with(step);
+    let emitted = emit(&model).unwrap();
+    assert!(commands_named(&emitted.script, "solid.boundary_fill").is_empty());
+    assert!(emitted
+        .warnings
+        .iter()
+        .any(|note| note.contains("names the bodies it joins or cuts")));
+}
+
+#[test]
+fn a_face_split_along_a_sketch_joins_the_curves_that_meet() {
+    let step = json!({"id": "t3", "name": "Division", "kind": "split_face", "suppressed": false,
+        "body": "Body1", "faces": [[20, 15, 10]], "sketch": "t1", "loops": true});
+    let model = box_with(step);
+    let emitted = emit(&model).unwrap();
+    let splits = commands_named(&emitted.script, "solid.split_face");
+    assert_eq!(splits.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(splits[0]["loops"], true);
+    assert_eq!(splits[0]["sketch"], "Sketch1");
+}
+
+/// The model of `surface_offset` with a change to one row, and the commands and notes it gives.
+fn offset_with(row: usize, change: impl Fn(&mut Value)) -> solidcraft_emit::Emitted {
+    let mut model = read(repo_root().join("tests/models/surface_offset.json"));
+    change(&mut model["timeline"][row]);
+    emit(&model).unwrap()
+}
+
+fn says(emitted: &solidcraft_emit::Emitted, words: &str) -> bool {
+    emitted.warnings.iter().any(|note| note.contains(words))
+}
+
+#[test]
+fn an_offset_into_the_solid_has_a_negative_distance() {
+    let emitted = offset_with(2, |row| row["distance_mm"] = json!(-5));
+    let offsets = commands_named(&emitted.script, "surface.offset");
+    assert_eq!(offsets.len(), 1, "{:?}", emitted.warnings);
+    assert_eq!(offsets[0]["distance"].as_f64(), Some(-5.0));
+}
+
+#[test]
+fn an_offset_of_an_unnamed_body_is_refused() {
+    let emitted = offset_with(2, |row| row["body"] = json!("Elsewhere"));
+    assert!(
+        says(&emitted, "no exported step names its body Elsewhere"),
+        "{:?}",
+        emitted.warnings
+    );
+}
+
+#[test]
+fn an_extrude_up_to_a_surface_that_no_step_names_is_refused() {
+    let emitted = offset_with(4, |row| row["extent"]["body"] = json!("Elsewhere"));
+    assert!(
+        says(
+            &emitted,
+            "no exported step names Elsewhere, the surface it ends at"
+        ),
+        "{:?}",
+        emitted.warnings
+    );
+}
+
+#[test]
+fn one_of_two_sides_ends_at_the_surface() {
+    let emitted = offset_with(4, |row| row["extent"]["distance2_mm"] = json!(5));
+    let extrudes = commands_named(&emitted.script, "solid.extrude");
+    assert_eq!(extrudes.len(), 2, "{:?}", emitted.warnings);
+    assert_eq!(extrudes[1]["distance2"].as_f64(), Some(5.0));
+    assert_eq!(extrudes[1]["extend_to_face"], json!(true));
+    assert!(extrudes[1].get("direction").is_none());
+}
+
+#[test]
+fn a_trim_names_the_surface_that_cuts() {
+    let trim = |tool: Value| {
+        json!({"id": "t5", "name": "Trim1", "kind": "surface_trim", "suppressed": false,
+            "body": "Sheet", "keep": [[5, 5, 15]], "tool": tool})
+    };
+    // With a point, one face cuts, extended. Without one, the whole body cuts as it is.
+    for tool in [
+        json!({"body": "Block", "point": [20, 15, 10]}),
+        json!({"body": "Block"}),
+    ] {
+        let emitted = offset_with(4, |row| *row = trim(tool.clone()));
+        let trims = commands_named(&emitted.script, "surface.trim");
+        assert_eq!(trims.len(), 1, "{:?}", emitted.warnings);
+        assert_eq!(trims[0]["tool"], normalize_numbers(&tool));
+        assert!(trims[0].get("plane").is_none());
+    }
+    let emitted = offset_with(4, |row| *row = trim(json!({"body": "Elsewhere"})));
+    assert!(commands_named(&emitted.script, "surface.trim").is_empty());
+    assert!(says(&emitted, "Elsewhere"), "{:?}", emitted.warnings);
+}
+
+fn hidden_sketch_box() -> Value {
+    let mut part = read(repo_root().join("tests/models/box.json"));
+    part["timeline"][0]["visible"] = json!(false);
+    part
+}
+
+#[test]
+fn a_sketch_that_the_design_hides_is_hidden() {
+    let emitted = emit(&hidden_sketch_box()).unwrap();
+    assert_eq!(emitted.hidden_sketches, ["Sketch1"]);
+    assert_eq!(
+        visibility_commands(&emitted.script),
+        [&json!({"command":"browser.visibility",
+            "params":{"items":["Sketch1"],"visible":false}})]
+    );
+    // A model that says nothing about it keeps what SolidCraft does.
+    let plain = emit(&read(repo_root().join("tests/models/box.json"))).unwrap();
+    assert!(plain.hidden_sketches.is_empty());
+    assert!(visibility_commands(&plain.script).is_empty());
+}
+
+#[test]
+fn a_hidden_sketch_of_a_part_is_hidden_once_for_all_its_placements() {
+    let placed = |name: &str, x: f64| {
+        json!({"name":name, "document":"box", "visible":true, "grounded":false,
+            "matrix_mm":[1,0,0,x, 0,1,0,0, 0,0,1,0]})
+    };
+    let model = json!({"schema":solidcraft_emit::MODEL_SCHEMA,"assembly":{
+        "documents":{"box":hidden_sketch_box()},
+        "occurrences":[placed("box:1", 0.0), placed("box:2", 100.0)]
+    }});
+    let emitted = emit(&model).unwrap();
+    assert_eq!(
+        visibility_commands(&emitted.script),
+        [&json!({"command":"browser.visibility",
+            "params":{"items":["Sketch1 (box)"],"visible":false}})]
+    );
+}
+
+#[test]
+fn a_part_hidden_in_every_placement_shows_no_sketch() {
+    let placed = |name: &str, visible: bool| {
+        json!({"name":name, "document":"box", "visible":visible, "grounded":false,
+            "matrix_mm":[1,0,0,0, 0,1,0,0, 0,0,1,0]})
+    };
+    let sketches = |second: bool| {
+        let model = json!({"schema":solidcraft_emit::MODEL_SCHEMA,"assembly":{
+            "documents":{"box":read(repo_root().join("tests/models/box.json"))},
+            "occurrences":[placed("box:1", false), placed("box:2", second)]
+        }});
+        visibility_commands(&emit(&model).unwrap().script)
+            .iter()
+            .filter(|command| command["params"]["items"] == json!(["Sketch1 (box)"]))
+            .count()
+    };
+    assert_eq!(sketches(false), 1);
+    // The copies share the sketch, so one that shows keeps it.
+    assert_eq!(sketches(true), 0);
+}
+
+#[test]
+fn a_hidden_sketch_stays_hidden_when_placements_are_hidden_after_the_build() {
+    let placed = |name: &str, visible: bool| {
+        json!({"name":name, "document":"box", "visible":visible, "grounded":false,
+            "matrix_mm":[1,0,0,0, 0,1,0,0, 0,0,1,0]})
+    };
+    let model = json!({"schema":solidcraft_emit::MODEL_SCHEMA,"assembly":{
+        "documents":{"box":hidden_sketch_box()},
+        "occurrences":[placed("box:1", true), placed("box:2", false)]
+    }});
+    let script = emit(&model).unwrap().script;
+    // The add-in builds without the commands from `fallback_start` to `fallback_end`.
+    let start = script["occurrence_visibility"]["fallback_start"]
+        .as_u64()
+        .unwrap() as usize;
+    assert!(script["commands"].as_array().unwrap()[..start]
+        .iter()
+        .any(|command| command["command"] == "browser.visibility"
+            && command["params"]["items"] == json!(["Sketch1 (box)"])));
+}
+
+#[test]
+fn a_hidden_sketch_gives_up_the_name_of_a_body() {
+    let mut part = hidden_sketch_box();
+    part["timeline"][0]["name"] = json!("Body1");
+    let emitted = emit(&part).unwrap();
+    assert_eq!(emitted.hidden_sketches, ["Body1 2"]);
+    assert_eq!(
+        visibility_commands(&emitted.script)[0]["params"],
+        json!({"items":["Body1 2"],"visible":false})
+    );
+}
+
+/// A block that is extruded, rounded, and drawn on again, with its finished shape beside it.
+/// `stop` is the step the part keeps its history up to.
+fn block_with_history(stop: &str) -> Value {
+    let stored = read(repo_root().join("tests/models/base_step.json"))["timeline"][0].clone();
+    json!({"schema": "dutchman-export.model/1", "source": {"document": "Block"},
+        "bodies": [{"name": "Seed"}], "stored": stored, "keep_before": stop, "timeline": [
+        {"kind":"sketch", "id":"s", "name":"Outline", "plane":{"standard":"XY"}},
+        {"kind":"extrude", "name":"Raise", "sketch":"s", "body_name":"Seed",
+         "extent":{"type":"distance", "distance_mm":7}},
+        {"kind":"fillet", "name":"Round",
+         "edge_sets":[{"radius_mm":2, "edges":[{"point":[0,0,3]}]}]},
+        {"kind":"sketch", "id":"t", "name":"Later", "plane":{"standard":"XY"}}
+    ]})
+}
+
+fn ids(script: &Value) -> Vec<&str> {
+    script["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|command| command["command"].as_str())
+        .filter(|id| !id.starts_with("component.") && *id != "appearance.assign")
+        .collect()
+}
+
+fn as_stored(model: &Value) -> solidcraft_emit::Emitted {
+    let forced = [(
+        solidcraft_emit::SINGLE_PART.to_string(),
+        "no round".to_string(),
+    )];
+    solidcraft_emit::emit_with(model, &forced.into_iter().collect()).unwrap()
+}
+
+#[test]
+fn a_stored_part_keeps_its_sketches_and_the_steps_before_the_stop() {
+    let emitted = as_stored(&block_with_history("Round"));
+    assert_eq!(
+        ids(&emitted.script),
+        [
+            "sketch.create",
+            "sketch.finish",
+            "solid.extrude",
+            "sketch.create",
+            "sketch.finish",
+            "solid.remove",
+            "file.insert_step"
+        ]
+    );
+    assert_eq!(
+        commands_named(&emitted.script, "solid.remove")[0]["bodies"],
+        json!(["Seed"])
+    );
+    assert_eq!(emitted.sidecars.len(), 1);
+    assert_eq!(emitted.stored[0].reason, "no round");
+    let note = &emitted.warnings[0];
+    assert!(note.contains("Its sketches (2)"), "{note}");
+    assert!(note.contains("these steps: Raise."), "{note}");
+    assert!(note.contains("replaces what they made"), "{note}");
+}
+
+#[test]
+fn a_stored_part_without_a_known_step_keeps_its_sketches_only() {
+    // Nothing is known about where it differs, or the steps before the stop can't be written.
+    let mut unreadable = block_with_history("Round");
+    unreadable["timeline"][1] = json!({"kind":"unsupported", "name":"Raise"});
+    for model in [
+        block_with_history(""),
+        block_with_history("Nowhere"),
+        unreadable,
+    ] {
+        let emitted = as_stored(&model);
+        assert_eq!(
+            ids(&emitted.script),
+            [
+                "sketch.create",
+                "sketch.finish",
+                "sketch.create",
+                "sketch.finish",
+                "file.insert_step"
+            ]
+        );
+        assert!(
+            !emitted.warnings[0].contains("these steps"),
+            "{:?}",
+            emitted.warnings
+        );
+    }
+    // Without the mark, the part is its stored shape alone, as before.
+    let mut plain = block_with_history("");
+    plain.as_object_mut().unwrap().remove("keep_before");
+    assert_eq!(ids(&as_stored(&plain).script), ["file.insert_step"]);
+}
+
+#[test]
+fn a_kept_step_is_found_by_the_name_an_assembly_gives_it() {
+    let emitted = as_stored(&block_with_history("Round (Block)"));
+    assert_eq!(commands_named(&emitted.script, "solid.extrude").len(), 1);
+    assert!(commands_named(&emitted.script, "solid.fillet").is_empty());
+}
+
+#[test]
+fn a_mirrored_stored_part_keeps_no_history() {
+    let mut model = mirrored_instances(UPRIGHT, MIRRORED);
+    let mut part = block_with_history("Round");
+    part["bodies"] = model["assembly"]["documents"]["block"]["bodies"].clone();
+    model["assembly"]["documents"]["block"] = part;
+    let forced = [("block".to_string(), "no round".to_string())];
+    let emitted = solidcraft_emit::emit_with(&model, &forced.into_iter().collect()).unwrap();
+    // The upright part keeps its history, and its mirror image is the stored shape alone.
+    assert_eq!(commands_named(&emitted.script, "solid.extrude").len(), 1);
+    assert_eq!(commands_named(&emitted.script, "solid.mirror").len(), 1);
+    assert_eq!(commands_named(&emitted.script, "file.insert_step").len(), 2);
+}
+
+#[test]
+fn regions_that_share_their_outer_curves_are_picked_by_their_points() {
+    // One other region has holes and no point, so the rest go by their curves.
+    let ring =
+        |points: [i32; 2]| json!({"loops":[{"curves":["a","b"], "outer":true}], "point": points});
+    let model = json!({"schema": "dutchman-export.model/1", "timeline": [
+        {"kind":"sketch", "id":"s", "name":"Sketch", "plane":{"standard":"XY"}},
+        {"kind":"extrude", "name":"Halves", "sketch":"s",
+         "profiles":[ring([1,3]), {"loops":[{"curves":["b","a"], "outer":true}], "point":[1,-3]},
+                     {"loops":[{"curves":["c"], "outer":true}, {"curves":["d"], "outer":false}]}],
+         "extent":{"type":"distance", "distance_mm":4}}
+    ]});
+    let params = &emit(&model).unwrap().script["commands"][2]["params"];
+    assert_eq!(params["profiles"][0], json!({"point":[1,3]}));
+    assert_eq!(params["profiles"][1], json!({"point":[1,-3]}));
+    assert!(params["profiles"][2].get("loops").is_some());
+    assert_eq!(params["exact_regions"], true);
 }
