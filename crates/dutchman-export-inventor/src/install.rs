@@ -37,7 +37,9 @@ fn default_addins_dir() -> Result<PathBuf, String> {
             .ok_or_else(|| "the APPDATA folder is not set".to_string())?;
         Ok(addins_in(
             Path::new(&appdata),
-            layout()["defaultVersion"].as_str().expect("default version"),
+            layout()["defaultVersion"]
+                .as_str()
+                .expect("default version"),
         ))
     } else {
         Err("Inventor runs on Windows only; pass --app-dir to choose a folder.".to_string())
