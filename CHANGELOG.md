@@ -4,6 +4,13 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Added
+- Install Dutchman Export for Inventor with a per-user Windows setup wizard, a license page, Dutchman artwork, and an entry in Installed apps with its version and size.
+- Choose Retry after closing Inventor during setup or removal; Cancel is selected by default, and Inventor is never ended for you.
+- Replace earlier add-in files and their manifest in one shared location, including installations from the source zip, while keeping settings, logs, and exports on an update. Updating to another supported Inventor year removes the earlier registered add-in files.
+- Remove the add-in and its export log through Installed apps while keeping exports, settings, and other add-ins.
+- Download the Windows setup beside the source zip, with both downloads covered by SHA256SUMS.
+
 ### Fixed
 - Keep steps whose new bodies reuse an existing name by giving the bodies numbered names until their own names are free; synchronize the shared schema and emitter.
 - Name the body that a shell or a thickened face works on, so it can't change another body that touches it. The step is refused when that body has no name in SolidCraft.

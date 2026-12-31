@@ -40,22 +40,18 @@ the reader and validator here do not use them yet.
 
 Made for **Inventor 2016**. The installer needs Windows PowerShell 4.0 or newer. It should also install on Inventor 2017 to 2024; a failed install changes nothing and says why. The SolidCraft app needs Windows 10 or newer. No SDK or extra package installation is needed.
 
-Download `dutchman-export-inventor-<version>-windows.zip` from Releases and extract it.
-Close Inventor and double-click **Install.bat** in the extracted folder. The window stays open with the result. If Windows shows "Open File - Security Warning", choose **Run**.
-To install an update, run it again: it replaces the earlier add-in and says "Replaced the earlier add-in".
+Download `dutchman-export-inventor-<version>-windows-setup.exe` from Releases and open it.
+Close Inventor when asked, then choose **Retry**. Setup installs for your account without
+administrator rights. It replaces an earlier add-in and its manifest and keeps your settings,
+logs, and exports. Start Inventor, then choose **Tools > Dutchman > Export to SolidCraft**.
 
-PowerShell fallback: open PowerShell in the extracted folder and run:
+Remove **Dutchman Export for Inventor** through **Settings > Apps > Installed apps**.
+The uninstaller removes the add-in and its export log and leaves your exports and settings.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
-
-The installer compiles the add-in and batch exporter against your own Inventor interop.
-The release contains source and the Rust module executable; it includes no Autodesk files.
-If automatic discovery chooses the wrong installation, pass `-InventorPath "C:\Program Files\Autodesk\Inventor 2022" -Version 2022`.
-The installer prints the per-user installation folder and uninstall instructions.
-Close Inventor before installing or uninstalling. If Inventor asks on first launch, allow the add-in in its Add-In Manager.
-Close Inventor first; the installer stops if it's open. A failed install says why and leaves everything as it was, including an earlier version of the add-in.
+The source zip remains available: extract it, close Inventor, and double-click **Install.bat**.
+Both installers compile the C# add-in against your own Inventor interop; no Autodesk files are
+included. See [installation](docs/install.md) for version selection and manual removal, and
+[Windows setup](docs/installers.md) for package details.
 
 ## Use
 

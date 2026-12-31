@@ -9,6 +9,12 @@ on:
       - 'scripts/install.ps1'
       - 'scripts/Install.bat'
       - 'scripts/tests/test-install.ps1'
+      - 'scripts/tests/test-setup.ps1'
+      - 'scripts/tests/test_installers.py'
+      - 'scripts/install-layout.json'
+      - 'scripts/installers/**'
+      - 'assets/installers/**'
+      - 'LICENSE'
       - 'addin/**'
       - 'crates/**'
       - 'release-notes/**'
@@ -38,13 +44,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/require-green-main.py
 
-  windows:
+  artwork:
     needs: green-main
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event_name == 'pull_request' && github.sha || inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Render all required installer pictures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin imagemagick fonts-liberation
+          python3 scripts/installers/artwork.py .lane/artwork
+          python3 -m unittest discover -s scripts/tests -p test_installers.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-artwork
+          path: .lane/artwork/*
+          if-no-files-found: error
+          include-hidden-files: true
+
+  windows:
+    needs: [green-main, artwork]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || inputs.tag || github.ref }}
+      - name: Check PowerShell syntax without running scripts
+        shell: powershell
+        run: |
+          Get-ChildItem scripts -Recurse -Filter *.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw "$($_.FullName): $($errors -join '; ')" }
+          }
       - name: Validate tag
         shell: pwsh
         env:
@@ -88,6 +125,9 @@ jobs:
           Copy-Item addin/dutchman-export-inventor.addin.template package/addin
           Copy-Item scripts/install.ps1 package/scripts
           Copy-Item scripts/install.ps1 package/install.ps1
+          Copy-Item scripts/install-layout.json package/install-layout.json
+          Copy-Item scripts/install-layout.json package/scripts/install-layout.json
+          Copy-Item scripts/installers package/scripts -Recurse
           Copy-Item scripts/Install.bat package/Install.bat
           Copy-Item README.md, LICENSE, CHANGELOG.md package
           Copy-Item target/release/*.exe package
@@ -99,7 +139,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
           try {
-            foreach ($required in @('Install.bat', 'install.ps1')) {
+            foreach ($required in @('Install.bat', 'install.ps1', 'install-layout.json')) {
               if ($archive.Entries.FullName -cnotcontains $required) { throw "Release zip is missing $required at its root" }
             }
           } finally { $archive.Dispose() }
@@ -113,14 +153,44 @@ jobs:
             $section = [regex]::Match($text, "(?ms)^## \[?v?$version\]?(?:[^\r\n]*)\r?\n(.*?)(?=^## |\z)")
             if (-not $section.Success) { $section = [regex]::Match($text, '(?ms)^## Unreleased\r?\n(.*?)(?=^## |\z)') }
             if (-not $section.Success) { throw 'No CHANGELOG section found' }
-            $install = '**Install.** Close Inventor, extract the Windows zip, and double-click **Install.bat**. The window stays open with the result. Run it again to replace an earlier preview. PowerShell fallback: run `powershell -ExecutionPolicy Bypass -File install.ps1` in the extracted folder.'
+            $install = '**Install.** Close Inventor and open the Windows setup executable. It installs for your account and replaces an earlier add-in. Start Inventor, then choose **Tools > Dutchman > Export to SolidCraft**. Remove it through **Settings > Apps > Installed apps**. The source zip with **Install.bat** remains available.'
             ($install + "`r`n`r`n" + $section.Groups[1].Value.Trim()) | Set-Content RELEASE_NOTES.md
           }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-artwork
+          path: .lane/artwork
+      - name: Compile the per-user Windows setup
+        shell: pwsh
+        run: |
+          ./scripts/installers/windows.ps1 -Version ($env:RELEASE_TAG.Substring(1)) -Payload package -Artwork .lane/artwork -Output .
+      - name: Check silent setup, replacement, and uninstall without Inventor
+        shell: powershell
+        run: |
+          $setup = (Get-Item dutchman-export-inventor-*-windows-setup.exe).FullName
+          ./scripts/tests/test-setup.ps1 -Installer $setup -Payload (Resolve-Path package).Path -Artwork .lane/artwork -Version ($env:RELEASE_TAG.Substring(1)) -Work .lane/setup-check
+      - name: Include both Windows downloads in SHA256SUMS
+        shell: pwsh
+        run: |
+          $assets = @(Get-Item dutchman-export-inventor-*-windows.zip) + @(Get-Item dutchman-export-inventor-*-windows-setup.exe)
+          if ($assets.Count -ne 2) { throw 'Expected one zip and one setup executable.' }
+          $assets | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content SHA256SUMS -Encoding ascii
+      - name: Save installer diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-checks
+          path: .lane/setup-check/*.log
+          if-no-files-found: ignore
+          include-hidden-files: true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-release
           path: |
             dutchman-export-inventor-*-windows.zip
+            dutchman-export-inventor-*-windows-setup.exe
             SHA256SUMS
             RELEASE_NOTES.md
           if-no-files-found: error
@@ -142,4 +212,4 @@ jobs:
         run: |
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md "${args[@]}" ./*.zip SHA256SUMS
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md "${args[@]}" ./*.zip ./*-windows-setup.exe SHA256SUMS
