@@ -1,10 +1,11 @@
 # Windows PowerShell 4.0 or newer; compile against the user's installed Inventor interop.
 # Builds into a temporary folder and moves into place only when everything succeeded.
-param([string]$InventorPath, [string]$Version)
+param([string]$InventorPath, [string]$Version, [string]$Record, [string]$PreviousRecord)
 $ErrorActionPreference = 'Stop'
 # Inventor 2025 and newer run add-ins on .NET 8; this add-in is built for .NET Framework.
-$firstVersion = 2016
-$lastVersion = 2024
+$layout = Get-Content (Join-Path $PSScriptRoot 'install-layout.json') -Raw | ConvertFrom-Json
+$firstVersion = $layout.firstVersion
+$lastVersion = $layout.lastVersion
 function Get-InventorVersion([string]$Path) {
     if ($Path -match 'Inventor (20\d\d)') { return [int]$Matches[1] }
     $exe = Join-Path $Path 'Bin\Inventor.exe'
@@ -12,7 +13,9 @@ function Get-InventorVersion([string]$Path) {
     return 0
 }
 $stage = $null
-$old = $null
+$backup = $null
+$installed = @()
+$saved = @()
 $replaced = $false
 try {
 # An open Inventor holds the old add-in's files, so nothing can be replaced safely.
@@ -56,7 +59,7 @@ $stdole = @('assembly\GAC_MSIL\stdole', 'assembly\GAC\stdole', 'Microsoft.NET\as
     Get-ChildItem (Join-Path $env:WINDIR $_) -Recurse -Filter stdole.dll -ErrorAction SilentlyContinue
 } | Select-Object -First 1 -ExpandProperty FullName
 if (-not $stdole) { throw 'stdole.dll not found in the Windows GAC. Repair the .NET Framework installation.' }
-$dest = Join-Path $env:APPDATA "Autodesk\Inventor $Version\Addins\DutchmanExport"
+$dest = Join-Path $env:APPDATA ($layout.addins.Replace('{version}', $Version).Replace('/', '\'))
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("DutchmanExport-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $stage | Out-Null
 $refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
@@ -71,33 +74,68 @@ $manifest = [xml](Get-Content (Join-Path $root 'addin\dutchman-export-inventor.a
 # The manifest names the final location; PowerShell 4 needs a plain string for an XmlNode value.
 $manifest.Addin.Assembly = [string](Join-Path $dest 'dutchman-export-inventor.dll')
 $manifest.Save([string](Join-Path $stage 'dutchman-export-inventor.addin'))
-Get-ChildItem (Join-Path $root '*.exe') | Copy-Item -Destination $stage -Force
-New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
-if (Test-Path $dest) {
-    # Keep the old add-in outside the Addins folder, which Inventor scans, until the new one is in place.
-    $keep = Join-Path $env:APPDATA 'Dutchman'
-    New-Item -ItemType Directory -Force $keep | Out-Null
-    $aside = Join-Path $keep ('previous-addin-' + [guid]::NewGuid().ToString('N'))
-    Move-Item $dest $aside
-    $old = $aside
-    $replaced = $true
+Copy-Item (Join-Path $root 'dutchman-export-inventor.exe') $stage -Force
+# Commit only our named files: Addins may hold other add-ins and user exports.
+# Check again after compilation, before touching an earlier installation.
+if (Get-Process -Name Inventor -ErrorAction SilentlyContinue) { throw 'Inventor is running. Close it, then run this again.' }
+New-Item -ItemType Directory -Force $dest | Out-Null
+$backup = Join-Path ([System.IO.Path]::GetTempPath()) ('DutchmanExport-backup-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $backup | Out-Null
+$previous = @($layout.files) + @($layout.files | ForEach-Object { Join-Path $layout.legacyFolder $_ })
+$locations = @($dest)
+if ($PreviousRecord -and (Test-Path $PreviousRecord)) {
+    $recordText = Get-Content $PreviousRecord -Raw
+    $match = [regex]::Match($recordText, '(?m)^Addins=([^\r\n]+)')
+    if ($match.Success) {
+        $oldAddins = $match.Groups[1].Value
+        $allowed = @($firstVersion..$lastVersion | ForEach-Object {
+            Join-Path $env:APPDATA ($layout.addins.Replace('{version}', [string]$_).Replace('/', '\'))
+        })
+        if (($allowed -contains $oldAddins) -and ($oldAddins -ne $dest)) { $locations += $oldAddins }
+    }
 }
-Move-Item $stage $dest
+foreach ($location in $locations) {
+    foreach ($name in $previous) {
+        $path = Join-Path $location $name
+        if (Test-Path $path) {
+            if (Test-Path $path -PathType Container) { throw "An add-in file path is a folder: $path. Move it aside, then try again." }
+            $aside = Join-Path $backup ([string]$saved.Count)
+            Move-Item $path $aside
+            $saved += @{ Path = $path; Backup = $aside }
+            $replaced = $true
+        }
+    }
+}
+foreach ($name in $layout.files) {
+    Move-Item (Join-Path $stage $name) (Join-Path $dest $name)
+    $installed += $name
+}
+if ($Record) {
+    # Inno Setup saves this location for removal, including a nondefault Inventor year.
+    "[Payload]`r`nAddins=$dest" | Set-Content $Record -Encoding Unicode
+}
+Remove-Item $stage -Recurse -Force
 $stage = $null
-if ($old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
-$old = $null
+Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
+$backup = $null
+$legacy = Join-Path $dest $layout.legacyFolder
+if ((Test-Path $legacy) -and -not (Get-ChildItem $legacy -Force)) { Remove-Item $legacy -Force -ErrorAction SilentlyContinue }
 if ($replaced) { Write-Output "Replaced the earlier add-in and batch exporter in $dest" }
 else { Write-Output "Installed add-in and batch exporter to $dest" }
-Write-Output "To uninstall: close Inventor and remove $dest (the export log is %APPDATA%\Dutchman\export-inventor.log)"
+Write-Output "To uninstall: close Inventor and remove only these files from ${dest}:"
+$layout.files | ForEach-Object { Write-Output "  $_" }
 exit 0
 } catch {
     $problem = $_.Exception.Message
-    if ($old -and (Test-Path $old)) {
-        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue }
-        try { Move-Item $old $dest } catch { $problem += " Your earlier add-in is in $old; move it back to $dest." }
+    if ($backup -and (Test-Path $backup)) {
+        foreach ($name in $installed) { Remove-Item (Join-Path $dest $name) -Force -ErrorAction SilentlyContinue }
+        try {
+            foreach ($file in $saved) { Move-Item $file.Backup $file.Path }
+            Remove-Item $backup -Recurse -Force
+        } catch { $problem += " Your earlier add-in files are in $backup; restore them to $dest." }
     }
     if ($stage -and (Test-Path $stage)) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host "Install failed: $problem" -ForegroundColor Red
-    Write-Host 'Nothing was changed.'
+    Write-Host 'No new add-in was installed.'
     exit 1
 }

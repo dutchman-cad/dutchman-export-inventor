@@ -1,0 +1,18 @@
+{
+  "addins": "Autodesk/Inventor {version}/Addins",
+  "defaultVersion": "2016",
+  "firstVersion": 2016,
+  "lastVersion": 2024,
+  "legacyFolder": "DutchmanExport",
+  "files": [
+    "dutchman-export-inventor.dll",
+    "dutchman-export-inventor.addin",
+    "dutchman-export-inventor-batch.exe",
+    "dutchman-export-inventor.exe"
+  ],
+  "stateFolder": "Dutchman",
+  "stateFiles": [
+    "export-inventor.log"
+  ],
+  "supportFolder": "DutchmanExportInventorInstaller"
+}

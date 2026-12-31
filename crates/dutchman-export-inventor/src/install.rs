@@ -16,14 +16,29 @@ const FILES: [&str; 3] = [
     "dutchman-export-inventor-batch.exe",
 ];
 
+// Shared with the source installer and Inno Setup packaging.
+fn layout() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../scripts/install-layout.json"))
+        .expect("the installation layout is valid JSON")
+}
+
+fn addins_in(appdata: &Path, version: &str) -> PathBuf {
+    let layout = layout();
+    let relative = layout["addins"].as_str().expect("addins path");
+    relative
+        .replace("{version}", version)
+        .split('/')
+        .fold(appdata.to_path_buf(), |path, part| path.join(part))
+}
+
 fn default_addins_dir() -> Result<PathBuf, String> {
     if cfg!(target_os = "windows") {
         let appdata = std::env::var_os("APPDATA")
             .ok_or_else(|| "the APPDATA folder is not set".to_string())?;
-        Ok(PathBuf::from(appdata)
-            .join("Autodesk")
-            .join("Inventor 2016")
-            .join("Addins"))
+        Ok(addins_in(
+            Path::new(&appdata),
+            layout()["defaultVersion"].as_str().expect("default version"),
+        ))
     } else {
         Err("Inventor runs on Windows only; pass --app-dir to choose a folder.".to_string())
     }
@@ -120,6 +135,20 @@ pub fn install_addin(app_dir: Option<&Path>) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installers_share_the_existing_per_user_location() {
+        assert_eq!(
+            addins_in(Path::new("profile"), "2016"),
+            Path::new("profile")
+                .join("Autodesk")
+                .join("Inventor 2016")
+                .join("Addins")
+        );
+        assert_eq!(layout()["files"][0], FILES[0]);
+        assert_eq!(layout()["files"][1], FILES[1]);
+        assert_eq!(layout()["files"][2], FILES[2]);
+    }
 
     #[test]
     fn the_assembly_path_is_rewritten() {
