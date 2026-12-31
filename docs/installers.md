@@ -15,7 +15,7 @@ or supported Inventor installation stops setup with an explanation. Setup does n
 names, legacy subfolder, and log location. The Rust command embeds it, PowerShell reads it, and
 `scripts/installers/windows.ps1` generates the Inno removal entries from it. Only named files
 are removed. Unknown files and exports survive updates, migration, and removal. Settings and
-logs survive updates; removal deletes the export log but keeps settings.
+logs survive updates; removal deletes the export log and the switch for new versions, and keeps exports.
 
 Setup keeps its icon, removal record, and uninstaller under
 `%LOCALAPPDATA%\DutchmanExportInventorInstaller`. The record identifies the Inventor year actually

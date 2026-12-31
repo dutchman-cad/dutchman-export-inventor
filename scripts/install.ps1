@@ -62,7 +62,7 @@ if (-not $stdole) { throw 'stdole.dll not found in the Windows GAC. Repair the .
 $dest = Join-Path $env:APPDATA ($layout.addins.Replace('{version}', $Version).Replace('/', '\'))
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("DutchmanExport-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $stage | Out-Null
-$refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
+$refs = @("/r:$interop", "/r:$stdole", '/r:System.dll', '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll', '/r:System.Web.Extensions.dll')
 $sources = @(Get-ChildItem (Join-Path $root 'addin\core\*.cs'), (Join-Path $root 'addin\inventor\*.cs') | ForEach-Object { $_.FullName })
 $dll = Join-Path $stage 'dutchman-export-inventor.dll'
 & $csc /nologo /langversion:5 /target:library "/out:$dll" $refs $sources

@@ -5,7 +5,7 @@ using Dutchman.Export;
 namespace Dutchman.Export.Tests
 {
     /// <summary>A tiny test runner, so CI and the Windows test machine need no test framework.</summary>
-    public static class Program
+    public static partial class Program
     {
         public sealed class SetbackChamfer { public double SetbackDistance { get { return 0.2; } } }
         public sealed class NoSetbackChamfer { public double SetbackDistance { get { return 0; } } }
@@ -1589,6 +1589,8 @@ namespace Dutchman.Export.Tests
             AssemblyPlacementTests();
             FlexiblePlacementTests();
             ConstraintMapperTests();
+            NewVersionTests();
+            CommandIconTests();
             AssemblyJointTests();
             StoredBodyTransferTests();
             StoredShapeTests();

@@ -8,6 +8,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\inventor\CommandIcon.cs" Link="CommandIcon.cs" />
+    <Compile Include="..\inventor\InventorTheme.cs" Link="InventorTheme.cs" />
+    <Compile Include="..\inventor\ReleaseWindow.cs" Link="ReleaseWindow.cs" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
     <Compile Include="..\inventor\FlexiblePlacement.cs" Link="FlexiblePlacement.cs" />
     <Compile Include="..\inventor\StoredBodyTransfer.cs" Link="StoredBodyTransfer.cs" />
     <Reference Include="Microsoft.CSharp" />

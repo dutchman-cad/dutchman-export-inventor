@@ -141,8 +141,17 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build the logic project (no Inventor needed)
         run: dotnet build addin/core/DutchmanExport.Core.csproj -c Release
-      - name: Unit tests
+      - name: Release checks, state, theme, icons, and model logic
         run: dotnet run --project addin/tests/DutchmanExport.Tests.csproj -c Release
+      - name: Check PowerShell syntax without Inventor
+        shell: pwsh
+        run: |
+          foreach ($path in @('addin/build.ps1', 'scripts/install.ps1', 'scripts/tests/test-install.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors) { throw ($errors | Out-String) }
+          }
 
   shared-parts:
     name: Shared schema and emit match the Fusion exporter

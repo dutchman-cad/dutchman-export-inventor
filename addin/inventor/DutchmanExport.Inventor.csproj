@@ -13,6 +13,7 @@
     <InventorInterop Condition="'$(InventorInterop)' == ''">C:\Program Files\Autodesk\Inventor 2016\Bin\Public Assemblies\Autodesk.Inventor.Interop.dll</InventorInterop>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
     <Compile Include="*.cs" />
     <Compile Include="..\core\*.cs" />
     <Reference Include="Autodesk.Inventor.Interop">
