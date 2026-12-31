@@ -12,7 +12,9 @@
   ],
   "stateFolder": "Dutchman",
   "stateFiles": [
-    "export-inventor.log"
+    "export-inventor.log",
+    "export-inventor-new-version.json",
+    "export-inventor-new-version.json.lock"
   ],
   "supportFolder": "DutchmanExportInventorInstaller"
 }

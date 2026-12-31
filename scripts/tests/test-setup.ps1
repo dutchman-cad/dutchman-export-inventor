@@ -64,6 +64,7 @@ New-Item -ItemType Directory -Force $addins | Out-Null
 $state = Join-Path $env:APPDATA $layout.stateFolder
 New-Item -ItemType Directory -Force $state | Out-Null
 'keep on update' | Set-Content (Join-Path $state 'export-inventor.log')
+'{"enabled":false}' | Set-Content (Join-Path $state 'export-inventor-new-version.json')
 'keep settings' | Set-Content (Join-Path $state 'settings.json')
 'keep export' | Set-Content (Join-Path $addins 'keep.sc')
 'other add-in' | Set-Content (Join-Path $addins 'other.addin')
@@ -90,6 +91,7 @@ function Uninstall {
         if (Test-Path (Join-Path $addins $name)) { throw "Uninstall left $name" }
     }
     if (Test-Path (Join-Path $state 'export-inventor.log')) { throw 'Uninstall left the log.' }
+    if (Test-Path (Join-Path $state 'export-inventor-new-version.json')) { throw 'Uninstall left the new-version switch.' }
     foreach ($path in @((Join-Path $state 'settings.json'), (Join-Path $addins 'keep.sc'), (Join-Path $addins 'other.addin'))) {
         if (-not (Test-Path $path)) { throw "Uninstall removed user data: $path" }
     }

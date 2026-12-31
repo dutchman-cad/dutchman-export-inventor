@@ -29,6 +29,11 @@ try {
     if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Installed add-in and batch exporter' -or $said -match 'Replaced the earlier') {
         throw "First install failed: $said"
     }
+    $settings = Join-Path $env:APPDATA 'Dutchman\export-inventor-new-version.json'
+    $log = Join-Path $env:APPDATA 'Dutchman\export-inventor.log'
+    New-Item -ItemType Directory -Force (Split-Path $settings -Parent) | Out-Null
+    '{"enabled":false}' | Set-Content $settings
+    'earlier export log' | Set-Content $log
     'user export' | Set-Content (Join-Path $dest 'keep.sc')
     'updated module' | Set-Content (Join-Path $root 'dutchman-export-inventor.exe')
     $said = & powershell -ExecutionPolicy Bypass -File "$root\install.ps1" -InventorPath $inventor 2>&1 | Out-String
@@ -40,6 +45,8 @@ try {
     foreach ($file in @('dutchman-export-inventor.dll', 'dutchman-export-inventor-batch.exe', 'dutchman-export-inventor.addin')) {
         if (-not (Test-Path (Join-Path $dest $file))) { throw "Missing installed file: $file" }
     }
+    if ((Get-Content $settings -Raw).Trim() -ne '{"enabled":false}') { throw 'Replacement changed the new-version preference' }
+    if ((Get-Content $log -Raw).Trim() -ne 'earlier export log') { throw 'Replacement changed the export log' }
     # A failed compiler must leave every earlier file and manifest byte-for-byte intact.
     $before = @{}
     Get-ChildItem $dest -File | ForEach-Object { $before[$_.Name] = (Get-FileHash $_.FullName).Hash }
@@ -61,7 +68,6 @@ try {
     }
     $global:LASTEXITCODE = 0
     Write-Output 'First install, replacement, compilation refusal, and rollback passed.'
-
 } finally {
     $env:APPDATA = $originalAppData
     Remove-Item $fixture -Recurse -Force

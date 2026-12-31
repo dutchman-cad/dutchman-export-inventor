@@ -8,8 +8,12 @@ All notable changes to this project are listed here.
 - Install Dutchman Export for Inventor with a per-user Windows setup wizard, a license page, Dutchman artwork, and an entry in Installed apps with its version and size.
 - Choose Retry after closing Inventor during setup or removal; Cancel is selected by default, and Inventor is never ended for you.
 - Replace earlier add-in files and their manifest in one shared location, including installations from the source zip, while keeping settings, logs, and exports on an update. Updating to another supported Inventor year removes the earlier registered add-in files.
-- Remove the add-in and its export log through Installed apps while keeping exports, settings, and other add-ins.
+- Remove the add-in, its export log, and its switch for new versions through Installed apps while keeping exports and other add-ins.
 - Download the Windows setup beside the source zip, with both downloads covered by SHA256SUMS.
+- Add **About Dutchman Export...** beside the export button, with the installed version, Apache-2.0 license, credits, privacy statement, and a remembered daily new-version switch.
+- Show a newer release in About and the export result with **Open release page**; ask in the background at most once a day, stay silent on connection failures, and offer previews only to preview installs.
+- Give the export and About buttons Dutchman sail icons in light and dark variants at 16 and 32 pixels, following the active UI theme where Inventor exposes it.
+- Keep the new-version preference and export log when replacing the per-user add-in, without administrator rights.
 
 ### Fixed
 - Keep steps whose new bodies reuse an existing name by giving the bodies numbered names until their own names are free; synchronize the shared schema and emitter.

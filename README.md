@@ -46,12 +46,13 @@ administrator rights. It replaces an earlier add-in and its manifest and keeps y
 logs, and exports. Start Inventor, then choose **Tools > Dutchman > Export to SolidCraft**.
 
 Remove **Dutchman Export for Inventor** through **Settings > Apps > Installed apps**.
-The uninstaller removes the add-in and its export log and leaves your exports and settings.
+The uninstaller removes the add-in, its export log, and its switch for new versions, and leaves your exports.
 
 The source zip remains available: extract it, close Inventor, and double-click **Install.bat**.
 Both installers compile the C# add-in against your own Inventor interop; no Autodesk files are
 included. See [installation](docs/install.md) for version selection and manual removal, and
 [Windows setup](docs/installers.md) for package details.
+Close Inventor first. If Inventor asks on the first start, allow the add-in in its Add-In Manager.
 
 ## Use
 
@@ -68,6 +69,28 @@ included. See [installation](docs/install.md) for version selection and manual r
    to choose one yourself. Without SolidCraft, build the script later with
    `solidcraft-cli run part.solidcraft.json --save part.sc`.
 
+Beside the export button, **About Dutchman Export...** shows the installed version,
+Apache-2.0 license, credits, and the daily new-version switch. The switch is on by
+default and is remembered for your Windows account. Your designs never leave this
+computer. When enabled, the add-in asks GitHub for the newest release at most once
+a day using one request bearing the add-in's fixed name; GitHub receives the
+connection's IP address but no design data, file, user, or computer names.
+
+The question runs in the background with a three-second time limit. It starts only
+with an interactive export or when About opens. An unavailable connection stays
+silent. A newer version appears as one line in About and in the export result,
+with **Open release page** beside it. Opening that page is your choice; the add-in
+does not download or install an update. A release install offers only releases;
+a preview install can also offer previews. If Dutchman installed the add-in,
+update it there; otherwise download the Windows zip from the release page.
+
+Both buttons use Dutchman's sail and hull. The export icon has an arrow; About has
+an information badge. Each has 16 and 32 pixel variants for light and dark themes. Where Inventor exposes its active UI
+theme, icons follow changes within two seconds, without restarting. On older
+releases that do not expose a theme change, restart Inventor after changing the
+theme; releases without a UI theme API use the light icons. The model's background
+color scheme does not select the icons.
+
 The add-in finds the program through `DUTCHMAN_EXPORT_INVENTOR` (a full path), beside itself, or on `PATH`.
 
 Without the UI (tests and batch jobs), with Inventor already running:
@@ -77,7 +100,8 @@ dutchman-export-inventor-batch.exe PART.ipt OUT-BASE [--emit]
 ```
 
 writes `OUT-BASE.model.json` (and with `--emit` the script). It never starts or quits Inventor and never
-closes a document it did not open.
+closes a document it did not open. Batch and automation exports do not open About
+or a result window and do not ask GitHub for releases.
 
 Refused edge flanges, contour flanges, lofts, sheet-metal cuts, unfolds, and refolds retain readable [source values](docs/source-values.md) for inspection. These values do not enable replay.
 

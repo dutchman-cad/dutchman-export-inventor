@@ -34,7 +34,8 @@ class Installer(unittest.TestCase):
             self.assertEqual(Path(name).name, name)
             self.assertTrue(name.startswith("dutchman-export-inventor"))
             self.assertNotIn(Path(name).suffix, (".sc", ".json"))
-        self.assertEqual(layout["stateFiles"], ["export-inventor.log"])
+        self.assertEqual(layout["stateFiles"], ["export-inventor.log", "export-inventor-new-version.json",
+                                                  "export-inventor-new-version.json.lock"])
 
     @unittest.skipUnless(os.environ.get("CI") or (ROOT / ".lane/artwork/wizard.bmp").exists(), "rendered pictures are checked in release CI")
     def test_rendered_pictures_and_icon_have_expected_formats(self):

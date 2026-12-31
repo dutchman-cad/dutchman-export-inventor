@@ -23,7 +23,11 @@ namespace Dutchman.Export.Inv
         private const string ButtonName = "Dutchman:ExportToSolidCraft";
 
         private Inventor.Application _app;
-        private ButtonDefinition _button;
+        private ButtonDefinition _button, _about;
+        private ButtonDefinitionSink_OnExecuteEventHandler _onAbout;
+        private NewVersionCheck _updates;
+        private IconTheme _theme;
+        private Timer _themeRefresh;
         private readonly List<RibbonPanel> _panels = new List<RibbonPanel>();
         private ButtonDefinitionSink_OnExecuteEventHandler _onExecute;
 
@@ -32,7 +36,14 @@ namespace Dutchman.Export.Inv
             try
             {
                 _app = addInSiteObject.Application;
+                _updates = new NewVersionCheck(AddinInfo.Version, new NewVersionFile(NewVersionFile.UserPath), new GitHubReleaseSource());
+                _theme = new IconTheme(new InventorTheme(_app));
+                _theme.Refresh();
                 AddButton();
+                // Read only Inventor's UI theme on its UI thread; never a network request at startup.
+                _themeRefresh = new Timer { Interval = 2000 };
+                _themeRefresh.Tick += delegate { if (_theme.Refresh()) RefreshIcons(); };
+                _themeRefresh.Start();
             }
             catch (Exception ex)
             {
@@ -44,7 +55,9 @@ namespace Dutchman.Export.Inv
         {
             try
             {
+                if (_themeRefresh != null) { _themeRefresh.Dispose(); _themeRefresh = null; }
                 if (_button != null && _onExecute != null) _button.OnExecute -= _onExecute;
+                if (_about != null && _onAbout != null) _about.OnExecute -= _onAbout;
             }
             catch (Exception) { }
             foreach (RibbonPanel panel in _panels)
@@ -53,6 +66,11 @@ namespace Dutchman.Export.Inv
             }
             _panels.Clear();
             try { if (_button != null) _button.Delete(); } catch (Exception) { }
+            try { if (_about != null) _about.Delete(); } catch (Exception) { }
+            _onAbout = null;
+            _about = null;
+            _theme = null;
+            _updates = null;
             _onExecute = null;
             _button = null;
             _app = null;
@@ -72,8 +90,7 @@ namespace Dutchman.Export.Inv
         private void AddButton()
         {
             ControlDefinitions defs = _app.CommandManager.ControlDefinitions;
-            stdole.IPictureDisp small = Icons.ToPicture(Icons.Draw(16));
-            stdole.IPictureDisp large = Icons.ToPicture(Icons.Draw(32));
+
             try { _button = (ButtonDefinition)defs[ButtonName]; }
             catch (Exception) { _button = null; }
             if (_button == null)
@@ -81,10 +98,19 @@ namespace Dutchman.Export.Inv
                 _button = defs.AddButtonDefinition("Export to SolidCraft", ButtonName, CommandTypesEnum.kNonShapeEditCmdType, ClientId,
                     "Export this part or assembly as a SolidCraft design.",
                     "Writes the sketches, features, and placed parts as a command script, and saves them as a design when SolidCraft is installed.",
-                    small, large, ButtonDisplayEnum.kAlwaysDisplayText);
+                    Type.Missing, Type.Missing, ButtonDisplayEnum.kAlwaysDisplayText);
             }
             _onExecute = new ButtonDefinitionSink_OnExecuteEventHandler(OnButton);
             _button.OnExecute += _onExecute;
+            try { _about = (ButtonDefinition)defs["Dutchman:AboutExport"]; }
+            catch (Exception) { _about = null; }
+            if (_about == null)
+                _about = defs.AddButtonDefinition("About Dutchman Export...", "Dutchman:AboutExport", CommandTypesEnum.kNonShapeEditCmdType, ClientId,
+                    "Version, license, credits, privacy, and new releases.", "About Dutchman Export and the optional daily new-version check.",
+                    Type.Missing, Type.Missing, ButtonDisplayEnum.kAlwaysDisplayText);
+            _onAbout = new ButtonDefinitionSink_OnExecuteEventHandler(OnAbout);
+            _about.OnExecute += _onAbout;
+            RefreshIcons();
 
             // Inventor shows a different ribbon for each kind of document, so the button goes on both.
             foreach (string ribbon in new[] { "Part", "Assembly" })
@@ -103,6 +129,38 @@ namespace Dutchman.Export.Inv
             if (panel == null) panel = tab.RibbonPanels.Add("Dutchman", "dutchman.export.panel", ClientId, "", false);
             _panels.Add(panel);
             panel.CommandControls.AddButton(_button, true, true, "", false);
+            panel.CommandControls.AddButton(_about, true, true, "", false);
+        }
+
+        private void RefreshIcons()
+        {
+            SetIcons(_button, false);
+            SetIcons(_about, true);
+        }
+
+        private void SetIcons(ButtonDefinition button, bool about)
+        {
+            if (button == null) return;
+            try
+            {
+                using (System.Drawing.Image small = CommandIcon.Draw(16, about, _theme.Dark))
+                using (System.Drawing.Image large = CommandIcon.Draw(32, about, _theme.Dark))
+                {
+                    button.StandardIcon = Icons.ToPicture(small);
+                    button.LargeIcon = Icons.ToPicture(large);
+                }
+            }
+            catch (Exception ex) { Log("Could not refresh command icons: " + ex.Message); }
+        }
+
+        private void OnAbout(NameValueMap context)
+        {
+            try
+            {
+                _updates.Start();
+                using (var window = new ReleaseWindow(_updates, null)) window.ShowDialog();
+            }
+            catch (Exception ex) { Log("About failed: " + ex); }
         }
 
         private void OnButton(NameValueMap context)
@@ -125,13 +183,14 @@ namespace Dutchman.Export.Inv
                     // An existing file is never replaced: the export takes the next free name.
                     dlg.OverwritePrompt = false;
                     if (dlg.ShowDialog() != DialogResult.OK) return;
+                    _updates.Start();
                     ExportResult r = ExportService.Export(_app, doc, DesignFiles.FreeScriptPath(dlg.FileName));
                     string msg = r.Emitted ? ExportService.SaveDesign(r.ScriptPath) + "\n\n" : "";
                     msg += "Model: " + r.ModelPath + "\n";
                     if (r.Emitted) msg += "Script: " + r.ScriptPath + "\n";
                     if (r.Validated.HasValue) msg += r.Validated.Value ? "Checked in SolidCraft: the bodies match.\n" : "Checked in SolidCraft: the bodies do NOT match.\n";
                     foreach (string m in r.Messages) msg += "\n" + m;
-                    MessageBox.Show(msg, "Export to SolidCraft");
+                    using (var window = new ReleaseWindow(_updates, msg)) window.ShowDialog();
                 }
             }
             catch (Exception ex)
