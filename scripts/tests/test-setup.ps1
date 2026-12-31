@@ -50,11 +50,12 @@ foreach ($dir in @('core', 'inventor', 'batch')) { New-Item -ItemType Directory 
 'class Program { static void Main() {} }' | Set-Content "$fixture/addin/batch/Program.cs"
 Copy-Item "$Payload/addin/dutchman-export-inventor.addin.template" "$fixture/addin"
 $inventor = Join-Path $Work ('Inventor ' + $layout.defaultVersion)
-$assemblies = Join-Path $inventor 'Bin/Public Assemblies'
+$assemblies = Join-Path $inventor 'Bin\Public Assemblies'
 New-Item -ItemType Directory -Force $assemblies | Out-Null
 'public class SyntheticInterop {}' | Set-Content "$Work/interop.cs"
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-& $csc /nologo /target:library "/out:$assemblies/Autodesk.Inventor.Interop.dll" "$Work/interop.cs"
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+# The .NET Framework compiler loses folders in a path that mixes both kinds of slash.
+& $csc /nologo /target:library "/out:$(Join-Path $assemblies 'Autodesk.Inventor.Interop.dll')" (Join-Path $Work 'interop.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic interop compilation failed.' }
 & "$PSScriptRoot/../installers/windows.ps1" -Version $Version -Payload $fixture -Artwork $Artwork -Output "$Work/setup"
 $setup = (Get-Item "$Work/setup/*-setup.exe").FullName
