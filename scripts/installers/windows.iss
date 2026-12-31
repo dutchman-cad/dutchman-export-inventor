@@ -51,8 +51,10 @@ Type: files; Name: "{app}\install.ini"
 [Code]
 var SavedAddins: String;
 
+// Setup fills in the removal list while it installs, so the folder has to be known by then.
 function AddinsDir(Param: String): String;
 begin
+  if SavedAddins = '' then RaiseException('The add-in folder is not known.');
   Result := SavedAddins;
 end;
 
@@ -115,6 +117,10 @@ begin
     if LoadStringsFromFile(ExpandConstant('{tmp}\install-result.txt'), Detail) then
       for I := 0 to GetArrayLength(Detail) - 1 do
         Result := Result + #13#10 + Detail[I];
+  end
+  else begin
+    SavedAddins := GetIniString('Payload', 'Addins', '', ExpandConstant('{tmp}\install.ini'));
+    if SavedAddins = '' then Result := 'The add-in could not be installed: its folder was not recorded.';
   end;
 end;
 
